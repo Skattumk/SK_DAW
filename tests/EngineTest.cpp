@@ -249,6 +249,7 @@ namespace
         void run (double secondsToRun)
         {
             juce::MidiBuffer midi;
+            const auto start = juce::Time::getMillisecondCounterHiRes();
 
             for (int i = 0; i < secondsToRun * sampleRate / buffer.getNumSamples(); ++i)
             {
@@ -262,7 +263,8 @@ namespace
                     delay.pop_front();
                 }
 
-                if (i % 8 == 0)
+                // Keep to real time like a sound card would, so the disk thread is not outrun.
+                while (juce::Time::getMillisecondCounterHiRes() - start < (i + 1) * 1000.0 * buffer.getNumSamples() / sampleRate)
                     juce::MessageManager::getInstance()->runDispatchLoopUntil (1);
             }
         }
@@ -274,7 +276,7 @@ namespace
     };
 
     /** Records the loopback of an impulse at 1 s. Returns how late it lands in the project, in samples. */
-    std::optional<double> recordLoopback (te::Engine& engine, LoopbackDevice& device)
+    std::optional<double> recordLoopback (te::Engine& engine, LoopbackDevice& device, juce::String& problem)
     {
         auto edit = createEdit (engine, te::Edit::EditRole::forEditing, 2);
         const auto tracks = te::getAudioTracks (*edit);
@@ -283,19 +285,26 @@ namespace
         auto& transport = edit->getTransport();
         transport.ensureContextAllocated();
 
+        int numArmed = 0;
+
         for (auto* instance : transport.getCurrentPlaybackContext()->getAllInputs())
         {
             if (instance->owner.isMidi())
                 continue;
 
             if (auto target = instance->setTarget (tracks[1]->itemID, true, nullptr, 0); target)
+            {
                 instance->setRecordingEnabled (tracks[1]->itemID, true);
+                ++numArmed;
+            }
 
             break;
         }
 
         transport.record (false, false);
+        problem = "armed inputs: " + juce::String (numArmed) + ", recording: " + juce::String ((int) transport.isRecording());
         device.run (2.0);
+        problem << ", position after: " << juce::String (transport.getPosition().inSeconds(), 2) << " s";
         transport.stop (false, true);
         juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
 
@@ -306,17 +315,24 @@ namespace
                 std::unique_ptr<juce::AudioFormatReader> reader (te::AudioFileUtils::createReaderFor (engine, file));
 
                 if (reader == nullptr)
+                {
+                    problem << ", unreadable file " << file.getFullPathName();
                     return {};
+                }
 
                 const auto index = reader->searchForLevel (0, reader->lengthInSamples, 0.2, 1.1, 0);
 
                 if (index < 0)
+                {
+                    problem << ", no impulse in " << reader->lengthInSamples << " samples";
                     return {};
+                }
 
                 const auto p = wave->getPosition();
                 return p.getStart().inSeconds() * sampleRate + (double) index - p.getOffset().inSeconds() * sampleRate - sampleRate;
             }
 
+        problem << ", no clip";
         return {};
     }
 
@@ -331,19 +347,20 @@ namespace
             auto* input = engine.getDeviceManager().getWaveInputDevices()[0];
             input->setRecordAdjustmentMs (0.0);
 
-            const auto first = recordLoopback (engine, device);
+            juce::String problem;
+            const auto first = recordLoopback (engine, device, problem);
             check ("Records the impulse, buffer " + juce::String (block), first && std::abs (*first - hiddenDelay) <= 1.0,
-                   first ? juce::String (*first, 2) + " samples late before calibration" : juce::String ("no recording"));
+                   first ? juce::String (*first, 2) + " samples late before calibration" : problem);
 
             if (! first)
                 continue;
 
             // The adjustment is the latency to remove, so a late recording needs a positive value.
             input->setRecordAdjustmentMs (*first / sampleRate * 1000.0);
-            const auto second = recordLoopback (engine, device);
+            const auto second = recordLoopback (engine, device, problem);
             check ("Lands within 1 sample after calibration, buffer " + juce::String (block),
                    second && std::abs (*second) <= 1.0,
-                   second ? juce::String (*second, 2) + " samples off" : juce::String ("no recording"));
+                   second ? juce::String (*second, 2) + " samples off" : problem);
             input->setRecordAdjustmentMs (0.0);
         }
     }

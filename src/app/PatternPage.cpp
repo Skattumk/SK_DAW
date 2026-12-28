@@ -75,7 +75,7 @@ namespace
         {
             setUsingNativeTitleBar (true);
 
-            if (auto* editor = plugin.createEditorIfNeeded())
+            if (auto* editor = plugin.createEditorAndMakeActive())
             {
                 setContentOwned (editor, true);
                 setResizable (editor->isResizable(), false);
