@@ -2,12 +2,15 @@
 #include "Pages.h"
 
 #include <algorithm>
-#include <numeric>
+#include <array>
 
 namespace
 {
     constexpr int numTracks = 200, numClips = 5000, numMeters = 100;
-    constexpr double songBars = 400.0, measureSeconds = 12.0;
+    constexpr double songBars = 400.0;
+
+    // Each scene runs this long. The first part is ignored while the renderer settles.
+    constexpr double sceneSeconds = 3.0, warmUpSeconds = 0.4;
 
     // Our own target: 16.7 ms per frame at 60 fps, plus 1 ms for normal display timing jitter.
     constexpr double limitMs = 17.7;
@@ -16,6 +19,31 @@ namespace
     {
         double start = 0.0, length = 1.0;
         int seed = 0;
+    };
+
+    /** The empty scene is the control: if that one drops frames too, our drawing is not the cause. */
+    enum class Scene { empty, playback, scroll, zoom, allTracks };
+
+    constexpr std::array scenes { Scene::empty, Scene::playback, Scene::scroll, Scene::zoom, Scene::allTracks };
+
+    juce::String getSceneName (Scene scene)
+    {
+        switch (scene)
+        {
+            case Scene::empty:      return "Tomt vindu";
+            case Scene::playback:   return "Avspilling";
+            case Scene::scroll:     return "Scrolling";
+            case Scene::zoom:       return "Zoom";
+            case Scene::allTracks:  return "Alle 200 spor";
+        }
+
+        return {};
+    }
+
+    struct SceneResult
+    {
+        std::vector<double> intervals, paintTimes, frameTimes;
+        int callbacks = 0, skipped = 0;
     };
 
     double percentile (std::vector<double> v, double p)
@@ -66,10 +94,18 @@ namespace
         void paint (juce::Graphics& g) override
         {
             const auto begin = juce::Time::getMillisecondCounterHiRes();
+            const auto scene = getScene();
 
             g.fillAll (theme::background);
-            drawTimeline (g, getTimelineArea());
-            drawMeters (g, getMeterArea());
+
+            if (scene != Scene::empty)
+            {
+                drawTimeline (g, getTimelineArea());
+                drawMeters (g, getMeterArea());
+
+                g.setColour (juce::Colours::white);
+                g.fillRect (getPlayheadArea (now));
+            }
 
             g.setColour (theme::text);
             g.setFont (15.0f);
@@ -77,15 +113,7 @@ namespace
                               juce::Justification::centredLeft, 2);
 
             if (measuring)
-            {
-                const auto end = juce::Time::getMillisecondCounterHiRes();
-                paintTimes.push_back (end - begin);
-
-                if (lastPaint > 0.0)
-                    intervals.push_back (begin - lastPaint);
-
-                lastPaint = begin;
-            }
+                recordPaint (begin);
         }
 
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
@@ -106,88 +134,222 @@ namespace
         juce::Rectangle<int> getMeterArea() const       { return getContentArea().removeFromBottom (130).reduced (16, 8); }
         juce::Rectangle<int> getTimelineArea() const    { return getContentArea().withTrimmedBottom (130); }
 
+        Scene getScene() const                          { return measuring ? scenes[runIndex % scenes.size()] : Scene::scroll; }
+
+        juce::Rectangle<int> getPlayheadArea (double time) const
+        {
+            const auto area = getTimelineArea();
+            return { area.getX() + (int) std::fmod (time * 200.0, (double) juce::jmax (1, area.getWidth())), area.getY(), 2, area.getHeight() };
+        }
+
         void startMeasuring()
         {
+            auto* peer = getPeer();
+
+            if (peer == nullptr)
+            {
+                startWhenReady = true;
+                return;
+            }
+
+            // Measure the default renderer first, then the others for comparison.
+            engines.clear();
+            defaultEngine = peer->getCurrentRenderingEngine();
+            engines.push_back (defaultEngine);
+
+            for (int i = 0; i < peer->getAvailableRenderingEngines().size(); ++i)
+                if (i != defaultEngine)
+                    engines.push_back (i);
+
+            results.assign (engines.size() * scenes.size(), {});
+            runIndex = 0;
             measuring = true;
-            measureStart = lastPaint = 0.0;
-            paintTimes.clear();
-            intervals.clear();
             start.setEnabled (false);
+            beginRun();
+        }
+
+        void beginRun()
+        {
+            if (auto* peer = getPeer())
+                if (const auto engine = engines[runIndex / scenes.size()]; peer->getCurrentRenderingEngine() != engine)
+                    peer->setCurrentRenderingEngine (engine);
+
+            runStart = lastPaint = 0.0;
+            waitingForPaint = recording = false;
+        }
+
+        void recordPaint (double begin)
+        {
+            const auto end = juce::Time::getMillisecondCounterHiRes();
+            waitingForPaint = false;
+
+            if (recording)
+            {
+                auto& result = results[runIndex];
+                result.paintTimes.push_back (end - begin);
+
+                if (lastPaint > 0.0)
+                    result.intervals.push_back (begin - lastPaint);
+
+                // This runs once the renderer has finished and presented the frame, so it includes the work after paint().
+                juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<TimelinePage> (this), begin, run = runIndex]
+                {
+                    if (safe != nullptr && run < safe->results.size())
+                        safe->results[run].frameTimes.push_back (juce::Time::getMillisecondCounterHiRes() - begin);
+                });
+            }
+
+            lastPaint = begin;
         }
 
         void onFrame (double time)
         {
+            const auto previous = now;
             now = time;
 
-            if (measuring)
+            if (startWhenReady)
             {
-                if (measureStart == 0.0)
-                    measureStart = time;
+                startWhenReady = false;
+                startMeasuring();
+            }
 
-                // Three stages: scroll sideways, zoom in and out, then show all 200 tracks at once.
-                const auto elapsed = time - measureStart;
-                const auto stage = elapsed / (measureSeconds / 3.0);
-                const auto phase = stage - std::floor (stage);
+            if (! measuring)
+            {
+                repaint();
+                return;
+            }
 
-                trackHeight = stage < 2.0 ? 34.0 : juce::jmax (3.0, getTimelineArea().getHeight() / (double) numTracks);
-                scrollTrack = stage < 2.0 ? phase * 120.0 : 0.0;
-                barWidth = stage < 1.0 ? 48.0 : 12.0 + 40.0 * (0.5 + 0.5 * std::sin (phase * juce::MathConstants<double>::twoPi));
-                scrollBar = phase * 200.0;
+            if (runStart == 0.0)
+                runStart = time;
 
-                if (elapsed >= measureSeconds)
+            const auto elapsed = time - runStart;
+
+            if (elapsed >= sceneSeconds)
+            {
+                if (++runIndex == results.size())
                     finishMeasuring();
+                else
+                    beginRun();
+
+                repaint();
+                return;
+            }
+
+            if (const auto shouldRecord = elapsed >= warmUpSeconds; shouldRecord != recording)
+            {
+                recording = shouldRecord;
+                lastPaint = 0.0;
+            }
+            else if (recording)
+            {
+                ++results[runIndex].callbacks;
+
+                // The previous frame was requested, but the renderer never got around to painting it.
+                if (waitingForPaint)
+                    ++results[runIndex].skipped;
+            }
+
+            waitingForPaint = true;
+            const auto phase = elapsed / sceneSeconds;
+            setView (48.0, 34.0, 0.0, 0.0);
+
+            switch (getScene())
+            {
+                case Scene::empty:
+                    break;
+
+                case Scene::playback:
+                    // What a DAW does most of the time: only the playhead and meters change.
+                    repaint (getPlayheadArea (previous));
+                    repaint (getPlayheadArea (now));
+                    repaint (getMeterArea());
+                    return;
+
+                case Scene::scroll:
+                    setView (48.0, 34.0, phase * 200.0, phase * 120.0);
+                    break;
+
+                case Scene::zoom:
+                    setView (12.0 + 40.0 * (0.5 + 0.5 * std::sin (phase * juce::MathConstants<double>::twoPi)), 34.0, 100.0, 40.0);
+                    break;
+
+                case Scene::allTracks:
+                    setView (24.0, juce::jmax (3.0, getTimelineArea().getHeight() / (double) numTracks), phase * 200.0, 0.0);
+                    break;
             }
 
             repaint();
         }
 
+        void setView (double newBarWidth, double newTrackHeight, double bar, double track)
+        {
+            barWidth = newBarWidth;
+            trackHeight = newTrackHeight;
+            scrollBar = bar;
+            scrollTrack = track;
+        }
+
         void finishMeasuring()
         {
-            measuring = false;
+            measuring = recording = false;
             start.setEnabled (true);
             copy.setEnabled (true);
-            trackHeight = 34.0;
-            barWidth = 48.0;
-            scrollTrack = 0.0;
+            setView (48.0, 34.0, 0.0, 0.0);
 
-            const auto p95 = percentile (intervals, 0.95);
-            const auto passed = ! intervals.empty() && p95 <= limitMs;
-            auto ms = [] (double v) { return juce::String (v, 2) + " ms"; };
-            const auto average = intervals.empty() ? 0.0
-                                                   : std::accumulate (intervals.begin(), intervals.end(), 0.0) / (double) intervals.size();
+            auto* peer = getPeer();
+            const auto names = peer != nullptr ? peer->getAvailableRenderingEngines() : juce::StringArray();
+
+            if (peer != nullptr)
+                peer->setCurrentRenderingEngine (defaultEngine);
+
+            auto ms = [] (double v) { return juce::String (v, 1).paddedLeft (' ', 7); };
             double scale = 1.0;
 
             if (auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()))
                 scale = display->scale;
 
-            summary = juce::String (juce::CharPointer_UTF8 (passed ? "BESTÅTT" : "IKKE BESTÅTT"))
-                        + ": 95 % av bildene innen " + ms (p95) + " (krav " + juce::String (limitMs, 1) + ")";
+            juce::String table;
+            int passed = 0;
 
-            report << (report.isEmpty() ? "" : "\n") << summary << "\n"
-                   << "Snitt: " << juce::String (average > 0.0 ? 1000.0 / average : 0.0, 1) << " fps, " << (int) intervals.size() << " bilder\n"
-                   << "Tid mellom bilder: median " << ms (percentile (intervals, 0.5)) << ", 99 % " << ms (percentile (intervals, 0.99))
-                   << ", verst " << ms (percentile (intervals, 1.0)) << "\n"
-                   << "Tid i paint(): median " << ms (percentile (paintTimes, 0.5)) << ", 95 % " << ms (percentile (paintTimes, 0.95)) << "\n"
-                   << "Vindu: " << juce::roundToInt (getWidth() * scale) << "x" << juce::roundToInt (getHeight() * scale)
-                   << " piksler, skalering " << juce::roundToInt (scale * 100.0) << " %\n"
-                   << "Renderer: " << getRendererName() << "\n"
-                   << "System: " << juce::SystemStats::getOperatingSystemName() << ", " << juce::SystemStats::getCpuModel() << "\n";
+            for (size_t i = 0; i < results.size(); ++i)
+            {
+                const auto& r = results[i];
+                const auto p95 = percentile (r.intervals, 0.95);
+                const auto ok = ! r.intervals.empty() && p95 <= limitMs;
+
+                if (i < scenes.size() && ok)
+                    ++passed;
+
+                if (i % scenes.size() == 0)
+                    table << "\n" << names[engines[i / scenes.size()]] << "\n"
+                          << juce::String ("Scene").paddedRight (' ', 15) << "   p50    p95  verst  mistet  paint   hele\n";
+
+                table << getSceneName (scenes[i % scenes.size()]).paddedRight (' ', 14)
+                      << ms (percentile (r.intervals, 0.5)) << ms (p95) << ms (percentile (r.intervals, 1.0))
+                      << (juce::String (100.0 * r.skipped / juce::jmax (1, r.callbacks), 1) + "%").paddedLeft (' ', 8)
+                      << ms (percentile (r.paintTimes, 0.95)) << ms (percentile (r.frameTimes, 0.95))
+                      << (ok ? "  OK" : "  FEIL") << "\n";
+            }
+
+            const auto total = (int) scenes.size();
+            summary = juce::String (juce::CharPointer_UTF8 (passed == total ? "BESTÅTT" : "IKKE BESTÅTT"))
+                        + ": " + juce::String (passed) + " av " + juce::String (total) + " scener innen kravet";
+
+            report = summary + "\n"
+                       + juce::String (juce::CharPointer_UTF8 ("Alle tider i ms. Krav: p95 på maks ")) + juce::String (limitMs, 1) + "\n"
+                       + "Vindu: " + juce::String (juce::roundToInt (getWidth() * scale)) + "x" + juce::String (juce::roundToInt (getHeight() * scale))
+                       + " piksler, skalering " + juce::String (juce::roundToInt (scale * 100.0)) + " %\n"
+                       + "System: " + juce::SystemStats::getOperatingSystemName() + ", " + juce::SystemStats::getCpuModel() + "\n"
+                       + table;
 
             juce::NullCheckedInvocation::invoke (onReport, report);
-        }
-
-        juce::String getRendererName() const
-        {
-            if (auto* peer = getPeer())
-                return peer->getAvailableRenderingEngines()[peer->getCurrentRenderingEngine()];
-
-            return "ukjent";
         }
 
         juce::String getStatusText() const
         {
             if (measuring)
-                return juce::CharPointer_UTF8 ("Måler i 12 sekunder. Ikke rør vinduet.");
+                return juce::String (juce::CharPointer_UTF8 ("Måler ")) + getSceneName (getScene()) + " (" + juce::String ((int) runIndex + 1)
+                         + "/" + juce::String ((int) results.size()) + juce::String (juce::CharPointer_UTF8 ("). Ikke rør vinduet."));
 
             if (summary.isNotEmpty())
                 return summary;
@@ -200,6 +362,8 @@ namespace
             juce::Graphics::ScopedSaveState state (g);
             g.reduceClipRegion (area);
 
+            // Only the invalidated part needs drawing, for example a thin strip around the playhead.
+            const auto dirty = g.getClipBounds().toFloat();
             const auto firstTrack = (int) scrollTrack;
             const auto visibleBars = area.getWidth() / barWidth;
 
@@ -218,11 +382,17 @@ namespace
                     g.fillRect ((float) area.getX(), y, (float) area.getWidth(), h);
                 }
 
+                if (y > dirty.getBottom() || y + h < dirty.getY())
+                    continue;
+
                 for (const auto& clip : tracks[(size_t) t])
-                    if (clip.start < scrollBar + visibleBars && clip.start + clip.length > scrollBar)
-                        drawClip (g, clip, theme::forIndex (t),
-                                  { (float) (area.getX() + (clip.start - scrollBar) * barWidth), y + 1.0f,
-                                    (float) (clip.length * barWidth) - 1.0f, h - 2.0f });
+                {
+                    const juce::Rectangle<float> r ((float) (area.getX() + (clip.start - scrollBar) * barWidth), y + 1.0f,
+                                                    (float) (clip.length * barWidth) - 1.0f, h - 2.0f);
+
+                    if (r.getX() < dirty.getRight() && r.getRight() > dirty.getX())
+                        drawClip (g, clip, theme::forIndex (t), r);
+                }
             }
 
             g.setColour (theme::line);
@@ -281,10 +451,14 @@ namespace
 
         std::function<void (juce::String)> onReport;
         std::array<std::vector<ClipItem>, numTracks> tracks;
-        std::vector<double> intervals, paintTimes;
+        std::vector<SceneResult> results;       // one per renderer and scene
+        std::vector<int> engines;
         juce::TextButton start, copy;
         juce::String report, summary;
-        double now = 0.0, measureStart = 0.0, lastPaint = 0.0;
+        double now = 0.0, runStart = 0.0, lastPaint = 0.0;
+        size_t runIndex = 0;
+        int defaultEngine = 0;
+        bool recording = false, waitingForPaint = false, startWhenReady = false;
         double scrollBar = 0.0, scrollTrack = 0.0, barWidth = 48.0, trackHeight = 34.0;
         bool measuring = false;
         juce::VBlankAttachment vblank;

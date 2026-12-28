@@ -28,6 +28,7 @@ GitHub Actions bygger også `DawPrototype.exe` ved hver push. Den ligger under *
 - **Pattern-test (automatisk):** `.\build\PatternTest_artefacts\Release\PatternTest.exe`
 - **Pattern-test (med ørene):** Trykk **Spill av** i appen, og endre steps mens den spiller. Endringen skal høres overalt der patternet er plassert.
 - **Tegnetest:** Maksimer vinduet, åpne **Tegnetest** og trykk **Start måling**. Bruk Release-bygget. **Kopier resultat** gir en rapport du kan lime inn.
+  Testen kjører fem scener med hver renderer. **Tomt vindu** er kontrollen: mister den også bilder, er det ikke tegnekoden vår som er treg. **mistet** er andelen bilder som ble bestilt, men aldri tegnet.
 
 Kravet i tegnetesten er at 95 % av bildene kommer innen 17,7 ms: 16,7 ms for 60 fps pluss 1 ms slingring i skjermtimingen. Det er vårt eget krav, ikke en bransjestandard.
 
