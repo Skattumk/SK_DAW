@@ -560,8 +560,16 @@ namespace
             for (auto* clip : juce::Array<te::Clip*> (recordTrack->getClips()))
                 clip->removeFromParent();
 
-            auto* input = inputs[0];
-            input->setEnabled (true);
+            // Enabling an input rebuilds the device list later, which would throw away a recording
+            // that had already started. Finish that first, then fetch the input again.
+            inputs[0]->setEnabled (true);
+            engine.getDeviceManager().dispatchPendingUpdates();
+            const auto updatedInputs = engine.getDeviceManager().getWaveInputDevices();
+
+            if (updatedInputs.empty())
+                return setStatus (utf8 ("Inputen forsvant. Sjekk Lydenhet."));
+
+            auto* input = updatedInputs[0];
             input->setMonitorMode (te::InputDevice::MonitorMode::off);   // avoids feedback through the speakers
             transport.ensureContextAllocated();
 
@@ -573,12 +581,14 @@ namespace
             transport.looping = false;
             transport.setPosition (tracktion::TimePosition());
             transport.record (false, false);
+            expectingRecording = transport.isRecording();
             setStatus (transport.isRecording() ? "Tar opp fra " + input->getName() + utf8 (". Trykk Stopp opptak når du er ferdig.")
                                                : utf8 ("Opptaket startet ikke. Sjekk Lydenhet."));
         }
 
         void stopRecording()
         {
+            expectingRecording = false;
             auto& transport = edit->getTransport();
             transport.stop (false, false);
             transport.looping = true;
@@ -609,6 +619,15 @@ namespace
         void timerCallback() override
         {
             const auto recording = edit->getTransport().isRecording();
+
+            // The engine drops the take if an audio or MIDI device appears or disappears.
+            if (expectingRecording && ! recording)
+            {
+                expectingRecording = false;
+                edit->getTransport().looping = true;
+                setStatus (utf8 ("Opptaket ble avbrutt og er tapt, trolig fordi en lyd- eller MIDI-enhet ble koblet til eller fra."));
+            }
+
             record.setButtonText (recording ? "Stopp opptak" : "Ta opp");
             choosePlugin.setEnabled (! recording);
             const auto playing = edit->getTransport().isPlaying();
@@ -637,7 +656,7 @@ namespace
         juce::TextButton play, audioSettings, patternButtons[numPatterns], choosePlugin, openPlugin, record;
         juce::Slider faders[3];
         int selectedPattern = 0, nextPlacementId = 1000;
-        bool wasPlaying = false;
+        bool wasPlaying = false, expectingRecording = false;
     };
 }
 

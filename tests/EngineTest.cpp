@@ -135,6 +135,59 @@ namespace
         }
     }
 
+    /** A ramp is updated in steps of at most 128 samples, so it may lag by one step but no more. */
+    void testRamp (te::Engine& engine)
+    {
+        auto edit = createEdit (engine, te::Edit::EditRole::forRendering, 1);
+        auto plugin = createPlugin (*edit, LevelPlugin::xmlTypeName);
+        te::getAudioTracks (*edit)[0]->pluginList.insertPlugin (plugin, 0, nullptr);
+
+        auto& level = *dynamic_cast<LevelPlugin&> (*plugin).level;
+        level.getCurve().addPoint (seconds (0.0), 0.0f, 0.0f, nullptr);
+        level.getCurve().addPoint (seconds (1.0), 1.0f, 0.0f, nullptr);
+        level.updateStream();
+        edit->dispatchPendingUpdatesSynchronously();
+
+        for (int block : { 512, 100, 480 })
+        {
+            const auto output = render (*edit, block, 1.0);
+            double maxError = 0.0;
+
+            for (int i = 0; i < output.getNumSamples(); ++i)
+                maxError = std::max (maxError, std::abs (output.getSample (0, i) - i / sampleRate));
+
+            check ("Ramp stays within one 128-sample step, buffer " + juce::String (block),
+                   output.getNumSamples() > 0 && maxError <= 128.0 / sampleRate + 1.0e-5, "max error " + juce::String (maxError, 5));
+        }
+    }
+
+    /** An automated plugin in front of an instrument must not move the notes. */
+    void testMidiThroughAutomation (te::Engine& engine)
+    {
+        auto edit = createEdit (engine, te::Edit::EditRole::forRendering, 1);
+        auto* track = te::getAudioTracks (*edit)[0];
+        addImpulse (*edit, *track, 0.5037, 0.5f);
+
+        auto plugin = createPlugin (*edit, LevelPlugin::xmlTypeName);
+        track->pluginList.insertPlugin (plugin, 0, nullptr);
+        auto& level = *dynamic_cast<LevelPlugin&> (*plugin).level;
+
+        // Always silent, but automated, so its blocks are split.
+        for (double t : { 0.0, 0.3, 0.6 })
+            level.getCurve().addPoint (seconds (t), 0.0f, 0.0f, nullptr);
+
+        level.updateStream();
+        edit->dispatchPendingUpdatesSynchronously();
+        const auto expected = juce::roundToInt (0.5037 * sampleRate);
+
+        for (int block : { 512, 100, 480, 1024 })
+        {
+            const auto position = findFirst (render (*edit, block, 1.0), 0.5f);
+            check ("Notes keep their place after an automated plugin, buffer " + juce::String (block), position == expected,
+                   position < 0 ? juce::String ("not found") : "error " + juce::String (position - expected) + " samples");
+        }
+    }
+
     //==============================================================================
     te::ExternalPlugin* getExternal (te::Edit& edit)
     {
@@ -214,18 +267,24 @@ namespace
     struct LoopbackDevice
     {
         /** extraDelay imitates a sound card that is slower than it says it is. */
-        LoopbackDevice (te::Engine& e, int blockSize, int extraDelay)
-            : engine (e), buffer (2, blockSize), delay ((size_t) extraDelay, 0.0f)
+        LoopbackDevice (te::Engine& e, int extraDelay)
+            : engine (e), delay ((size_t) extraDelay, 0.0f)
+        {
+            engine.getDeviceManager().setCpuLimitBeforeMuting (1000.0);
+        }
+
+        void setBlockSize (int blockSize)
         {
             te::HostedAudioDeviceInterface::Parameters p;
             p.sampleRate = sampleRate;
             p.blockSize = blockSize;
             p.inputChannels = 2;
             p.outputChannels = 2;
+            buffer.setSize (2, blockSize);
             buffer.clear();
+            std::fill (delay.begin(), delay.end(), 0.0f);
 
             auto& manager = engine.getDeviceManager();
-            manager.setCpuLimitBeforeMuting (1000.0);
             device.initialise (p);
             device.prepareToPlay (sampleRate, blockSize);
             manager.dispatchPendingUpdates();
@@ -236,7 +295,19 @@ namespace
                 input->setMonitorMode (te::InputDevice::MonitorMode::off);   // or the loopback feeds back
             }
 
+            // Let queued device scans finish. A rebuild during recording throws the take away.
             manager.dispatchPendingUpdates();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+            manager.dispatchPendingUpdates();
+        }
+
+        juce::String describe() const
+        {
+            auto* current = engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
+
+            return current == nullptr ? juce::String ("no device")
+                                      : current->getName() + ", " + juce::String (current->getCurrentBufferSizeSamples())
+                                            + (current->isPlaying() ? ", playing" : ", not playing");
         }
 
         ~LoopbackDevice()
@@ -254,6 +325,7 @@ namespace
             for (int i = 0; i < secondsToRun * sampleRate / buffer.getNumSamples(); ++i)
             {
                 device.processBlock (buffer, midi);
+                ++numBlocks;
 
                 for (int s = 0; s < buffer.getNumSamples(); ++s)
                 {
@@ -263,7 +335,7 @@ namespace
                     delay.pop_front();
                 }
 
-                // Keep to real time like a sound card would, so the disk thread is not outrun.
+                // Keep to real time, like a sound card would.
                 while (juce::Time::getMillisecondCounterHiRes() - start < (i + 1) * 1000.0 * buffer.getNumSamples() / sampleRate)
                     juce::MessageManager::getInstance()->runDispatchLoopUntil (1);
             }
@@ -273,6 +345,7 @@ namespace
         te::HostedAudioDeviceInterface& device { engine.getDeviceManager().getHostedAudioDeviceInterface() };
         juce::AudioBuffer<float> buffer;
         std::deque<float> delay;
+        int numBlocks = 0;
     };
 
     /** Records the loopback of an impulse at 1 s. Returns how late it lands in the project, in samples. */
@@ -302,9 +375,9 @@ namespace
         }
 
         transport.record (false, false);
-        problem = "armed inputs: " + juce::String (numArmed) + ", recording: " + juce::String ((int) transport.isRecording());
+        problem = device.describe() + ", armed inputs: " + juce::String (numArmed) + ", recording: " + juce::String ((int) transport.isRecording());
         device.run (2.0);
-        problem << ", position after: " << juce::String (transport.getPosition().inSeconds(), 2) << " s";
+        problem << ", still recording: " << (int) transport.isRecording() << ", " << device.numBlocks << " blocks, position after: " << juce::String (transport.getPosition().inSeconds(), 2) << " s";
         transport.stop (false, true);
         juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
 
@@ -340,10 +413,21 @@ namespace
     {
         std::cout << "\nRecording" << std::endl;
 
-        for (int block : { 128, 480 })
+        constexpr int hiddenDelay = 217;
+        auto owner = std::make_unique<LoopbackDevice> (engine, hiddenDelay);
+
+        for (int block : { 128, 480, 0 })
         {
-            constexpr int hiddenDelay = 217;
-            LoopbackDevice device (engine, block, hiddenDelay);
+            // The last round closes the sound card and opens it again.
+            if (block == 0)
+            {
+                owner = nullptr;
+                owner = std::make_unique<LoopbackDevice> (engine, hiddenDelay);
+                block = 256;
+            }
+
+            auto& device = *owner;
+            device.setBlockSize (block);
             auto* input = engine.getDeviceManager().getWaveInputDevices()[0];
             input->setRecordAdjustmentMs (0.0);
 
@@ -374,6 +458,8 @@ int main()
     engine.getPluginManager().createBuiltInType<LevelPlugin>();
 
     testAutomation (engine);
+    testRamp (engine);
+    testMidiThroughAutomation (engine);
     testVst3 (engine);
     testRecording (engine);
     return finish();

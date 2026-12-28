@@ -21,6 +21,7 @@ ctest --test-dir build -C Release --output-on-failure
 On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 
 - `PatternTest` and `EngineTest` must pass before every push. The first checks every note, sample by sample. The second checks automation, VST3 hosting and recording against a simulated sound card.
+- Kevin wants every change reviewed by a separate agent: run `reviewer` (`.claude/agents/reviewer.md`) on the diff before each push. Fix the real findings, and tell him about any that you leave.
 - After a push, check that the Windows build in GitHub Actions is green.
 - A bug in timing, routing or saving gets a test that fails before the fix.
 - `DawPrototype --benchmark` runs the drawing test. Results from Linux say nothing about Windows.
@@ -33,6 +34,12 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 - `SongCompiler` holds clips owned by the `Edit`. Destroy it before the `Edit`.
 - Dependencies are pinned to exact commits in `CMakeLists.txt`. Do not move a pin as part of another change.
 - `patches/` holds our fixes to JUCE and Tracktion. CMake applies them after download, so they must match the pinned commits. Do not edit the downloaded code directly.
+
+## Known problems
+
+- Tracktion throws away a running recording when an audio or MIDI device appears or disappears. The prototype only tells the user. Solve this properly before recording ships.
+- `SongCompiler::sync()` trusts the indices in `Song`. Validate them before loading project files, and handle removed channels.
+- Very dense automation points split the audio into very small blocks. The CPU cost is not measured.
 
 ## Audio thread
 

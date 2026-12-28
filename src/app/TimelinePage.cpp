@@ -191,11 +191,12 @@ namespace
                 if (lastPaint > 0.0)
                     result.intervals.push_back (begin - lastPaint);
 
-                // This runs once the renderer has finished and presented the frame, so it includes the work after paint().
-                juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<TimelinePage> (this), begin, run = runIndex]
+                // From the start of the display callback until the renderer has presented the frame,
+                // so it also covers any wait for the GPU before paint() and the work after it.
+                juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<TimelinePage> (this), start = frameStart, run = runIndex]
                 {
                     if (safe != nullptr && run < safe->results.size())
-                        safe->results[run].frameTimes.push_back (juce::Time::getMillisecondCounterHiRes() - begin);
+                        safe->results[run].frameTimes.push_back (juce::Time::getMillisecondCounterHiRes() - start);
                 });
             }
 
@@ -204,6 +205,7 @@ namespace
 
         void onFrame (double time)
         {
+            frameStart = juce::Time::getMillisecondCounterHiRes();
             const auto previous = now;
             now = time;
 
@@ -455,7 +457,7 @@ namespace
         std::vector<int> engines;
         juce::TextButton start, copy;
         juce::String report, summary;
-        double now = 0.0, runStart = 0.0, lastPaint = 0.0;
+        double frameStart = 0.0, now = 0.0, runStart = 0.0, lastPaint = 0.0;
         size_t runIndex = 0;
         int defaultEngine = 0;
         bool recording = false, waitingForPaint = false, startWhenReady = false;

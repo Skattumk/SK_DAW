@@ -153,17 +153,18 @@ index 8c89c6c..93fc3b5 100644
  
      struct AutoPoint
 diff --git a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
-index 2f55d8c..0cdb588 100644
+index 2f55d8c..7fb6794 100644
 --- a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
 +++ b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
-@@ -225,6 +225,23 @@ void PluginNode::process (ProcessContext& pc)
+@@ -225,6 +225,24 @@ void PluginNode::process (ProcessContext& pc)
          {
              auto numSamplesThisBlock = std::min (subBlockSize, numSamplesLeft);
  
 +            if (subBlockSizeToUse > 0 && ! blockTimeRange.isEmpty())
 +            {
-+                // Split at fixed positions in the Edit, and exactly at automation points, so
-+                // the result is sample accurate and doesn't depend on the device's block size
++                // Split exactly at automation points so that they are sample accurate, and at
++                // fixed positions in the Edit in between. Device blocks still add their own
++                // update points, so ramps can differ by up to one grid step between block sizes
 +                const auto startTime = blockTimeRange.getStart() + automationAdjustmentTime
 +                                        + TimeDuration::fromSamples ((int64_t) numSamplesDone, sampleRate);
 +                const auto gridSize = (int64_t) subBlockSizeToUse;
@@ -180,3 +181,12 @@ index 2f55d8c..0cdb588 100644
              auto outputAudioBuffer = toAudioBuffer (outputAudioView.getFrameRange (frameRangeWithStartAndLength (numSamplesDone, numSamplesThisBlock)));
  
              const auto blockPropStart = (numSamplesDone / (double) blockNumSamples);
+@@ -258,7 +276,7 @@ void PluginNode::process (ProcessContext& pc)
+             if (subBlockNum == 0)
+                 outputBuffers.midi.swapWith (midiMessageArray);
+             else
+-                outputBuffers.midi.mergeFrom (midiMessageArray);
++                outputBuffers.midi.mergeFromWithOffset (midiMessageArray, subBlockTimeRange.getStart().inSeconds());
+ 
+             numSamplesDone += numSamplesThisBlock;
+             numSamplesLeft -= numSamplesThisBlock;
