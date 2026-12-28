@@ -1,0 +1,16 @@
+diff --git a/modules/juce_gui_basics/native/juce_Direct2DHwndContext_windows.cpp b/modules/juce_gui_basics/native/juce_Direct2DHwndContext_windows.cpp
+index fcd91dd..4c61ad2 100644
+--- a/modules/juce_gui_basics/native/juce_Direct2DHwndContext_windows.cpp
++++ b/modules/juce_gui_basics/native/juce_Direct2DHwndContext_windows.cpp
+@@ -158,7 +158,10 @@ public:
+ 
+     bool canPresent()
+     {
+-        didWait = didWait || event == nullptr || (WaitForSingleObjectEx (event.get(), 0, true) == WAIT_OBJECT_0);
++        // Just after a vblank the previous frame is often a moment away from being released.
++        // Giving up immediately would skip a whole frame, so wait for it briefly.
++        constexpr DWORD maxWaitMs = 4;
++        didWait = didWait || event == nullptr || (WaitForSingleObjectEx (event.get(), maxWaitMs, true) == WAIT_OBJECT_0);
+         return didWait;
+     }
+ 

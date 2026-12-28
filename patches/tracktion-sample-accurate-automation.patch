@@ -1,0 +1,182 @@
+diff --git a/modules/tracktion_engine/model/automation/tracktion_AutomatableEditItem.cpp b/modules/tracktion_engine/model/automation/tracktion_AutomatableEditItem.cpp
+index 3d96b8c..a7726d6 100644
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableEditItem.cpp
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableEditItem.cpp
+@@ -169,6 +169,22 @@ void AutomatableEditItem::updateParameterStreams (TimePosition time)
+         p->updateFromAutomationSources (time);
+ }
+ 
++std::optional<TimePosition> AutomatableEditItem::getNextAutomationPointAfter (TimePosition time)
++{
++    std::optional<TimePosition> result;
++
++    if (numActiveParameters.load (std::memory_order_acquire) == 0)
++        return result;
++
++    const std::scoped_lock sl (activeParameterLock);
++
++    for (auto p : activeParameters)
++        if (auto next = p->getNextAutomationPointAfter (time))
++            result = result ? std::min (*result, *next) : *next;
++
++    return result;
++}
++
+ void AutomatableEditItem::resetRecordingStatus()
+ {
+     for (auto p : automatableParams)
+diff --git a/modules/tracktion_engine/model/automation/tracktion_AutomatableEditItem.h b/modules/tracktion_engine/model/automation/tracktion_AutomatableEditItem.h
+index f81f5ed..5575ed7 100644
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableEditItem.h
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableEditItem.h
+@@ -69,6 +69,10 @@ public:
+     */
+     void updateParameterStreams (TimePosition);
+ 
++    /** Returns the time of the first automation point after the given time on any active parameter.
++        Called on the audio thread. */
++    std::optional<TimePosition> getNextAutomationPointAfter (TimePosition);
++
+     /** Marks the end of an automation recording stream. Call this when play stops or starts. */
+     void resetRecordingStatus();
+ 
+diff --git a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
+index 41afe84..eb9053b 100644
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.cpp
+@@ -264,6 +264,16 @@ public:
+         return parameterStream->getCurrentValue();
+     }
+ 
++    std::optional<TimePosition> getNextPointAfter (TimePosition time) const
++    {
++        const juce::ScopedLock sl (parameterStreamLock);
++
++        if (parameterStream == nullptr)
++            return {};
++
++        return parameterStream->getNextPointAfter (time);
++    }
++
+     AutomatableParameter& parameter;
+     AutomationCurve curve;
+ 
+@@ -1188,6 +1198,14 @@ void AutomatableParameter::updateStream()
+                            });
+ }
+ 
++std::optional<TimePosition> AutomatableParameter::getNextAutomationPointAfter (TimePosition time) const
++{
++    if (! curveSource->isActive() || ! curveSource->isEnabled())
++        return {};
++
++    return curveSource->getNextPointAfter (time);
++}
++
+ void AutomatableParameter::updateFromAutomationSources (TimePosition time)
+ {
+     if (updateParametersRecursionCheck)
+@@ -1844,22 +1862,43 @@ int AutomationIterator::updateIndex (double newPosition)
+     if (! juce::isPositiveAndBelow (newIndex, points.size()))
+         newIndex = 0;
+ 
+-    if (newIndex > 0 && points.getReference (newIndex).time >= newPosition)
++    // A point takes effect at its own position, not just after it
++    const auto position = newPosition + tolerance;
++
++    if (newIndex > 0 && points.getReference (newIndex).time > position)
+     {
+         --newIndex;
+ 
+-        while (newIndex > 0 && points.getReference (newIndex).time >= newPosition)
++        while (newIndex > 0 && points.getReference (newIndex).time > position)
+             --newIndex;
+     }
+     else
+     {
+-        while (newIndex < points.size() - 1 && points.getReference (newIndex + 1).time < newPosition)
++        while (newIndex < points.size() - 1 && points.getReference (newIndex + 1).time <= position)
+             ++newIndex;
+     }
+ 
+     return newIndex;
+ }
+ 
++std::optional<TimePosition> AutomationIterator::getNextPointAfter (TimePosition time) const noexcept
++{
++    const auto usesTime = timeBase == AutomationCurve::TimeBase::time;
++    const auto position = (usesTime ? time.inSeconds()
++                                    : toBeats (EditPosition (time), tempoSequence).inBeats()) + tolerance;
++
++    const auto next = std::upper_bound (points.begin(), points.end(), position,
++                                        [] (double t, const AutoPoint& p) { return t < p.time; });
++
++    if (next == points.end())
++        return {};
++
++    if (usesTime)
++        return TimePosition::fromSeconds (next->time);
++
++    return toTime (EditPosition (BeatPosition::fromBeats (next->time)), tempoSequence);
++}
++
+ 
+ //==============================================================================
+ const char* AutomationDragDropTarget::automatableDragString = "automatableParamDrag";
+diff --git a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
+index 8c89c6c..93fc3b5 100644
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomatableParameter.h
+@@ -169,6 +169,10 @@ public:
+     /** Updates the parameter and modifier values from its current automation sources. */
+     void updateFromAutomationSources (TimePosition);
+ 
++    /** Returns the time of the first curve point after the given time, if there is one.
++        Called on the audio thread to split blocks exactly at automation points. */
++    std::optional<TimePosition> getNextAutomationPointAfter (TimePosition) const;
++
+     //==============================================================================
+     virtual bool isParameterActive() const                          { return true; }
+     virtual bool isDiscrete() const                                 { return false; }
+@@ -430,7 +434,13 @@ struct AutomationIterator
+     void setPosition (EditPosition) noexcept;
+     float getCurrentValue() noexcept            { return currentValue; }
+ 
++    /** Returns the time of the first point after the given time, if there is one. */
++    std::optional<TimePosition> getNextPointAfter (TimePosition) const noexcept;
++
+ private:
++    // Block times are calculated, so points this close count as being at the same time
++    static constexpr double tolerance = 1.0e-9;
++
+     int updateIndex (double position);
+ 
+     struct AutoPoint
+diff --git a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
+index 2f55d8c..0cdb588 100644
+--- a/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
++++ b/modules/tracktion_engine/playback/graph/tracktion_PluginNode.cpp
+@@ -225,6 +225,23 @@ void PluginNode::process (ProcessContext& pc)
+         {
+             auto numSamplesThisBlock = std::min (subBlockSize, numSamplesLeft);
+ 
++            if (subBlockSizeToUse > 0 && ! blockTimeRange.isEmpty())
++            {
++                // Split at fixed positions in the Edit, and exactly at automation points, so
++                // the result is sample accurate and doesn't depend on the device's block size
++                const auto startTime = blockTimeRange.getStart() + automationAdjustmentTime
++                                        + TimeDuration::fromSamples ((int64_t) numSamplesDone, sampleRate);
++                const auto gridSize = (int64_t) subBlockSizeToUse;
++                const auto gridOffset = ((toSamples (startTime, sampleRate) % gridSize) + gridSize) % gridSize;
++                auto numSamplesToSplit = gridSize - gridOffset;
++
++                if (auto nextPoint = plugin->getNextAutomationPointAfter (startTime))
++                    numSamplesToSplit = std::min (numSamplesToSplit,
++                                                  std::max ((int64_t) 1, (int64_t) std::ceil ((*nextPoint - startTime).inSeconds() * sampleRate - 1.0e-4)));
++
++                numSamplesThisBlock = std::min (numSamplesThisBlock, (choc::buffer::FrameCount) numSamplesToSplit);
++            }
++
+             auto outputAudioBuffer = toAudioBuffer (outputAudioView.getFrameRange (frameRangeWithStartAndLength (numSamplesDone, numSamplesThisBlock)));
+ 
+             const auto blockPropStart = (numSamplesDone / (double) blockNumSamples);

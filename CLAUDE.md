@@ -20,7 +20,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 
-- `PatternTest` must pass before every push. It checks every note, sample by sample.
+- `PatternTest` and `EngineTest` must pass before every push. The first checks every note, sample by sample. The second checks automation, VST3 hosting and recording against a simulated sound card.
 - After a push, check that the Windows build in GitHub Actions is green.
 - A bug in timing, routing or saving gets a test that fails before the fix.
 - `DawPrototype --benchmark` runs the drawing test. Results from Linux say nothing about Windows.
@@ -32,6 +32,7 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 - A placement refers to a pattern and never copies its notes.
 - `SongCompiler` holds clips owned by the `Edit`. Destroy it before the `Edit`.
 - Dependencies are pinned to exact commits in `CMakeLists.txt`. Do not move a pin as part of another change.
+- `patches/` holds our fixes to JUCE and Tracktion. CMake applies them after download, so they must match the pinned commits. Do not edit the downloaded code directly.
 
 ## Audio thread
 

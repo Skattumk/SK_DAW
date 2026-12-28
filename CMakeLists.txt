@@ -14,14 +14,25 @@ endif()
 # Dependencies are pinned to exact commits so every build uses the same code.
 # Tracktion's own JUCE submodule uses an SSH URL, so both are fetched over HTTPS here.
 # To use local copies: -DFETCHCONTENT_SOURCE_DIR_JUCE=... -DFETCHCONTENT_SOURCE_DIR_TRACKTION=...
+#
+# patches/ holds our own small fixes to them. Each patch must stay valid for the pinned commit.
+# Local copies are used as they are, without the patches.
 include(FetchContent)
 FetchContent_Declare(juce
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG f01dd340875e9858201327f703ea0ecea26a1623)
+    GIT_TAG f01dd340875e9858201327f703ea0ecea26a1623
+    GIT_CONFIG core.autocrlf=false
+    PATCH_COMMAND ${CMAKE_COMMAND}
+        -DPATCH=${CMAKE_SOURCE_DIR}/patches/juce-wait-for-frame.patch
+        -P ${CMAKE_SOURCE_DIR}/cmake/ApplyPatch.cmake)
 FetchContent_Declare(tracktion
     GIT_REPOSITORY https://github.com/Tracktion/tracktion_engine.git
     GIT_TAG f222a3b23ccf4d3ffd4abe1c5eea9ae5e75b76d2
     GIT_SUBMODULES ""
+    GIT_CONFIG core.autocrlf=false
+    PATCH_COMMAND ${CMAKE_COMMAND}
+        -DPATCH=${CMAKE_SOURCE_DIR}/patches/tracktion-sample-accurate-automation.patch
+        -P ${CMAKE_SOURCE_DIR}/cmake/ApplyPatch.cmake
     SOURCE_SUBDIR modules)
 FetchContent_MakeAvailable(juce tracktion)
 
@@ -61,6 +72,25 @@ target_sources(PatternTest PRIVATE tests/PatternTest.cpp)
 target_link_libraries(PatternTest PRIVATE daw_engine)
 
 
+# A tiny VST3 effect with a known gain and latency, so hosting can be checked exactly.
+juce_add_plugin(TestEffect
+    PRODUCT_NAME "SK Test Effect"
+    COMPANY_NAME "SK_DAW"
+    PLUGIN_MANUFACTURER_CODE Skdw
+    PLUGIN_CODE Skt1
+    FORMATS VST3
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+target_sources(TestEffect PRIVATE tests/TestEffect.cpp)
+target_link_libraries(TestEffect PRIVATE juce::juce_audio_utils)
+target_compile_definitions(TestEffect PUBLIC JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+
+juce_add_console_app(EngineTest PRODUCT_NAME "EngineTest")
+target_sources(EngineTest PRIVATE tests/EngineTest.cpp)
+target_link_libraries(EngineTest PRIVATE daw_engine)
+target_compile_definitions(EngineTest PRIVATE
+    TEST_EFFECT_PATH="$<GENEX_EVAL:$<TARGET_PROPERTY:TestEffect_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
+add_dependencies(EngineTest TestEffect_VST3)
+
 juce_add_gui_app(DawPrototype PRODUCT_NAME "DawPrototype")
 target_sources(DawPrototype PRIVATE
     src/app/Main.cpp
@@ -70,10 +100,11 @@ target_link_libraries(DawPrototype PRIVATE daw_engine)
 
 if(MSVC)
     target_compile_options(daw_engine PRIVATE /bigobj /MP /utf-8)
-    foreach(t PatternTest DawPrototype)
+    foreach(t PatternTest EngineTest DawPrototype)
         target_compile_options(${t} PRIVATE /W4 /bigobj /utf-8)
     endforeach()
 endif()
 
 enable_testing()
 add_test(NAME PatternTest COMMAND PatternTest)
+add_test(NAME EngineTest COMMAND EngineTest)

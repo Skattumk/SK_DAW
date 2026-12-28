@@ -66,6 +66,37 @@ namespace
         return file;
     }
 
+    /** Shows a plugin's own editor. Delete it before the plugin. */
+    class PluginWindow : public juce::DocumentWindow
+    {
+    public:
+        PluginWindow (juce::AudioPluginInstance& plugin, std::function<void()> closed)
+            : DocumentWindow (plugin.getName(), theme::panel, closeButton), onClose (std::move (closed))
+        {
+            setUsingNativeTitleBar (true);
+
+            if (auto* editor = plugin.createEditorIfNeeded())
+            {
+                setContentOwned (editor, true);
+                setResizable (editor->isResizable(), false);
+            }
+            else
+            {
+                setContentOwned (new juce::GenericAudioProcessorEditor (plugin), true);
+            }
+
+            centreWithSize (getWidth(), getHeight());
+            setVisible (true);
+        }
+
+        void closeButtonPressed() override      { onClose(); }
+
+    private:
+        std::function<void()> onClose;
+    };
+
+    juce::String utf8 (const char* text)        { return juce::String (juce::CharPointer_UTF8 (text)); }
+
     song::Song createDefaultSong()
     {
         song::Song s;
@@ -121,20 +152,36 @@ namespace
             });
             compiler->sync (song);
 
+            recordTrack = edit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr);
+            recordTrack->setName ("Opptak");
+
             auto& transport = edit->getTransport();
             transport.setLoopRange ({ tracktion::TimePosition(),
                                       edit->tempoSequence.toTime (tracktion::BeatPosition::fromBeats (numBars * 4.0)) });
             transport.looping = true;
 
-            for (auto* b : { &play, &patternButtons[0], &patternButtons[1], &audioSettings })
+            for (auto* b : { &play, &patternButtons[0], &patternButtons[1], &audioSettings,
+                             &choosePlugin, &openPlugin, &record })
                 addAndMakeVisible (b);
 
             play.setButtonText ("Spill av");
             play.onClick = [this]
             {
                 auto& t = edit->getTransport();
+
+                if (t.isRecording())
+                    return stopRecording();
+
                 t.isPlaying() ? t.stop (false, false) : t.playFromStart (true);
             };
+
+            choosePlugin.setButtonText ("Last VST3");
+            choosePlugin.onClick = [this] { showPluginMenu(); };
+            openPlugin.setButtonText (utf8 ("Åpne plugin"));
+            openPlugin.setEnabled (false);
+            openPlugin.onClick = [this] { showPluginWindow(); };
+            record.setButtonText ("Ta opp");
+            record.onClick = [this] { toggleRecording(); };
 
             audioSettings.setButtonText ("Lydenhet");
             audioSettings.onClick = [this] { showAudioSettings(); };
@@ -168,6 +215,10 @@ namespace
         ~PatternPage() override
         {
             edit->getTransport().stop (false, true);
+            pluginWindow = nullptr;
+            plugin = nullptr;
+            replacedInstrument = nullptr;
+            recordTrack = nullptr;
             compiler = nullptr;
             edit = nullptr;
             samples.deleteRecursively();
@@ -187,10 +238,18 @@ namespace
 
             audioSettings.setBounds (top.removeFromRight (110));
 
+            auto extras = getExtrasArea().withTrimmedTop (26).removeFromTop (30);
+
+            for (auto* b : { &choosePlugin, &openPlugin, &record })
+            {
+                b->setBounds (extras.removeFromLeft (110));
+                extras.removeFromLeft (6);
+            }
+
             for (int i = 0; i < 3; ++i)
                 faders[i].setBounds (getMixerArea().withTrimmedLeft (labelWidth)
                                          .withY (getMixerArea().getY() + 26 + i * 30).withHeight (26)
-                                         .withWidth (juce::jmin (460, getMixerArea().getWidth() - labelWidth)));
+                                         .withRight (getExtrasArea().getX() - 24));
         }
 
         void paint (juce::Graphics& g) override
@@ -251,6 +310,11 @@ namespace
             }
 
             drawHeading (g, "Mixer", getMixerArea());
+            drawHeading (g, "Plugin og opptak", getExtrasArea());
+
+            g.setColour (theme::text);
+            g.setFont (14.0f);
+            g.drawFittedText (status, getExtrasArea().withTrimmedTop (62), juce::Justification::topLeft, 3);
 
             for (int i = 0; i < 3; ++i)
             {
@@ -280,6 +344,7 @@ namespace
         juce::Rectangle<int> getStepArea() const        { return getLocalBounds().reduced (16).withTrimmedTop (48).removeFromTop (getStepHeight() * numChannels); }
         juce::Rectangle<int> getPlaylistArea() const    { return { 16, getStepArea().getBottom() + 18, getWidth() - 32, 26 + 2 * 38 }; }
         juce::Rectangle<int> getMixerArea() const       { return { 16, getPlaylistArea().getBottom() + 18, getWidth() - 32, 26 + 3 * 30 }; }
+        juce::Rectangle<int> getExtrasArea() const      { return getMixerArea().removeFromRight (getMixerArea().getWidth() / 2 - 12); }
         int getStepHeight() const                       { return juce::jlimit (20, 44, (getHeight() - 48 - 32 - 36 - 102 - 116) / numChannels); }
 
         juce::Rectangle<int> getStepBounds (int channel, int step) const
@@ -358,7 +423,7 @@ namespace
         void showAudioSettings()
         {
             auto selector = std::make_unique<juce::AudioDeviceSelectorComponent> (engine.getDeviceManager().deviceManager,
-                                                                                  0, 0, 2, 2, false, false, true, false);
+                                                                                  0, 2, 2, 2, false, false, true, false);
             selector->setSize (480, 340);
 
             juce::DialogWindow::LaunchOptions options;
@@ -370,8 +435,182 @@ namespace
             options.launchAsync();
         }
 
+        void setStatus (const juce::String& text)
+        {
+            status = text;
+            repaint();
+        }
+
+        juce::AudioPluginFormat* getVst3Format() const
+        {
+            for (auto* format : engine.getPluginManager().pluginFormatManager.getFormats())
+                if (format->getName() == "VST3")
+                    return format;
+
+            return nullptr;
+        }
+
+        void showPluginMenu()
+        {
+            auto* format = getVst3Format();
+
+            if (format == nullptr)
+                return;
+
+            // This only lists files. No plugin code runs until one is chosen.
+            const auto files = format->searchPathsForPlugins (format->getDefaultLocationsToSearch(), true, false);
+
+            if (files.isEmpty())
+                return setStatus (utf8 ("Fant ingen VST3-plugins på denne maskinen."));
+
+            juce::PopupMenu menu;
+
+            for (int i = 0; i < files.size(); ++i)
+                menu.addItem (i + 1, juce::File (files[i]).getFileNameWithoutExtension());
+
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (choosePlugin),
+                                [safe = juce::Component::SafePointer<PatternPage> (this), files] (int result)
+                                {
+                                    if (safe != nullptr && result > 0)
+                                        safe->loadPlugin (files[result - 1]);
+                                });
+        }
+
+        void removePlugin()
+        {
+            pluginWindow = nullptr;
+            openPlugin.setEnabled (false);
+
+            if (plugin != nullptr)
+                plugin->removeFromParent();
+
+            if (replacedInstrument != nullptr)
+                compiler->getChannelTrack (numChannels - 1)->pluginList.insertPlugin (replacedInstrument, 0, nullptr);
+
+            plugin = nullptr;
+            replacedInstrument = nullptr;
+        }
+
+        /** An instrument takes over the Bass channel. An effect goes on the drum insert. */
+        void loadPlugin (const juce::String& file)
+        {
+            edit->getTransport().stop (false, false);
+            removePlugin();
+
+            juce::OwnedArray<juce::PluginDescription> found;
+            engine.getPluginManager().knownPluginList.scanAndAddFile (file, true, found, *getVst3Format());
+
+            if (found.isEmpty())
+                return setStatus (utf8 ("Klarte ikke å lese ") + juce::File (file).getFileName());
+
+            const auto& description = *found[0];
+            auto& list = description.isInstrument ? compiler->getChannelTrack (numChannels - 1)->pluginList
+                                                  : compiler->getInsertTrack (0)->pluginList;
+
+            if (description.isInstrument)
+            {
+                replacedInstrument = list[0];
+                replacedInstrument->removeFromParent();
+            }
+
+            auto inserted = list.insertPlugin (te::ExternalPlugin::create (engine, description), 0);
+            plugin = dynamic_cast<te::ExternalPlugin*> (inserted.get());
+
+            if (plugin == nullptr || plugin->getAudioPluginInstance() == nullptr)
+            {
+                const auto error = plugin != nullptr ? plugin->getLoadError() : juce::String();
+                removePlugin();
+                return setStatus (utf8 ("Kunne ikke starte ") + description.name + ". " + error);
+            }
+
+            openPlugin.setEnabled (true);
+            setStatus (description.name + (description.isInstrument ? utf8 (" spiller Bass-raden.") : utf8 (" ligger på Trommer i mixeren.")));
+        }
+
+        void showPluginWindow()
+        {
+            if (plugin == nullptr || plugin->getAudioPluginInstance() == nullptr)
+                return;
+
+            if (pluginWindow != nullptr)
+                return pluginWindow->toFront (true);
+
+            pluginWindow = std::make_unique<PluginWindow> (*plugin->getAudioPluginInstance(),
+                                                           [safe = juce::Component::SafePointer<PatternPage> (this)]
+            {
+                // The window cannot delete itself while it is handling the click.
+                juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->pluginWindow = nullptr; });
+            });
+        }
+
+        void toggleRecording()
+        {
+            auto& transport = edit->getTransport();
+
+            if (transport.isRecording())
+                return stopRecording();
+
+            const auto inputs = engine.getDeviceManager().getWaveInputDevices();
+
+            if (inputs.empty())
+                return setStatus (utf8 ("Ingen input er valgt. Trykk Lydenhet og velg mikrofonen."));
+
+            transport.stop (false, false);
+
+            for (auto* clip : juce::Array<te::Clip*> (recordTrack->getClips()))
+                clip->removeFromParent();
+
+            auto* input = inputs[0];
+            input->setEnabled (true);
+            input->setMonitorMode (te::InputDevice::MonitorMode::off);   // avoids feedback through the speakers
+            transport.ensureContextAllocated();
+
+            for (auto* instance : transport.getCurrentPlaybackContext()->getAllInputs())
+                if (&instance->owner == input)
+                    if (instance->setTarget (recordTrack->itemID, true, nullptr, 0))
+                        instance->setRecordingEnabled (recordTrack->itemID, true);
+
+            transport.looping = false;
+            transport.setPosition (tracktion::TimePosition());
+            transport.record (false, false);
+            setStatus (transport.isRecording() ? "Tar opp fra " + input->getName() + utf8 (". Trykk Stopp opptak når du er ferdig.")
+                                               : utf8 ("Opptaket startet ikke. Sjekk Lydenhet."));
+        }
+
+        void stopRecording()
+        {
+            auto& transport = edit->getTransport();
+            transport.stop (false, false);
+            transport.looping = true;
+
+            for (auto* clip : recordTrack->getClips())
+            {
+                auto* wave = dynamic_cast<te::WaveAudioClip*> (clip);
+
+                if (wave == nullptr)
+                    continue;
+
+                std::unique_ptr<juce::AudioFormatReader> reader (te::AudioFileUtils::createReaderFor (engine, wave->getCurrentSourceFile()));
+
+                if (reader == nullptr)
+                    continue;
+
+                juce::Range<float> levels[2];
+                reader->readMaxLevels (0, reader->lengthInSamples, levels, juce::jmin (2, (int) reader->numChannels));
+                const auto peak = juce::jmax (std::abs (levels[0].getStart()), std::abs (levels[0].getEnd()));
+
+                return setStatus ("Tok opp " + juce::String ((double) reader->lengthInSamples / reader->sampleRate, 1) + " s, topp "
+                                    + juce::Decibels::toString (peak, 1) + utf8 (". Trykk Spill av for å høre det sammen med beaten."));
+            }
+
+            setStatus (utf8 ("Fikk ikke noe opptak. Sjekk Lydenhet."));
+        }
+
         void timerCallback() override
         {
+            const auto recording = edit->getTransport().isRecording();
+            record.setButtonText (recording ? "Stopp opptak" : "Ta opp");
+            choosePlugin.setEnabled (! recording);
             const auto playing = edit->getTransport().isPlaying();
             play.setButtonText (playing ? "Stopp" : "Spill av");
 
@@ -390,7 +629,12 @@ namespace
                                  .getNonexistentChildFile ("DawPrototype", {});
         std::unique_ptr<te::Edit> edit;
         std::unique_ptr<SongCompiler> compiler;
-        juce::TextButton play, audioSettings, patternButtons[numPatterns];
+        te::AudioTrack::Ptr recordTrack;
+        te::ExternalPlugin::Ptr plugin;
+        te::Plugin::Ptr replacedInstrument;
+        std::unique_ptr<PluginWindow> pluginWindow;
+        juce::String status { utf8 ("Last en VST3 eller ta opp fra mikrofonen.") };
+        juce::TextButton play, audioSettings, patternButtons[numPatterns], choosePlugin, openPlugin, record;
         juce::Slider faders[3];
         int selectedPattern = 0, nextPlacementId = 1000;
         bool wasPlaying = false;
