@@ -1,0 +1,57 @@
+# SK_DAW
+
+A free, open source, pattern-based DAW for Windows: C++20, JUCE 9 and Tracktion Engine. Version 1 needs patterns, piano roll, playlist, mixer, built-in effects, VST3 hosting, recording and automation. Budget: 0 NOK.
+
+**Status: phase 0, a throwaway prototype.** It exists to test risks, not to become the product. Update this line when the phase changes.
+
+## Working with Kevin
+
+- Reply in Norwegian, short and direct. Write code, comments and commit messages in English. UI text is Norwegian for now.
+- He knows IT well, but not C++ or audio programming. Explain those terms briefly.
+- Say plainly what has not been tested. CI cannot check sound, latency, dropouts or drawing speed; only Kevin can, on real hardware.
+
+## Build and test
+
+```
+cmake --preset windows
+cmake --build --preset windows-release --parallel
+ctest --test-dir build -C Release --output-on-failure
+```
+
+On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
+
+- `PatternTest` must pass before every push. It checks every note, sample by sample.
+- After a push, check that the Windows build in GitHub Actions is green.
+- A bug in timing, routing or saving gets a test that fails before the fix.
+- `DawPrototype --benchmark` runs the drawing test. Results from Linux say nothing about Windows.
+
+## Architecture
+
+- `src/song/Song.h` is our own model. It must not include JUCE or Tracktion.
+- `SongCompiler` is the only place that translates the model to Tracktion, so that the engine can be replaced. UI code changes the `Song` and calls `sync()`.
+- A placement refers to a pattern and never copies its notes.
+- `SongCompiler` holds clips owned by the `Edit`. Destroy it before the `Edit`.
+- Dependencies are pinned to exact commits in `CMakeLists.txt`. Do not move a pin as part of another change.
+
+## Audio thread
+
+Code that runs in the audio callback (`applyToBuffer`, `processBlock` and everything they call) must not:
+
+- lock a mutex or wait for another thread
+- allocate or free memory, including growing a `std::vector` or building a `juce::String`
+- read or write files, log, or call the UI
+
+Prepare memory in `initialise`. Pass data between threads with atomics or a lock-free FIFO. These mistakes compile and often sound fine until the machine is under load, so check for them in every review.
+
+## Licences and copyright
+
+- The app is AGPL-3.0-only. New source files start with `// SPDX-License-Identifier: AGPL-3.0-only`.
+- Dependencies must be compatible with AGPLv3. Never add code that is GPLv2-only, non-commercial or without a licence. Ask Kevin before adding any dependency.
+- Do not copy code, icons, graphics, skins, presets, samples or manual text from FL Studio or any other DAW, and do not decompile them. Workflow ideas are fine.
+- Keep "FL", "Fruity" and "VST" out of the product name and logo.
+- Sounds must be CC0 or made by us. Record the source and licence of every file when it is added.
+
+## Security
+
+- Treat project files, presets, samples and MIDI as untrusted input: validate lengths and never load a DLL path from a project file.
+- Never commit secrets. No telemetry.
