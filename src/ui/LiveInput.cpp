@@ -131,17 +131,6 @@ LiveClock::Reading LiveClock::read() const
 }
 
 //==============================================================================
-LiveInput::LiveInput (te::Engine& e) : engine (e)
-{
-    // An empty name means every device that is turned on.
-    engine.getDeviceManager().deviceManager.addMidiInputDeviceCallback ({}, this);
-}
-
-LiveInput::~LiveInput()
-{
-    engine.getDeviceManager().deviceManager.removeMidiInputDeviceCallback ({}, this);
-}
-
 LiveQueue& LiveInput::getQueue (int channel)
 {
     while ((int) queues.size() <= channel)
@@ -159,8 +148,19 @@ void LiveInput::send (int channel, const juce::MidiMessage& m, double time)
 
     sounding.set ((size_t) m.getNoteNumber(), m.isNoteOn());
 
+    // A key that is lifted with the pedal down goes on sounding, and that is what should be recorded.
+    if (m.isNoteOff() && isPedalDown)
+        sustained.insert ({ channel, m.getNoteNumber() });
+    else
+        addEvent (time, channel, m.getNoteNumber(), m.isNoteOn() ? m.getVelocity() : 0);
+}
+
+void LiveInput::addEvent (double time, int channel, int pitch, int velocity)
+{
+    sustained.erase ({ channel, pitch });
+
     if (events.size() < 10000)
-        events.push_back ({ time, channel, m.getNoteNumber(), m.isNoteOn() ? m.getVelocity() : 0 });
+        events.push_back ({ time, channel, pitch, velocity });
 }
 
 void LiveInput::setChannel (int channel)
@@ -226,6 +226,13 @@ void LiveInput::handleMessage (const juce::MidiMessage& original)
     else if (m.isController() || m.isPitchWheel() || m.isChannelPressure() || m.isAftertouch())
     {
         send (current, m, now);
+
+        if (m.isSustainPedalOn())
+            isPedalDown = true;
+
+        if (m.isSustainPedalOff() && std::exchange (isPedalDown, false))
+            for (const auto ended = sustained; auto& [channel, pitch] : ended)
+                addEvent (now, channel, pitch, 0);
     }
 }
 
@@ -241,17 +248,47 @@ std::vector<LiveInput::Event> LiveInput::takeEvents()
     return std::exchange (events, {});
 }
 
+bool LiveInput::isDeviceOn (juce::PropertiesFile& settings, const juce::String& identifier)
+{
+    return ! juce::StringArray::fromLines (settings.getValue ("midiOff")).contains (identifier);
+}
+
+void LiveInput::setDeviceOn (juce::PropertiesFile& settings, const juce::String& identifier, bool on)
+{
+    auto off = juce::StringArray::fromLines (settings.getValue ("midiOff"));
+    off.removeEmptyStrings();
+
+    if (on)
+        off.removeString (identifier);
+    else
+        off.addIfNotAlreadyThere (identifier);
+
+    settings.setValue ("midiOff", off.joinIntoString ("\n"));
+}
+
+/** Not through juce::AudioDeviceManager: it does not open a keyboard again that was pulled out, and it would store
+    the sound card that happens to be open as if the user had chosen it. */
 void LiveInput::updateDevices (juce::PropertiesFile& settings)
 {
-    auto seen = juce::StringArray::fromLines (settings.getValue ("midiInputs"));
-    seen.removeEmptyStrings();
-    auto& devices = engine.getDeviceManager().deviceManager;
+    const auto available = juce::MidiInput::getAvailableDevices();
 
-    for (auto& input : juce::MidiInput::getAvailableDevices())
-        if (seen.addIfNotAlreadyThere (input.identifier))
-            devices.setMidiInputDeviceEnabled (input.identifier, true);
+    const auto gone = std::erase_if (devices, [&] (auto& entry)
+    {
+        return ! isDeviceOn (settings, entry.first)
+                || std::none_of (available.begin(), available.end(), [&] (auto& d) { return d.identifier == entry.first; });
+    });
 
-    settings.setValue ("midiInputs", seen.joinIntoString ("\n"));
+    for (auto& d : available)
+        if (isDeviceOn (settings, d.identifier) && devices.count (d.identifier) == 0)
+            if (auto input = juce::MidiInput::openDevice (d.identifier, this))
+            {
+                input->start();
+                devices.emplace (d.identifier, std::move (input));
+            }
+
+    // Its keys and its pedal can have been down.
+    if (gone > 0)
+        allNotesOff();
 }
 
 te::Plugin::Ptr LiveInput::createInput (te::Edit& edit, int channel)

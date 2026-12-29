@@ -24,10 +24,12 @@ namespace song
     };
 
     /** The most of each that a song can have. The engine must allow as much, see SongEngineBehaviour. */
-    constexpr size_t maxInserts = 500, maxChannels = 1000, maxClips = 200000, maxEffects = 64;
+    constexpr size_t maxInserts = 500, maxChannels = 1000, maxClips = 200000, maxEffects = 64, maxTracks = 1000;
 
-    /** 2: audio, and clips that are cut. */
-    constexpr int fileVersion = 2;
+    constexpr double maxSeconds = 100000.0;                 ///< of a sound file
+
+    /** 2: audio, and clips that are cut. 3: automation. */
+    constexpr int fileVersion = 3;
     constexpr size_t largestFile = 256 * 1024 * 1024;          ///< plugins can remember a lot
 
     std::string toText (const Song&);

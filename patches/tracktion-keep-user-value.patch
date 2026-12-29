@@ -1,0 +1,19 @@
+diff --git a/modules/tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h b/modules/tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h
+index 58f610f..f8d4259 100644
+--- a/modules/tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h
++++ b/modules/tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h
+@@ -119,7 +119,14 @@ public:
+     void valueChangedByPlugin()
+     {
+         if (auto p = getParam())
++        {
++            // A plugin also reports the values that it was given by automation. Those are not
++            // the user's, so the explicit value must stay as it is.
++            if (isAutomationActive() && std::abs (p->getValue() - getCurrentValue()) < 0.001f)
++                return;
++
+             setParameter (p->getValue(), juce::sendNotification);
++        }
+     }
+ 
+     juce::String getParameterName() const override

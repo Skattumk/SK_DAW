@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(DawPrototype VERSION 0.0.1 LANGUAGES C CXX)
+project(SkDaw VERSION 0.0.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,27 +17,7 @@ endif()
 #
 # patches/ holds our own small fixes to them. Each patch must stay valid for the pinned commit.
 # Local copies are used as they are, without the patches.
-include(FetchContent)
-FetchContent_Declare(juce
-    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG f01dd340875e9858201327f703ea0ecea26a1623
-    GIT_CONFIG core.autocrlf=false
-    PATCH_COMMAND ${CMAKE_COMMAND}
-        -DPATCH=${CMAKE_SOURCE_DIR}/patches/juce-wait-for-frame.patch
-        -P ${CMAKE_SOURCE_DIR}/cmake/ApplyPatch.cmake
-    COMMAND ${CMAKE_COMMAND}
-        -DPATCH=${CMAKE_SOURCE_DIR}/patches/juce-owned-windows-stay.patch
-        -P ${CMAKE_SOURCE_DIR}/cmake/ApplyPatch.cmake)
-FetchContent_Declare(tracktion
-    GIT_REPOSITORY https://github.com/Tracktion/tracktion_engine.git
-    GIT_TAG f222a3b23ccf4d3ffd4abe1c5eea9ae5e75b76d2
-    GIT_SUBMODULES ""
-    GIT_CONFIG core.autocrlf=false
-    PATCH_COMMAND ${CMAKE_COMMAND}
-        -DPATCH=${CMAKE_SOURCE_DIR}/patches/tracktion-sample-accurate-automation.patch
-        -P ${CMAKE_SOURCE_DIR}/cmake/ApplyPatch.cmake
-    SOURCE_SUBDIR modules)
-FetchContent_MakeAvailable(juce tracktion)
+include(cmake/Dependencies.cmake)
 
 # The song itself, changes to it and the file format. Without JUCE and the engine, so it is quick to test.
 add_library(daw_song STATIC src/song/SongEdits.cpp src/song/SongFile.cpp)
@@ -134,14 +114,6 @@ target_compile_definitions(EngineTest PRIVATE
     TEST_EFFECT_PATH="$<GENEX_EVAL:$<TARGET_PROPERTY:TestEffect_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 add_dependencies(EngineTest TestEffect_VST3)
 
-juce_add_gui_app(DawPrototype PRODUCT_NAME "DawPrototype")
-target_sources(DawPrototype PRIVATE
-    src/app/Main.cpp
-    src/app/PatternPage.cpp
-    src/app/TimelinePage.cpp)
-target_link_libraries(DawPrototype PRIVATE daw_engine)
-
-# The real app. The prototype above stays until this one has recording and plugins too.
 juce_add_binary_data(daw_fonts SOURCES assets/fonts/Geist-Regular.ttf assets/fonts/Geist-SemiBold.ttf)
 
 add_library(daw_ui STATIC
@@ -163,6 +135,7 @@ add_library(daw_ui STATIC
     src/ui/TransportBar.cpp
     src/ui/panels/BrowserPanel.cpp
     src/ui/panels/ChannelPanel.cpp
+    src/ui/panels/CurvePanel.cpp
     src/ui/panels/MixerPanel.cpp
     src/ui/panels/NotesPanel.cpp
     src/ui/panels/PlaylistPanel.cpp)
@@ -202,7 +175,7 @@ endif()
 if(MSVC)
     target_compile_options(daw_engine PRIVATE /bigobj /MP /utf-8)
     target_compile_options(daw_ui PRIVATE /W4 /bigobj /MP /utf-8)
-    foreach(t daw_song daw_dock SongTest PatternTest EngineTest DawPrototype SkDaw DockTest SessionTest UiTest ProjectTest)
+    foreach(t daw_song daw_dock SongTest PatternTest EngineTest SkDaw DockTest SessionTest UiTest ProjectTest)
         target_compile_options(${t} PRIVATE /W4 /bigobj /utf-8)
     endforeach()
 endif()

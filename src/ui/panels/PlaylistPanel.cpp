@@ -41,37 +41,65 @@ namespace
         Waveforms (Session& s, std::function<void()> changed) : session (s), onChange (std::move (changed)) {}
         ~Waveforms() override       { clear(); }
 
-        juce::AudioThumbnail& get (const std::string& sound)
+        /** nullptr if the file is not there, or cannot be read. */
+        juce::AudioThumbnail* get (const std::string& sound)
         {
-            auto& shape = shapes[sound];
+            auto& entry = shapes[sound];
 
-            if (shape == nullptr)
+            // Not on every paint: the file can be on a slow disk. It can also come back, or be exported again.
+            if (const auto now = juce::Time::getMillisecondCounter(); entry.lastLook == 0 || now - entry.lastLook > 3000)
             {
-                shape = std::make_unique<juce::AudioThumbnail> (256, session.getFormats(), cache);
-                shape->addChangeListener (this);
+                entry.lastLook = juce::jmax ((juce::uint32) 1, now);
+                const auto file = session.getSoundFile (sound);
+                const auto time = file.existsAsFile() ? file.getLastModificationTime() : juce::Time();
 
-                if (const auto file = session.getSoundFile (sound); file.existsAsFile())
-                    shape->setSource (new juce::FileInputSource (file));
+                if (std::exchange (entry.time, time) != time)
+                {
+                    remove (entry);
+
+                    // The length is checked here too, because a thumbnail would believe anything.
+                    if (time != juce::Time() && session.getSeconds (sound) > 0.0)
+                    {
+                        entry.shape = std::make_unique<juce::AudioThumbnail> (256, session.getFormats(), cache);
+                        entry.shape->addChangeListener (this);
+                        entry.shape->setSource (new juce::FileInputSource (file, true));
+                    }
+                }
             }
 
-            return *shape;
+            return entry.shape.get();
         }
 
         void clear()
         {
             for (auto& entry : shapes)
-                entry.second->removeChangeListener (this);
+                remove (entry.second);
 
             shapes.clear();
         }
 
     private:
+        struct Entry
+        {
+            std::unique_ptr<juce::AudioThumbnail> shape;
+            juce::Time time;
+            juce::uint32 lastLook = 0;
+        };
+
+        void remove (Entry& entry)
+        {
+            if (entry.shape != nullptr)
+                entry.shape->removeChangeListener (this);
+
+            entry.shape = nullptr;
+        }
+
         void changeListenerCallback (juce::ChangeBroadcaster*) override     { onChange(); }
 
         Session& session;
         std::function<void()> onChange;
         juce::AudioThumbnailCache cache { 64 };
-        std::map<std::string, std::unique_ptr<juce::AudioThumbnail>> shapes;
+        std::map<std::string, Entry> shapes;
     };
 
     /** Volume, pan and mixer track of a sound file in the playlist. */
@@ -80,6 +108,7 @@ namespace
     public:
         AudioSettings (Session& s, int audioIndex) : session (s), audio (audioIndex)
         {
+            pan.setTypedInPercent();
             const auto& a = session.getSong().audio[(size_t) audio];
             volume.setNormalisableRange (knobVolumeRange());
             volume.setValue (a.volumeDb, juce::dontSendNotification);
@@ -217,22 +246,35 @@ namespace
         {
             const auto* p = findPlacement (e.getPosition());
             using Cursor = juce::MouseCursor;
+            showSlice (p != nullptr && tools.get() == Tool::slice ? p : nullptr, e);
             setMouseCursor (p == nullptr || tools.get() == Tool::remove ? Cursor::NormalCursor
                              : tools.get() == Tool::slice ? Cursor::IBeamCursor
                              : canTrim() && getEdgeAt (*p, e.x) != Edge::none ? Cursor::LeftRightResizeCursor
                              : isOnMenu (*p, e.getPosition()) ? Cursor::PointingHandCursor : Cursor::DraggingHandCursor);
         }
 
+        void mouseExit (const juce::MouseEvent& e) override     { showSlice (nullptr, e); }
+
         void mouseDown (const juce::MouseEvent& e) override
         {
             action = Action::none;
+            isStill = false;
 
             if (e.x < headerWidth)
             {
                 if (const auto lane = getLaneAt (e.y); lane >= 0 && e.mods.isPopupMenu())
                 {
                     juce::PopupMenu menu;
+                    const auto count = (int) session.getSong().tracks.size();
+                    const auto edit = [this] (std::function<void (song::Song&)> f) { return [this, f = std::move (f)] { session.change (f); }; };
                     menu.addItem (theme::utf8 ("Gi nytt navn …"), [this, lane] { actions::renameTrack (session, lane, this); });
+                    menu.addSeparator();
+                    menu.addItem ("Nytt spor over", edit ([lane] (song::Song& s) { song::insertTrack (s, lane); }));
+                    menu.addItem ("Nytt spor under", edit ([lane] (song::Song& s) { song::insertTrack (s, lane + 1); }));
+                    menu.addItem ("Flytt opp", lane > 0, false, edit ([lane] (song::Song& s) { song::moveTrack (s, lane, lane - 1); }));
+                    menu.addItem ("Flytt ned", lane + 1 < count, false, edit ([lane] (song::Song& s) { song::moveTrack (s, lane, lane + 1); }));
+                    menu.addSeparator();
+                    menu.addItem ("Slett sporet og klippene", count > 1, false, edit ([lane] (song::Song& s) { song::removeTrack (s, lane); }));
                     menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
                 }
 
@@ -292,8 +334,9 @@ namespace
             if (tools.get() == Tool::slice)
             {
                 if (clip != nullptr)
-                    session.change ([id = clip->id, at = snapped (beat, e.mods)] (song::Song& s) { song::sliceClip (s, id, at); });
+                    session.change ([id = clip->id, at = getSliceBeat (*clip, e)] (song::Song& s) { song::sliceClip (s, id, at); });
 
+                showSlice (nullptr, e);
                 return;
             }
 
@@ -319,9 +362,9 @@ namespace
 
                 moving = selected.empty() ? song::Ids { heldId } : selected;
 
-                if (e.mods.isShiftDown())
-                    leaveCopies();
-
+                // A click is not a drag. A clip that has been put in its place by hand must not jump to the grid.
+                isStill = true;
+                leavesCopies = e.mods.isShiftDown();
                 startMoving (beat, lane);
 
                 if (edge != Edge::none)
@@ -346,6 +389,20 @@ namespace
         void mouseDrag (const juce::MouseEvent& e) override
         {
             const auto beat = xToBeat (e.x);
+
+            if (isStill && (action == Action::move || action == Action::trimStart || action == Action::trimEnd))
+            {
+                if (e.getDistanceFromDragStart() < 4)
+                    return;
+
+                isStill = false;
+
+                if (std::exchange (leavesCopies, false))
+                {
+                    leaveCopies();
+                    original = session.getSong().playlist;
+                }
+            }
 
             switch (action)
             {
@@ -397,7 +454,9 @@ namespace
                     if (held == original.end())
                         break;
 
-                    const auto distance = snapped (held->startBeat + beat - grabBeat, e.mods) - held->startBeat;
+                    // A clip that is off the grid stays as far off it.
+                    const auto isOnGrid = std::abs (snapButton.round (held->startBeat, {}) - held->startBeat) < 0.001;
+                    const auto distance = isOnGrid ? snapped (held->startBeat + beat - grabBeat, e.mods) - held->startBeat : snapButton.round (beat - grabBeat, e.mods);
                     session.change ([&, this] (song::Song& s)
                     {
                         putBack (s);
@@ -417,9 +476,11 @@ namespace
                     session.change ([&, this] (song::Song& s)
                     {
                         putBack (s);
-                        const auto edge = held->startBeat + (action == Action::trimEnd ? song::getLength (s, *held) : 0.0);
-                        const auto distance = snapped (beat, e.mods) - edge;
-                        song::trimClips (s, moving, action == Action::trimStart ? distance : 0.0, action == Action::trimEnd ? distance : 0.0);
+                        const bool isEnd = action == Action::trimEnd;
+                        const auto start = held->startBeat, end = start + song::getLength (s, *held);
+                        const auto step = getFineStep (isEnd ? beat - start : end - beat, e.mods);
+                        const auto to = step > 0.0 ? std::round (beat / step) * step : beat;
+                        song::trimClips (s, moving, isEnd ? 0.0 : to - start, isEnd ? to - end : 0.0, step);
                     });
                     break;
                 }
@@ -460,6 +521,9 @@ namespace
             {
                 if (clip->kind == song::Placement::Kind::audio)
                     return showAudioSettings (*clip);
+
+                if (clip->kind == song::Placement::Kind::automation)
+                    return session.editCurve (clip->id);
 
                 session.selectPattern (clip->item);
                 openPattern();
@@ -586,16 +650,50 @@ namespace
 
         Edge getEdgeAt (const song::Placement& p, int x) const
         {
-            // A narrow clip can only be moved, or there would be nothing left to hold.
+            // A narrow clip can be made longer, and moved with the rest of it.
             const auto b = getBounds (p);
-            const auto grip = b.getWidth() < 24.0f ? 0.0f : 6.0f;
-            return (float) x < b.getX() + grip ? Edge::start : (float) x >= b.getRight() - grip ? Edge::end : Edge::none;
+            const bool isNarrow = b.getWidth() < 24.0f;
+            return ! isNarrow && (float) x < b.getX() + 6.0f ? Edge::start
+                    : (float) x >= b.getRight() - (isNarrow ? b.getWidth() / 3.0f : 6.0f) ? Edge::end : Edge::none;
         }
 
         bool isOnMenu (const song::Placement& p, juce::Point<int> at) const
         {
             const auto b = getBounds (p);
-            return hasMenu (b) && getMenuArea (b).contains (at.toFloat());
+            return hasMenu (b) && ! isRepeat (p) && getMenuArea (b).withTrimmedLeft (4.0f).contains (at.toFloat());
+        }
+
+        /** The grid, or a finer one when something is shorter than its steps. 0 is no grid. */
+        double getFineStep (double length, const juce::ModifierKeys& mods) const
+        {
+            auto step = mods.isAltDown() ? 0.0 : snapButton.get();
+
+            while (step > length && step > song::shortestClip)
+                step /= 4.0;
+
+            return step;
+        }
+
+        /** On the grid, but always inside the clip. */
+        double getSliceBeat (const song::Placement& p, const juce::MouseEvent& e) const
+        {
+            const auto beat = xToBeat (e.x), end = p.startBeat + song::getLength (session.getSong(), p);
+
+            for (auto step = getFineStep (end - p.startBeat, e.mods); step >= song::shortestClip / 4.0; step /= 4.0)
+                if (const auto at = std::round (beat / step) * step; at > p.startBeat + 0.01 && at < end - 0.01)
+                    return at;
+
+            return beat;
+        }
+
+        /** Where the clip would be divided. */
+        void showSlice (const song::Placement* p, const juce::MouseEvent& e)
+        {
+            const auto line = p != nullptr ? juce::Rectangle<int> (juce::roundToInt (beatToX (getSliceBeat (*p, e))), getLaneY (p->track) + 1, 1, laneHeight - 3) : juce::Rectangle<int>();
+
+            if (const auto old = std::exchange (sliceLine, line); old != line)
+                for (auto& r : { old, line })
+                    repaint (r.expanded (1));
         }
 
         static bool hasMenu (juce::Rectangle<float> b)                              { return b.getWidth() > 44.0f; }
@@ -613,6 +711,11 @@ namespace
                 menu.addItem (theme::utf8 ("Volum, pan og mixer-spor …"), [this, id] { if (const auto* q = findId (id)) showAudioSettings (*q); });
                 menu.addItem (theme::utf8 ("Gi nytt navn …"), [this, item] { if (item < (int) session.getSong().audio.size()) actions::renameAudio (session, item, this); });
                 menu.addItem ("Vis filen", [this, item] { if (item < (int) session.getSong().audio.size()) session.getSoundFile (session.getSong().audio[(size_t) item].sound).revealToUser(); });
+            }
+            else if (p.kind == song::Placement::Kind::automation)
+            {
+                menu.addItem ("Rediger kurven", [this, id] { if (findId (id) != nullptr) session.editCurve (id); });
+                menu.addItem (theme::utf8 ("Gi nytt navn …"), [this, item] { if (item < (int) session.getSong().automation.size()) actions::renameAutomation (session, item, this); });
             }
             else
             {
@@ -651,12 +754,12 @@ namespace
         void itemDropped (const SourceDetails& d) override
         {
             const auto text = d.description.toString().fromFirstOccurrenceOf (":", false, false);
-            drop (text.upToFirstOccurrenceOf ("\n", false, false).toStdString(), text.fromFirstOccurrenceOf ("\n", false, false), d.localPosition, 0);
+            drop ({ { text.upToFirstOccurrenceOf ("\n", false, false).toStdString(), text.fromFirstOccurrenceOf ("\n", false, false) } }, d.localPosition);
         }
 
         bool isInterestedInFileDrag (const juce::StringArray& files) override
         {
-            return std::any_of (files.begin(), files.end(), [this] (auto& f) { return session.getFormats().findFormatForFileExtension (juce::File (f).getFileExtension()) != nullptr; });
+            return std::any_of (files.begin(), files.end(), [] (auto& f) { return Session::isSoundFile (juce::File (f)); });
         }
 
         void fileDragMove (const juce::StringArray&, int x, int y) override     { showDrop ({ x, y }); }
@@ -664,19 +767,37 @@ namespace
 
         void filesDropped (const juce::StringArray& files, int x, int y) override
         {
-            for (int i = 0; i < files.size(); ++i)
-                drop (juce::File (files[i]).getFullPathName().toStdString(), juce::File (files[i]).getFileNameWithoutExtension(), { x, y }, i);
+            std::vector<std::pair<std::string, juce::String>> sounds;
+
+            for (auto& f : files)
+                if (Session::isSoundFile (juce::File (f)))
+                    sounds.emplace_back (juce::File (f).getFullPathName().toStdString(), juce::File (f).getFileNameWithoutExtension());
+
+            drop (sounds, { x, y });
         }
 
-        void drop (const std::string& sound, const juce::String& name, juce::Point<int> at, int lanesDown)
+        /** Below each other, from the track under the mouse. */
+        void drop (const std::vector<std::pair<std::string, juce::String>>& sounds, juce::Point<int> at)
         {
             showDrop ({ -1, -1 });
-            const auto lane = getLaneAt (at.y);
+            auto lane = getLaneAt (at.y);
             const auto beat = snapButton.floor (xToBeat (at.x), {});
+            juce::StringArray failed;
+            session.beginGesture();
 
-            if (actions::addAudio (session, sound, name, beat, lane < 0 ? actions::getFreeTrack (session.getSong()) : lane + lanesDown) == 0)
-                juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle ("Kan ikke lese lyden").withMessage (name)
-                                                  .withButton ("OK", 0).withAssociatedComponent (this), [] (int) {});
+            for (auto& [sound, name] : sounds)
+            {
+                if (actions::addAudio (session, sound, name, beat, lane < 0 ? song::getFreeTrack (session.getSong()) : lane) == 0)
+                    failed.add (name);
+                else if (lane >= 0)
+                    ++lane;
+            }
+
+            session.endGesture();
+
+            if (! failed.isEmpty())
+                juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle ("Kan ikke lese lyden")
+                                                  .withMessage (failed.joinIntoString ("\n", 0, 12)).withButton ("OK", 0).withAssociatedComponent (this), [] (int) {});
         }
 
         /** Where a sound will land. */
@@ -777,11 +898,11 @@ namespace
             repaint();
         }
 
-        void copy()         { clipboard = song::copyClips (session.getSong().playlist, selected); }
+        void copy()         { clipboard = song::copy (session.getSong(), selected); }
 
         void paste()
         {
-            if (! clipboard.empty())
+            if (! clipboard.clips.empty())
                 session.change ([this] (song::Song& s) { selected = song::pasteClips (s, clipboard); });
         }
 
@@ -819,7 +940,7 @@ namespace
         /** There is always room for more. A recording can go on past the end of the song. */
         double getEndBeat() const
         {
-            const auto end = juce::jmax (song::getLength (session.getSong()), session.liveClip ? session.liveClip->endBeat : 0.0);
+            const auto end = juce::jmax (song::getLength (session.getSong()), session.isPlaying() ? session.getPosition() : 0.0, session.liveClip ? session.liveClip->endBeat : 0.0);
             return juce::jmax (64.0, std::ceil (end / 4.0) * 4.0 + 32.0);
         }
 
@@ -958,6 +1079,8 @@ namespace
                 g.fillRect (juce::roundToInt (beatToX (snapButton.floor (xToBeat (dropAt.x), {}))), getLaneY (lane), 2, laneHeight);
             }
 
+            g.setColour (juce::Colours::white);
+            g.fillRect (sliceLine);
             marquee.draw (g);
 
             drawRuler (g, area, firstBar);
@@ -1005,12 +1128,53 @@ namespace
             }
         }
 
+        std::pair<const std::string*, int> getLooks (const song::Placement& p) const
+        {
+            const auto& song = session.getSong();
+            const auto item = (size_t) p.item;
+
+            switch (p.kind)
+            {
+                case song::Placement::Kind::audio:          return { &song.audio[item].name, song.audio[item].colour };
+                case song::Placement::Kind::automation:     return { &song.automation[item].name, song.automation[item].colour };
+                case song::Placement::Kind::pattern:        break;
+            }
+
+            return { &song.patterns[item].name, song.patterns[item].colour };
+        }
+
+        /** One corner for every three pixels is enough at this size. */
+        void drawCurve (juce::Graphics& g, const song::Placement& p, juce::Rectangle<float> area, const theme::Tone& tone) const
+        {
+            const auto& points = session.getSong().automation[(size_t) p.item].points;
+            const auto shown = area.getIntersection (g.getClipBounds().toFloat().expanded (4.0f, 0.0f));
+
+            if (shown.isEmpty())
+                return;
+
+            const auto toY = [&] (float x) { return area.getBottom() - (float) song::getValue (points, p.offset + (x - area.getX()) / beatWidth) * area.getHeight(); };
+            juce::Path line;
+            line.startNewSubPath (shown.getX(), toY (shown.getX()));
+
+            for (auto x = shown.getX() + 3.0f; x < shown.getRight(); x += 3.0f)
+                line.lineTo (x, toY (x));
+
+            line.lineTo (shown.getRight(), toY (shown.getRight()));
+            auto fill = line;
+            fill.lineTo (shown.getRight(), area.getBottom());
+            fill.lineTo (shown.getX(), area.getBottom());
+            fill.closeSubPath();
+            g.setColour (tone.strip.withAlpha (0.5f));
+            g.fillPath (fill);
+            g.setColour (tone.ink);
+            g.strokePath (line, juce::PathStrokeType (1.4f));
+        }
+
         void drawClip (juce::Graphics& g, const song::Placement& p, juce::Rectangle<float> b)
         {
             const auto& song = session.getSong();
-            const bool isAudio = p.kind == song::Placement::Kind::audio;
-            const auto& tone = theme::tone (isAudio ? song.audio[(size_t) p.item].colour : song.patterns[(size_t) p.item].colour);
-            const auto& name = isAudio ? song.audio[(size_t) p.item].name : song.patterns[(size_t) p.item].name;
+            const auto [name, colour] = getLooks (p);
+            const auto& tone = theme::tone (colour);
             const auto alpha = p.mute ? 0.3f : song::isHeard (song.tracks, p.track) ? 1.0f : 0.45f;
 
             g.setColour (juce::Colours::black.withAlpha (0.45f * alpha));
@@ -1031,7 +1195,7 @@ namespace
             {
                 g.setColour (tone.name.withMultipliedAlpha (alpha));
                 g.setFont (theme::font (12.0f, true));
-                g.drawText (juce::String::fromUTF8 (name.c_str()), b.withHeight (15.0f).withTrimmedLeft (hasMenu (b) ? 16.0f : 6.0f).withTrimmedRight (2.0f), juce::Justification::centredLeft, false);
+                g.drawText (juce::String::fromUTF8 (name->c_str()), b.withHeight (15.0f).withTrimmedLeft (hasMenu (b) ? 16.0f : 6.0f).withTrimmedRight (2.0f), juce::Justification::centredLeft, false);
 
                 if (hasMenu (b))
                     theme::drawIcon (g, theme::Icon::down, getMenuArea (b).reduced (1.0f, 1.5f), tone.name.withMultipliedAlpha (0.7f * alpha));
@@ -1040,8 +1204,10 @@ namespace
             const auto inside = b.withTrimmedTop (18.0f).withTrimmedBottom (4.0f).reduced (2.0f, 0.0f);
             const auto ink = tone.ink.withMultipliedAlpha (0.82f * alpha);
 
-            if (isAudio)
+            if (p.kind == song::Placement::Kind::audio)
                 drawWaveform (g, p, b.withTrimmedTop (16.0f).withTrimmedBottom (2.0f), ink);
+            else if (p.kind == song::Placement::Kind::automation)
+                drawCurve (g, p, b.withTrimmedTop (17.0f).withTrimmedBottom (3.0f), tone);
             else
                 drawNotes (g, song.patterns[(size_t) p.item], p.offset, song::getLength (song, p), inside, ink);
 
@@ -1124,9 +1290,9 @@ namespace
         {
             const auto& song = session.getSong();
             const auto& sound = song.audio[(size_t) p.item].sound;
-            auto& shape = waveforms.get (sound);
+            auto* shape = waveforms.get (sound);
 
-            if (! session.getSoundFile (sound).existsAsFile())
+            if (shape == nullptr)
             {
                 g.setColour (ink);
                 g.setFont (theme::font (12.0f));
@@ -1143,7 +1309,7 @@ namespace
             const auto seconds = song::fromBeats (song, p, song::getLength (song, p)), perPixel = seconds / area.getWidth();
             const auto from = p.offset + (shown.getX() - area.getX()) * perPixel;
             g.setColour (ink);
-            shape.drawChannels (g, shown.getSmallestIntegerContainer(), from, from + shown.getWidth() * perPixel, 0.95f);
+            shape->drawChannels (g, shown.getSmallestIntegerContainer(), from, from + shown.getWidth() * perPixel, 0.95f);
         }
 
         /** From `offset` in the pattern, and as many beats as the clip is long. */
@@ -1186,7 +1352,7 @@ namespace
             action = Action::none;
             marquee.isActive = false;
             selected.clear();
-            clipboard.clear();
+            clipboard = {};
             waveforms.clear();
         }
 
@@ -1241,8 +1407,10 @@ namespace
             }
             else if (follows && action == Action::none && (isPlaying || wasPlaying))
             {
-                scrollX = juce::jmax (0.0, session.getPosition()) * beatWidth;
-                updateScrollBars();
+                const auto before = std::exchange (scrollX, juce::jmax (0.0, session.getPosition()) * beatWidth);
+
+                if (scrollX != before)
+                    updateScrollBars();
             }
 
             wasPlaying = isPlaying;
@@ -1308,6 +1476,7 @@ namespace
         Playhead playhead;
         Waveforms waveforms { session, [this] { repaint(); } };
         juce::Point<int> dropAt { -1, -1 };
+        juce::Rectangle<int> sliceLine;
         juce::Rectangle<float> shownLiveClip;
         bool follows = true, wasPlaying = false;
         juce::ScrollBar horizontal { false }, vertical { true };
@@ -1321,10 +1490,11 @@ namespace
         double beatWidth = 17.5, scrollX = 0.0, scrollY = 0.0;
         Action action = Action::none;
         int heldId = 0, grabLane = 0;
-        bool muteTo = true;
+        bool muteTo = true, isStill = false, leavesCopies = false;
         Marquee marquee;
         song::Ids selected, selectedBefore, moving;
-        std::vector<song::Placement> original, clipboard;
+        std::vector<song::Placement> original;
+        song::Clipboard clipboard;
         double grabBeat = 0.0, loopFrom = 0.0;
         juce::Point<double> panStart;
     };

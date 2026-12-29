@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "SongCompiler.h"
+#include "SongEdits.h"
 
 #include <cmath>
 #include <set>
@@ -209,6 +210,7 @@ void SongCompiler::sync (const song::Song& s)
     syncChain (edit.getMasterPluginList(), s.masterEffects);
     syncPatternClips (s);
     syncAudioClips (s);
+    syncAutomation (s);
 }
 
 void SongCompiler::syncPatternClips (const song::Song& s)
@@ -387,4 +389,230 @@ void SongCompiler::syncAudioClips (const song::Song& s)
         ++clipsTouched;
         return true;
     });
+}
+
+//==============================================================================
+SongCompiler::PluginFactory::Knob SongCompiler::findKnob (const song::Song& s, const song::Target& t, te::Plugin::Ptr& owner) const
+{
+    using Kind = song::Target::Kind;
+
+    if (t.kind == Kind::plugin)
+    {
+        const auto* p = song::findPlugin (s, t.index);
+        owner = getPlugin (t.index);
+
+        if (p == nullptr || owner == nullptr || factory.getKnob == nullptr)
+            return {};
+
+        // A VST3 can have thousands of parameters, so it is not searched again for every change of the song.
+        if (const auto it = curves.find (t); p->isVst3() && it != curves.end() && it->second.owner == owner)
+            if (auto knob = it->second.knob; knob.parameter != nullptr && owner->getAutomatableParameterByID (knob.parameter->paramID) == knob.parameter)
+            {
+                knob.normal = getUserValue (*knob.parameter);
+                return knob;
+            }
+
+        return factory.getKnob (*owner, *p, t.parameter);
+    }
+
+    const te::VolumeAndPanPlugin::Ptr volume = t.kind == Kind::masterVolume ? edit.getMasterVolumePlugin()
+                                                 : (t.kind == Kind::insertVolume || t.kind == Kind::insertPan ? insertTracks : channelTracks)[(size_t) t.index]->getVolumePlugin();
+    owner = volume.get();
+
+    if (volume == nullptr)
+        return {};
+
+    const auto normal = song::getStaticValue (s, t);
+
+    if (t.kind == Kind::insertPan || t.kind == Kind::channelPan)
+        return { volume->panParam, [] (double v) { return (float) (v * 2.0 - 1.0); }, true, normal };
+
+    // The engine's own faders have the same scale as song::toFader().
+    return { volume->volParam, [] (double v) { return (float) v; }, true, normal };
+}
+
+namespace
+{
+    /** A piece of the song where one clip decides. */
+    struct Part
+    {
+        const song::Placement* clip = nullptr;
+        double from = 0.0, to = 0.0;
+    };
+
+    /** Of clips on top of each other, the one that began last decides. When it ends, the one below goes on. */
+    std::vector<Part> findParts (std::vector<const song::Placement*> clips)
+    {
+        const auto order = [] (const song::Placement* a, const song::Placement* b) { return std::pair (a->startBeat, a->id) < std::pair (b->startBeat, b->id); };
+        std::sort (clips.begin(), clips.end(), order);
+        std::vector<double> edges;
+
+        for (auto* p : clips)
+        {
+            edges.push_back (p->startBeat);
+            edges.push_back (p->startBeat + p->length);
+        }
+
+        std::sort (edges.begin(), edges.end());
+        std::vector<Part> parts;
+        std::vector<const song::Placement*> running;
+        auto next = clips.begin();
+
+        for (size_t i = 0; i + 1 < edges.size(); ++i)
+        {
+            const auto from = edges[i], to = edges[i + 1];
+
+            if (to <= from)
+                continue;
+
+            // The last one that began is on top. One that ends below another is taken away when it gets to the top.
+            for (; next != clips.end() && (*next)->startBeat <= from; ++next)
+                running.push_back (*next);
+
+            while (! running.empty() && running.back()->startBeat + running.back()->length <= from)
+                running.pop_back();
+
+            if (running.empty())
+                continue;
+
+            if (auto* clip = running.back(); ! parts.empty() && parts.back().clip == clip && parts.back().to == from)
+                parts.back().to = to;
+            else
+                parts.push_back ({ clip, from, to });
+        }
+
+        return parts;
+    }
+}
+
+double SongCompiler::getUserValue (const te::AutomatableParameter& p)
+{
+    const auto value = (double) p.valueRange.convertTo0to1 (p.getCurrentExplicitValue());
+    return std::isfinite (value) ? std::clamp (value, 0.0, 1.0) : 0.0;
+}
+
+bool SongCompiler::hasUserTurnedKnob() const
+{
+    return std::any_of (curves.begin(), curves.end(), [] (auto& entry)
+    {
+        const auto& knob = entry.second.knob;
+        return dynamic_cast<te::ExternalPlugin*> (entry.second.owner.get()) != nullptr && getUserValue (*knob.parameter) != knob.normal;
+    });
+}
+
+void SongCompiler::syncAutomation (const song::Song& s)
+{
+    std::map<song::Target, std::vector<const song::Placement*>> wanted;
+
+    for (const auto& p : s.playlist)
+        if (p.kind == song::Placement::Kind::automation)
+            wanted[s.automation[(size_t) p.item].target].push_back (&p);
+
+    const auto setPoints = [] (CompiledCurve& c, std::vector<std::pair<double, float>> points)
+    {
+        auto& curve = c.knob.parameter->getCurve();
+        curve.clear (nullptr);
+
+        for (auto& [seconds, value] : points)
+            curve.addPoint (tracktion::TimePosition::fromSeconds (seconds), value, 0.0f, nullptr);
+
+        // Now, and not a little later as the engine would do it, because an export begins at once.
+        c.knob.parameter->updateStream();
+        c.points = std::move (points);
+    };
+
+    std::erase_if (curves, [&] (auto& entry)
+    {
+        if (wanted.count (entry.first) > 0)
+            return false;
+
+        setPoints (entry.second, {});       // back to what the knob says
+        return true;
+    });
+
+    for (auto& [target, clipsOfTarget] : wanted)
+    {
+        te::Plugin::Ptr owner;
+        const auto knob = findKnob (s, target, owner);
+        auto& compiled = curves[target];
+
+        if (compiled.knob.parameter != nullptr && compiled.knob.parameter != knob.parameter)
+            setPoints (compiled, {});
+
+        compiled.owner = owner;
+        compiled.knob = knob;
+
+        if (knob.parameter == nullptr)
+        {
+            curves.erase (target);
+            continue;
+        }
+
+        std::vector<std::pair<double, float>> points;
+        const auto add = [&] (double beat, double value)
+        {
+            // Never backwards, or a jump could turn round because of a rounding error.
+            const auto seconds = std::max (beat * 60.0 / s.bpm, points.empty() ? 0.0 : points.back().first);
+
+            if (const std::pair point { seconds, knob.getValue (value) }; points.empty() || points.back() != point)
+                points.push_back (point);
+        };
+
+        // The knob itself decides until the first clip. After a clip, its last value stays until the next one.
+        auto last = knob.normal;
+
+        // Beats that are added and subtracted can land a hair beside a point.
+        constexpr double close = 1.0e-6;
+        const auto parts = findParts (clipsOfTarget);
+
+        if (! parts.empty() && parts.front().from > 0.0)
+            add (0.0, last);
+
+        for (const auto& [clip, start, end] : parts)
+        {
+            const auto& curve = s.automation[(size_t) clip->item].points;
+            const auto toSong = clip->startBeat - clip->offset;
+            const auto valueAt = [&, origin = toSong] (double beat) { return song::getValue (curve, beat - origin); };
+
+            if (start > 0.0)
+                add (start, last);
+
+            add (start, valueAt (start + close));
+
+            for (size_t j = 0; j < curve.size(); ++j)
+            {
+                const auto to = curve[j].beat + toSong;
+
+                if (j > 0 && to > start + close)
+                {
+                    const auto& before = curve[j - 1];
+                    const auto from = before.beat + toSong;
+
+                    if (from >= end)
+                        break;
+
+                    // The engine only gets straight lines. Eight of them for each beat are enough to sound like a curve.
+                    const bool isStraight = before.value == curve[j].value || (knob.isStraight && before.bend == 0.0) || before.bend == song::hold;
+                    const auto pieces = isStraight ? 1 : std::clamp ((int) std::ceil ((to - from) * 8.0), 4, 512);
+
+                    for (int k = 1; k < pieces; ++k)
+                        if (const auto t = (double) k / pieces, beat = from + (to - from) * t; beat > start && beat < end)
+                            add (beat, before.value + (curve[j].value - before.value) * song::bendLine (t, before.bend));
+
+                    if (before.bend == song::hold && to <= end + close)
+                        add (std::min (to, end), before.value);
+                }
+
+                if (to > start + close && to <= end + close)
+                    add (std::min (to, end), curve[j].value);
+            }
+
+            // With a point at the very end, also the last of two in the same place
+            last = valueAt (end + close);
+            add (end, last);
+        }
+
+        if (points != compiled.points)
+            setPoints (compiled, std::move (points));
+    }
 }

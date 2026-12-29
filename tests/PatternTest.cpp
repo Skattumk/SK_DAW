@@ -35,7 +35,10 @@ namespace
             for (const auto& [channel, notes] : s.patterns[(size_t) placement.item].notesByChannel)
                 for (const auto& n : notes)
                 {
-                    const auto seconds = (placement.startBeat + n.startBeat) * 60.0 / s.bpm;
+                    if (n.startBeat < placement.offset || (placement.length > 0.0 && n.startBeat >= placement.offset + placement.length))
+                        continue;
+
+                    const auto seconds = (placement.startBeat + n.startBeat - placement.offset) * 60.0 / s.bpm;
                     const auto insert = s.channels[(size_t) channel].insert;
                     sum[(int) std::lround (seconds * sampleRate)] += std::ldexp (1.0f, -(1 + 8 * insert + channel));
                 }
@@ -247,6 +250,169 @@ namespace
         check ("A file with another sample rate is as long as it should be", converted.getRMSLevel (0, 47000, 900) > 0.1f && converted.getMagnitude (48100, 40000) < 1.0e-4f);
     }
 
+    /** A sound that never changes, so that what comes out is the gain. */
+    void testAutomation (te::Engine& engine)
+    {
+        const juce::TemporaryFile temp (".wav");
+        {
+            juce::AudioBuffer<float> sound (2, (int) sampleRate * 6);
+
+            for (int c = 0; c < 2; ++c)
+                juce::FloatVectorOperations::fill (sound.getWritePointer (c), 0.25f, sound.getNumSamples());
+
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream (temp.getFile().createOutputStream());
+            format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (sampleRate).withNumChannels (2).withBitsPerSample (32))->writeFromAudioSampleBuffer (sound, 0, sound.getNumSamples());
+        }
+
+        using Kind = song::Target::Kind;
+        constexpr auto automation = song::Placement::Kind::automation;
+        song::Song s;
+        s.bpm = 120.0;          // a beat is 24000 samples
+        s.masterDb = 0.0;
+        s.inserts = { { "1" }, { "2", -6.0 } };
+        s.tracks = { { "1" }, { "2" } };
+        s.channels = { { "a", 0, "a" } };
+        s.patterns = { { "1", 4.0 } };
+        s.audio = { { "x", temp.getFile().getFullPathName().toStdString(), 6.0, 1 } };
+        s.playlist = { { 1, 0, 0.0, 0, false, song::Placement::Kind::audio } };
+        Player live (engine, s);
+        const auto play = [&] { live.use (s); return render (*live.edit, 512, 5.0); };
+        const auto plain = play();
+
+        /** The gain at a beat, in dB. */
+        const auto at = [] (const juce::AudioBuffer<float>& b, double beat, int side = 0) { return juce::Decibels::gainToDecibels (b.getSample (side, (int) (beat * 24000.0)) / 0.25f, -120.0f); };
+        const auto isAbout = [] (float a, double b) { return std::abs (a - b) < 0.15; };
+        check ("Without automation the fader decides", isAbout (at (plain, 1.0), -6.0) && isAbout (at (plain, 7.0), -6.0), juce::String (at (plain, 1.0), 2));
+
+        // From beat 2 to 6: from silence to the top, and then it stays there.
+        s.automation = { { "fade", { Kind::insertVolume, 1, {} }, { { 0.0, 0.0 }, { 4.0, 1.0 } } } };
+        s.playlist.push_back ({ 2, 0, 2.0, 1, false, automation, 0.0, 4.0 });
+        const auto fade = play();
+        check ("Before the clip the fader decides, and after it the last value", isAbout (at (fade, 1.9), -6.0) && isAbout (at (fade, 6.5), 6.0) && isAbout (at (fade, 9.0), 6.0),
+               juce::String (at (fade, 1.9), 2) + ", " + juce::String (at (fade, 6.5), 2));
+        juce::String wrong;
+
+        // The engine's faders take 15 milliseconds to get anywhere, so that they never click.
+        constexpr double late = 0.015 * 2.0;
+
+        for (auto beat : { 2.5, 3.0, 4.0, 5.0, 5.9 })
+            if (const auto wanted = song::fromFader ((beat - late - 2.0) / 4.0); ! isAbout (at (fade, beat), wanted))
+                wrong << beat << ": " << at (fade, beat) << " for " << wanted << "  ";
+
+        check ("In between, the level is on the curve", wrong.isEmpty(), wrong);
+
+        s.automation[0].points[0].bend = 0.6;
+        const auto bent = play();
+        const auto wanted = song::fromFader (song::getValue (s.automation[0].points, 2.0 - late));
+        check ("... also when it is bent", isAbout (at (bent, 4.0), wanted) && at (bent, 4.0) < at (fade, 4.0) - 3.0f, juce::String (at (bent, 4.0), 2) + " for " + juce::String (wanted, 2));
+
+        // Two clips of one curve, with a jump inside, and cut
+        s.automation[0].points = { { 0.0, 1.0 }, { 1.0, 1.0 }, { 1.0, 0.0 }, { 2.0, 0.0 } };
+        s.playlist[1] = { 2, 0, 1.0, 1, false, automation, 0.5, 1.0 };
+        s.playlist.push_back ({ 3, 0, 6.0, 1, false, automation, 0.0, 1.5 });
+        const auto jumps = play();
+        int first = 0;
+
+        while (first < jumps.getNumSamples() - 1 && ! (first > 26000 && std::abs (jumps.getSample (0, first)) < 1.0e-5f))
+            ++first;
+
+        check ("A jump comes at its place", first >= 36000 && first < 36000 + 730, juce::String (first - 36000) + " samples late");
+        check ("Between two clips the value stays", isAbout (at (jumps, 1.2), 6.0) && at (jumps, 3.0) < -90.0f && at (jumps, 5.9) < -90.0f && isAbout (at (jumps, 6.5), 6.0) && at (jumps, 7.3) < -90.0f);
+
+        // A short clip on top of a long one, and another that goes on after it
+        {
+            auto layered = s;
+            layered.automation[0].points = { { 0.0, 0.5 } };
+            layered.automation.push_back ({ "top", s.automation[0].target, { { 0.0, 0.2 } } });
+            layered.playlist.resize (1);
+            layered.playlist.push_back ({ 2, 0, 1.0, 1, false, automation, 0.0, 6.0 });
+            layered.playlist.push_back ({ 3, 1, 2.0, 2, false, automation, 0.0, 1.0 });
+            layered.playlist.push_back ({ 4, 1, 6.0, 2, false, automation, 0.0, 2.0 });
+            live.use (layered);
+            const auto sound = render (*live.edit, 512, 5.0);
+            const auto below = song::fromFader (0.5), top = song::fromFader (0.2);
+            check ("The clip that began last decides, and then the one below goes on", isAbout (at (sound, 0.9), -6.0) && isAbout (at (sound, 1.9), below) && isAbout (at (sound, 2.5), top) && isAbout (at (sound, 3.1), below)
+                                                                                       && isAbout (at (sound, 5.9), below) && isAbout (at (sound, 6.5), top) && isAbout (at (sound, 7.5), top) && isAbout (at (sound, 9.0), top),
+                   [&] { juce::String t; for (auto b : { 0.9, 1.9, 2.5, 3.1, 5.9, 6.5, 7.5, 9.0 }) t << at (sound, b) << " "; return t; }());
+
+            layered.automation[0].points = { { 0.0, 0.2, song::hold }, { 2.0, 0.8, song::hold }, { 4.0, 0.4 } };
+            layered.playlist.resize (2);
+            live.use (layered);
+            const auto held = render (*live.edit, 512, 5.0);
+            // In thirds of a beat, sums do not land exactly on a point.
+            juce::String wrongEnds;
+            layered.automation[0].points = { { 0.0, 0.2, song::hold }, { 1.0, 0.8 } };
+
+            for (int i = 1; i <= 20; ++i)
+            {
+                layered.playlist[1] = { 2, 0, i / 3.0, 1, false, automation, 0.0, 1.0 };
+                live.use (layered);
+                const auto afterwards = render (*live.edit, 512, 5.0);
+
+                if (const auto end = i / 3.0 + 1.0; ! isAbout (at (afterwards, end - 0.03), song::fromFader (0.2)) || ! isAbout (at (afterwards, end + 0.1), song::fromFader (0.8)) || ! isAbout (at (afterwards, 9.5), song::fromFader (0.8)))
+                    wrongEnds << i << "/3 ";
+            }
+
+            check ("The point at the end of a clip is what stays after it, wherever the clip begins", wrongEnds.isEmpty(), wrongEnds);
+            // Cut at a step, and the second half moved
+            juce::String wrongStarts;
+            layered.automation[0].points = { { 0.0, 0.2, song::hold }, { 1.0 / 3.0, 0.8, song::hold }, { 2.0, 0.4 } };
+
+            for (int i = 4; i <= 24; ++i)
+            {
+                layered.playlist.resize (1);
+                layered.playlist.push_back ({ 2, 0, 1.0 / 3.0, 1, false, automation, 0.0, 2.0 });
+                const bool isCut = song::sliceClip (layered, 2, 2.0 / 3.0);
+
+                for (auto& p : layered.playlist)
+                    if (p.kind == automation && p.id != 2)
+                        p.startBeat = i / 3.0;
+
+                live.use (layered);
+                const auto cut = render (*live.edit, 512, 5.0);
+
+                if (! isCut || ! isAbout (at (cut, i / 3.0 + 0.1), song::fromFader (0.8)) || ! isAbout (at (cut, i / 3.0 + 1.2), song::fromFader (0.8)))
+                    wrongStarts << i << "/3: " << at (cut, i / 3.0 + 0.1) << ", " << at (cut, i / 3.0 + 1.2) << "  ";
+            }
+
+            check ("... and a clip that is cut at a step begins with it, wherever it is moved", wrongStarts.isEmpty(), wrongStarts);
+            check ("A step stays until the next point", isAbout (at (held, 1.1), song::fromFader (0.2)) && isAbout (at (held, 2.98), song::fromFader (0.2)) && isAbout (at (held, 3.1), song::fromFader (0.8))
+                                                        && isAbout (at (held, 4.98), song::fromFader (0.8)) && isAbout (at (held, 5.1), song::fromFader (0.4)));
+        }
+
+        s.playlist[2].mute = true;
+        auto muted = song::forPlayback (s);
+        live.use (muted);
+        check ("A muted clip does nothing", at (render (*live.edit, 512, 5.0), 6.5) < -90.0f);
+        s.playlist[2].mute = false;
+
+        s.bpm = 60.0;
+        live.use (s);
+        const auto slow = render (*live.edit, 512, 5.0);
+        check ("It follows the tempo", isAbout (at (slow, 2.4), 6.0) && at (slow, 3.4) < -90.0f, juce::String (at (slow, 2.4), 2) + ", " + juce::String (at (slow, 3.4), 2));
+        s.bpm = 120.0;
+
+        live.use (song::forPlayback (s, 0));
+        s.playlist.resize (1);
+        const auto back = play();
+        check ("Without the clips everything is as it was", identical (back, plain));
+
+        s.automation = { { "pan", { Kind::insertPan, 1, {} }, { { 0.0, 0.0 }, { 4.0, 0.0 }, { 4.0, 1.0 } } }, { "master", { Kind::masterVolume, 0, {} }, { { 0.0, 1.0 }, { 8.0, 1.0 }, { 8.0, 0.0 } } } };
+        s.playlist.push_back ({ 2, 0, 0.0, 1, false, automation, 0.0, 10.0 });
+        s.playlist.push_back ({ 3, 1, 0.0, 1, false, automation, 0.0, 10.0 });
+        live.use (s);
+        const auto panned = render (*live.edit, 512, 5.0, true);
+        check ("Pan and the master can be automated", at (panned, 2.0, 1) < -80.0f && at (panned, 6.0, 0) < -80.0f && at (panned, 2.0, 0) > at (plain, 2.0) + 4.0f && at (panned, 6.0, 1) > at (plain, 6.0) + 4.0f
+                                                         && at (panned, 8.5, 0) < -80.0f && at (panned, 8.5, 1) < -80.0f, [&] { juce::String t; for (auto b : { 2.0, 6.0, 8.5 }) for (auto c : { 0, 1 }) t << b << "/" << c << ": " << at (panned, b, c) << "  "; return t; }());
+        s.inserts[1].volumeDb = -12.0;
+        s.masterDb = -3.0;
+        s.playlist.resize (1);
+        live.use (s);
+        const auto moved = at (render (*live.edit, 512, 5.0, true), 2.0);
+        check ("A fader that was moved in the meantime counts afterwards", isAbout (moved, -15.0), juce::String (moved, 2));
+    }
+
     /** After any row of edits, a song must sound like the same song in an edit that was made from nothing. */
     void testRandomEdits (te::Engine& engine)
     {
@@ -364,7 +530,7 @@ namespace
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
-    te::Engine engine ("DawPrototypePatternTest", nullptr, std::make_unique<Behaviour>());
+    te::Engine engine ("SkDawPatternTest", nullptr, std::make_unique<Behaviour>());
     engine.getPluginManager().createBuiltInType<ImpulsePlugin>();
     engine.getPluginManager().createBuiltInType<TagPlugin>();
 
@@ -398,6 +564,16 @@ int main()
     s.playlist.erase (s.playlist.begin());
     compiler.sync (s);
     compare ("Moving and deleting placements", expectedHits (s), findHits (run (512)));
+
+    const auto uncut = s;
+    s.playlist[1].offset = 1.5;
+    s.playlist[2].length = 1.25;
+    compiler.sync (s);
+    compare ("Clips that are cut at the start and at the end", expectedHits (s), findHits (run (512)));
+    check ("... play less than before", expectedHits (s).size() < expectedHits (uncut).size());
+    s = uncut;
+    compiler.sync (s);
+    compare ("... and all of it when they are pulled out again", expectedHits (s), findHits (run (512)));
 
     s.channels[4].insert = 2;
     compiler.sync (s);
@@ -553,6 +729,7 @@ int main()
     compilerOwner = nullptr;
     edit = nullptr;
     testAudioClips (engine);
+    testAutomation (engine);
     testRandomEdits (engine);
     testLimits (engine);
     return finish();

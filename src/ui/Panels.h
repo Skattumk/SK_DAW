@@ -12,6 +12,7 @@ namespace ui
     std::unique_ptr<Panel> createPlaylistPanel (Session&, std::function<void()> openPattern);
     std::unique_ptr<Panel> createChannelPanel (Session&, PluginWindows&, std::function<void()> openNotes, std::function<void()> searchPlugins);
     std::unique_ptr<Panel> createNotesPanel (Session&);
+    std::unique_ptr<Panel> createCurvePanel (Session&, std::function<void (juce::PopupMenu)> showMenu = {});      ///< a test can take the menu itself
     std::unique_ptr<Panel> createMixerPanel (Session&, PluginWindows&, std::function<void()> searchPlugins);
     std::unique_ptr<Panel> createBrowserPanel (Session&, PluginWindows&, juce::PropertiesFile&, std::function<void()> searchPlugins);
 

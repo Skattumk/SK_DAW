@@ -3,6 +3,8 @@
 
 namespace ui
 {
+static void repairLength (const juce::File&);
+
 /** One file. The audio thread puts sound into a queue, and a thread of its own moves it to the disk. */
 struct AudioRecorder::Take : private juce::Thread
 {
@@ -25,6 +27,9 @@ struct AudioRecorder::Take : private juce::Thread
             write();
 
         writer = nullptr;
+
+        if (failed)
+            repairLength (file);
     }
 
     /** Where in the file something new begins, because playback jumped or because sound was lost. */
@@ -76,9 +81,11 @@ struct AudioRecorder::Take : private juce::Thread
     }
 
     /** Message thread. */
-    void collectStarts()
+    std::vector<Piece> takePieces()
     {
-        pieceQueue.read (pieceQueue.getNumReady()).forEach ([this] (int i) { starts.push_back (pieceAt[(size_t) i]); });
+        std::vector<Piece> result;
+        pieceQueue.read (pieceQueue.getNumReady()).forEach ([&] (int i) { result.push_back ({ pieceAt[(size_t) i].songSeconds, (double) pieceAt[(size_t) i].sample / rate }); });
+        return result;
     }
 
     std::unique_ptr<juce::AudioFormatWriter> writer;
@@ -87,7 +94,6 @@ struct AudioRecorder::Take : private juce::Thread
     const double rate, delay;
     std::atomic<bool> interrupted { false }, failed { false };
     std::atomic<juce::int64> numWritten { 0 };
-    std::vector<Start> starts;
 
     juce::AbstractFifo peakQueue { 4096 };
     std::vector<float> peaks;
@@ -166,6 +172,42 @@ private:
     float peak = 0.0f;
 };
 
+/** When the disk is full, the file says that it is longer than it is, and nothing can read it. */
+static void repairLength (const juce::File& file)
+{
+    juce::FileInputStream in (file);
+    juce::int64 dataAt = 0;
+
+    if (! in.openedOk() || (juce::uint32) in.readInt() != 0x46464952)       // "RIFF"
+        return;
+
+    in.setPosition (12);
+
+    while (! in.isExhausted() && dataAt == 0)
+    {
+        const auto name = (juce::uint32) in.readInt();
+        const auto length = (juce::uint32) in.readInt();
+
+        if (name == 0x61746164)         // "data"
+            dataAt = in.getPosition();
+        else
+            in.setPosition (in.getPosition() + length + (length & 1));
+    }
+
+    const auto size = file.getSize();
+
+    if (dataAt == 0 || size <= dataAt || size > 0xffffffffll)
+        return;
+
+    if (juce::FileOutputStream out (file); out.openedOk())
+    {
+        out.setPosition (4);
+        out.writeInt ((int) (juce::uint32) (size - 8));
+        out.setPosition (dataAt - 4);
+        out.writeInt ((int) (juce::uint32) ((size - dataAt) / 6 * 6));      // whole samples: 24 bits, one or two channels
+    }
+}
+
 //==============================================================================
 AudioRecorder::AudioRecorder (te::Engine& e, const LiveInput& l)
     : manager (e.getDeviceManager().deviceManager), engineDevices (e.getDeviceManager()), live (l), meter (manager.getInputLevelGetter())
@@ -208,6 +250,7 @@ juce::Result AudioRecorder::open (const Input& input)
     // A sound card with one name for both has its own inputs. Another card would run on another clock.
     setup.inputDeviceName = names.contains (input.device) ? input.device
                              : ! type->hasSeparateInputsAndOutputs() ? before.outputDeviceName
+                             : names.contains (before.inputDeviceName) ? before.inputDeviceName
                              : names[juce::jmax (0, type->getDefaultDeviceIndex (true))];
     setup.useDefaultInputChannels = false;
 
@@ -231,7 +274,13 @@ juce::Result AudioRecorder::open (const Input& input)
         error = tryChannels (0, 1);
 
     if (error.isNotEmpty())
-        manager.setAudioDeviceSetup (before, false);
+        restoreOutput();
+
+    if (error.isEmpty() && ! std::exchange (isOurs, true))
+    {
+        inputBefore = before.inputDeviceName;
+        channelsBefore = before.inputChannels;
+    }
 
     // The engine finds out now. Later, it would stop the song in the middle of the count-in.
     manager.dispatchPendingMessages();
@@ -241,10 +290,37 @@ juce::Result AudioRecorder::open (const Input& input)
 
 void AudioRecorder::close()
 {
-    if (! isOpen())
-        return;
-
     stop();
+
+    if (std::exchange (isOurs, false) && isOpen())
+    {
+        auto setup = manager.getAudioDeviceSetup();
+        setup.inputChannels = channelsBefore;
+        setup.useDefaultInputChannels = false;
+        setup.inputDeviceName = inputBefore;
+        manager.setAudioDeviceSetup (setup, false);
+    }
+
+    restoreOutput();
+}
+
+void AudioRecorder::restoreOutput()
+{
+    const auto works = [this] { auto* device = manager.getCurrentAudioDevice(); return device != nullptr && device->isOpen() && device->isPlaying(); };
+
+    if (! works())
+        openOutputOnly();
+
+    // The output that was chosen is gone too.
+    if (! works())
+        manager.initialiseWithDefaultDevices (0, 2);
+
+    manager.dispatchPendingMessages();
+    engineDevices.dispatchPendingUpdates();
+}
+
+void AudioRecorder::openOutputOnly()
+{
     auto setup = manager.getAudioDeviceSetup();
     setup.inputChannels.clear();
     setup.useDefaultInputChannels = false;
@@ -252,15 +328,18 @@ void AudioRecorder::close()
     if (auto* type = manager.getCurrentDeviceTypeObject(); type != nullptr && type->hasSeparateInputsAndOutputs())
         setup.inputDeviceName = {};
 
+    // With the same settings as now, JUCE would not even try.
+    if (auto* device = manager.getCurrentAudioDevice(); device != nullptr && ! device->isPlaying())
+        manager.closeAudioDevice();
+
     manager.setAudioDeviceSetup (setup, false);
-    manager.dispatchPendingMessages();
-    engineDevices.dispatchPendingUpdates();
 }
 
 //==============================================================================
 juce::Result AudioRecorder::start (const juce::File& target, double delay)
 {
     stop();
+    lastPieces.clear();
     auto* device = manager.getCurrentAudioDevice();
 
     if (! isOpen())
@@ -285,36 +364,27 @@ juce::Result AudioRecorder::start (const juce::File& target, double delay)
 
     take = std::make_unique<Take> (std::move (writer), target, numChannels, rate, delay + device->getInputLatencyInSamples() / rate);
 
-    // Last in the list, so that the engine has set the clock for the same block before we are called.
+    // JUCE always calls the engine first, because it was there first. So the clock is from the same block when we are called.
     manager.addAudioCallback (this);
     return juce::Result::ok();
 }
 
-std::vector<AudioRecorder::Piece> AudioRecorder::stop()
+double AudioRecorder::stop()
 {
     if (take == nullptr)
-        return {};
+        return 0.0;
 
     manager.removeAudioCallback (this);     // it is never called again after this
     take->finish();
-    take->collectStarts();
-
-    std::vector<Piece> pieces;
-    const auto total = take->numWritten.load();
-
-    for (size_t i = 0; i < take->starts.size(); ++i)
-    {
-        const auto from = take->starts[i].sample, to = juce::jmin (total, i + 1 < take->starts.size() ? take->starts[i + 1].sample : total);
-
-        if (to > from)
-            pieces.push_back ({ take->starts[i].songSeconds, (double) from / take->rate, (double) (to - from) / take->rate });
-    }
-
-    if (pieces.empty())
-        take->file.deleteFile();
-
+    lastPieces = take->takePieces();
+    const auto seconds = getSeconds();
     take = nullptr;
-    return pieces;
+    return seconds;
+}
+
+std::vector<AudioRecorder::Piece> AudioRecorder::takePieces()
+{
+    return take != nullptr ? take->takePieces() : std::exchange (lastPieces, {});
 }
 
 bool AudioRecorder::isInterrupted() const       { return take != nullptr && take->interrupted; }

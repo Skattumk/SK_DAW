@@ -204,7 +204,7 @@ void TransportBar::showRecordMenu()
         const auto input = recorder.getInput();
         const auto devices = recorder.getAudio().getDevices();
         juce::PopupMenu inputs, channels;
-        inputs.addItem ("Den Windows bruker", true, ! devices.contains (input.device), [this, input] { recorder.setInput ({ {}, input.channel, input.stereo }); });
+        inputs.addItem ("Automatisk", true, ! devices.contains (input.device), [this, input] { recorder.setInput ({ {}, input.channel, input.stereo }); });
 
         for (auto& name : devices)
             inputs.addItem (name, true, name == input.device, [this, input, name] { recorder.setInput ({ name, input.channel, input.stereo }); });
@@ -220,6 +220,16 @@ void TransportBar::showRecordMenu()
         for (int c = 0; c + 1 < count; c += 2)
             channels.addItem (juce::String (c + 1) + " og " + juce::String (c + 2) + " (stereo)", true, input.stereo && c == input.channel, [this, input, c] { recorder.setInput ({ input.device, c, true }); });
 
+        juce::PopupMenu inserts;
+        const auto insert = recorder.getInsertName();
+        const auto addInsert = [&] (const juce::String& name) { inserts.addItem (name, true, name == insert, [this, name] { recorder.setInsertName (name); }); };
+        addInsert ("Opptak");
+
+        for (auto& i : session.getSong().inserts)
+            if (const auto name = juce::String::fromUTF8 (i.name.c_str()); name != "Opptak")
+                addInsert (name);
+
+        menu.addSubMenu ("Mixer-spor", inserts);
         menu.addSubMenu ("Mikrofon eller lydkort", inputs);
         menu.addSubMenu ("Kanal", channels);
     }

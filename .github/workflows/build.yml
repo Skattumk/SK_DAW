@@ -12,14 +12,16 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      # Fetching JUCE and Tracktion can take half an hour. A build without the copy works too.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/_deps/*-src
+            build/_deps/*-subbuild
+          key: deps-${{ runner.os }}-${{ hashFiles('cmake/**', 'patches/**') }}
       - run: cmake --preset windows
       - run: cmake --build --preset windows-release --parallel
       - run: ctest --test-dir build -C Release --output-on-failure
-      - uses: actions/upload-artifact@v4
-        with:
-          name: DawPrototype-windows
-          path: build/DawPrototype_artefacts/Release/DawPrototype.exe
-          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: SK_DAW-windows

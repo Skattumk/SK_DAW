@@ -12,7 +12,7 @@ using namespace song;
 
 namespace
 {
-    constexpr auto audio = Placement::Kind::audio, pattern = Placement::Kind::pattern;
+    constexpr auto audio = Placement::Kind::audio, pattern = Placement::Kind::pattern, automation = Placement::Kind::automation;
     int failures = 0;
 
     void check (const std::string& name, bool ok, const std::string& detail = {})
@@ -40,6 +40,15 @@ namespace
         s.tracks[4] = { "Spor", true, true };
         s.audio = { { "Vokal \"1\"", "Opptak/vokal æ.wav", 12.0 + 1.0 / 3.0, 1, -3.3, 0.7, 4 }, { "Loop", "C:\\Lyder\\loop.wav", 2.0, 0, 0.0, 0.0, 5 } };
         s.playlist = { { 1, 0, 0.0, 0 }, { 2, 1, 4.0 / 3.0, 19, true }, { 3, 1, 8.0, 2, false, audio, 0.1, 1.0 / 3.0 }, { 4, 0, 9.0, 3, true, audio }, { 5, 1, 12.0, 0, false, pattern, 1.5, 7.0 } };
+
+        // Every kind of target. The plugins have the numbers that they get when a file is opened.
+        s.automation = { { "a", { Target::Kind::masterVolume, 0, {} }, { { 0.0, 1.0 / 3.0 } }, 1 }, { "b", { Target::Kind::insertVolume, 1, {} }, { { 0.0, 0.0, 0.1 }, { 1.0 / 3.0, 1.0, -1.0 }, { 1.0 / 3.0, 0.2 } }, 2 },
+                         { "c", { Target::Kind::insertPan, 0, {} }, { { 2.0, 0.5 } } }, { "d", { Target::Kind::channelVolume, 3, {} }, { { 2.0, 0.5 } } }, { "e", { Target::Kind::channelPan, 0, {} }, { { 2.0, 0.5 } } },
+                         { "f", { Target::Kind::plugin, 2, "roomSize" }, { { 0.0, 0.5 } } }, { "g", { Target::Kind::plugin, 1, "ID \"7\" æ" }, { { 0.0, 0.5 } } } };
+
+        for (int i = 0; i < 7; ++i)
+            s.playlist.push_back ({ 6 + i, i, 1.0 + i / 3.0, 5 + i, i == 2, automation, 0.1 * i, 8.0 });
+
         return s;
     }
 
@@ -63,7 +72,7 @@ namespace
 
         const auto kindOf = [] (const std::string& t) { const auto r = fromText (t); const auto* e = std::get_if<FileError> (&r); return e != nullptr ? (int) e->kind : -1; };
         check ("Another kind of file is recognised", kindOf ("{\"format\": \"something\", \"version\": 1}") == (int) FileError::Kind::notASong);
-        check ("A file from a newer version is recognised", kindOf ("{\"format\": \"skdaw-song\", \"version\": 3, \"news\": {}}") == (int) FileError::Kind::newer);
+        check ("A file from a newer version is recognised", kindOf ("{\"format\": \"skdaw-song\", \"version\": 4, \"news\": {}}") == (int) FileError::Kind::newer);
 
         // A later version 1.x may add keys. A file that leaves some out still opens.
         const auto sparse = fromText ("{\"format\":\"skdaw-song\",\"version\":1,\"mood\":[\"a\",{\"b\":null}],\"inserts\":[{}],\"channels\":[{\"name\":\"\\u00e6\\ud83c\\udfa9\"}],"
@@ -218,7 +227,7 @@ namespace
         check ("A copy of a pattern comes right after it, and clips keep their pattern",
                clone == 1 && s.patterns[1].name == "Pattern 2" && s.patterns[1].notesByChannel == s.patterns[0].notesByChannel && s.playlist[1].item == 2 && isValid (s));
         removePattern (s, 0);
-        check ("A removed pattern takes its clips along", s.patterns.size() == 2 && s.playlist.size() == 4 && s.playlist[0].item == 1 && isValid (s));
+        check ("A removed pattern takes its clips along", s.patterns.size() == 2 && s.playlist.size() == 11 && s.playlist[0].item == 1 && isValid (s));
         check ("The next empty pattern is found", findEmptyPattern (s, 0) == 1 && s.patterns.size() == 2);
         check ("... or made", findEmptyPattern (s, 1) == 2 && s.patterns.size() == 3 && isValid (s));
         s.patterns.resize (1);
@@ -286,9 +295,25 @@ namespace
         moveClips (clips, { 5, 9 }, -100.0, -100, 20);
         check ("... and keep their distance at the edge", clips[0].startBeat == 0.0 && clips[0].track == 0 && clips[1].startBeat == 4.0 && clips[1].track == 1);
 
-        const auto fresh = pasteClips (s, copyClips (s.playlist, { 5, 9 }));
+        const auto fresh = pasteClips (s, copy (s, { 5, 9 }));
         check ("A copy continues after the original, at the same place in the bar", fresh == Ids { 10, 11 } && s.playlist[2].startBeat == 10.0 && s.playlist[3].startBeat == 14.0 && isValid (s));
-        check ("Clips of patterns that are gone are not pasted", pasteClips (s, { { 1, 77, 0.0, 0 }, { 2, 0, 0.0, 99 } }).empty());
+
+        // Copied, and then the song changes
+        {
+            auto t = s;
+            t.patterns.push_back ({ "Third", 4.0, { { 0, { { 1.0, 1.0, 50, 90 } } } } });
+            t.playlist = { { 1, 1, 0.0, 0 }, { 2, 2, 4.0, 1 } };
+            const auto copied = copy (t, { 2 });
+            clonePattern (t, 0);
+            pasteClips (t, copied);
+            check ("A copied clip keeps its pattern when the patterns get other numbers", t.patterns[(size_t) t.playlist.back().item].name == "Third" && isValid (t));
+            removePattern (t, t.playlist.back().item);
+            const auto before = t.patterns.size();
+            pasteClips (t, copied);
+            check ("... and brings it back when it is gone", t.patterns.size() == before + 1 && t.patterns.back().name == "Third" && t.playlist.back().item == (int) before && isValid (t));
+            t.playlist = { { 1, 0, 0.0, 30 } };
+            check ("Clips on a track that is gone are not pasted", pasteClips (t, copy (t, { 1 })).empty());
+        }
 
         auto muted = s;
         muted.tracks[4].solo = false;
@@ -305,6 +330,27 @@ namespace
         check ("Clips can be made independent", s.patterns.size() == 4 && isValid (s) && last == s.playlist[3].item
                                                     && s.playlist[0].item != s.playlist[1].item && s.playlist[2].item != s.playlist[3].item);
         check ("... and play the same as before", sounds (s, 0) == sounds (before, 0) && sounds (s, 1) == sounds (before, 1) && sounds (s, 2) == sounds (before, 2) && sounds (s, 3) == sounds (before, 3));
+    }
+
+    void testTracks()
+    {
+        std::cout << "\nTracks" << std::endl;
+        auto s = createEmptySong();
+        s.tracks = { { "a" }, { "b" }, { "c" } };
+        s.playlist = { { 1, 0, 0.0, 0 }, { 2, 0, 0.0, 2 } };
+        const auto names = [&s] { std::string result; for (auto& t : s.tracks) result += t.name[0]; return result; };
+        const auto trackOf = [&s] (int id) { return std::find_if (s.playlist.begin(), s.playlist.end(), [id] (auto& p) { return p.id == id; })->track; };
+        check ("The first track without clips is found", getFreeTrack (s) == 1 && makeFreeTrack (s) == 1 && s.tracks.size() == 3);
+        moveTrack (s, 2, 0);
+        check ("A track takes its clips along when it is moved", names() == "cab" && trackOf (2) == 0 && trackOf (1) == 1);
+        moveTrack (s, 0, 2);
+        check ("... and back", names() == "abc" && trackOf (1) == 0 && trackOf (2) == 2);
+        insertTrack (s, 1);
+        check ("A new track pushes the others down", names() == "aSbc" && trackOf (1) == 0 && trackOf (2) == 3 && isValid (s));
+        removeTrack (s, 0);
+        check ("A removed track takes its clips with it", names() == "Sbc" && s.playlist.size() == 1 && trackOf (2) == 2 && isValid (s));
+        s.playlist = { { 1, 0, 0.0, 0 }, { 2, 0, 0.0, 1 }, { 3, 0, 0.0, 2 } };
+        check ("When all are used, there will be one more", makeFreeTrack (s) == 3 && s.tracks.size() == 4 && isValid (s));
     }
 
     void testAudioClips()
@@ -364,6 +410,81 @@ namespace
         check ("Audio that is not there, and numbers that make no sense, are refused", refused (a) && refused (b) && refused (c) && refused (d));
     }
 
+    void testAutomation()
+    {
+        std::cout << "\nAutomation" << std::endl;
+        const auto isNear = [] (double a, double b) { return std::abs (a - b) < 1.0e-9; };
+        const std::vector<Point> points { { 1.0, 0.2 }, { 3.0, 0.8 }, { 3.0, 0.4, 1.0 }, { 5.0, 1.0, -1.0 }, { 7.0, 0.0 } };
+        check ("A curve stands still before and after its points, and goes straight between them",
+               getValue (points, 0.0) == 0.2 && getValue (points, 99.0) == 0.0 && isNear (getValue (points, 2.0), 0.5) && getValue ({}, 1.0) == 0.0);
+        check ("Two points in one place are a jump", isNear (getValue (points, 3.0 - 1.0e-12), 0.8) && getValue (points, 3.0) == 0.4);
+        check ("A line can wait or hurry", getValue (points, 4.0) < 0.45 && getValue (points, 4.0) > 0.4 && getValue (points, 6.0) < 0.05 && getValue (points, 6.0) > 0.0);
+
+        bool isRising = true;
+
+        for (auto bend : { -1.0, -0.3, 0.0, 0.0001, 0.5, 1.0 })
+            for (int i = 0; i < 100; ++i)
+                isRising = isRising && bendLine (i / 100.0, bend) < bendLine ((i + 1) / 100.0, bend) && isNear (bendLine (0.0, bend), 0.0) && isNear (bendLine (1.0, bend), 1.0);
+
+        check ("... and always gets where it is going", isRising);
+        const std::vector<Point> steps { { 0.0, 0.2, hold }, { 2.0, 0.8, hold }, { 4.0, 0.0 } };
+        check ("... or stay until the next point", getValue (steps, 1.999) == 0.2 && getValue (steps, 2.0) == 0.8 && getValue (steps, 3.999) == 0.8 && getValue (steps, 4.0) == 0.0);
+        check ("The scale of the faders goes both ways", isNear (fromFader (toFader (-12.0)), -12.0) && isNear (toFader (6.0), 1.0) && toFader (-200.0) == 0.0 && fromFader (0.0) == -100.0);
+
+        std::vector<Point> line { { 0.0, 0.5 }, { 4.0, 0.5 } };
+        const auto added = addPoint (line, { 2.0, 7.0 });
+        check ("A point gets its place in the row", added == 1 && line.size() == 3 && line[1].beat == 2.0 && line[1].value == 1.0);
+        std::vector<Point> stairs { { 0.0, 0.5, hold }, { 4.0, 0.9 } };
+        addPoint (stairs, { 2.0, 0.1 });
+        check ("... and in the middle of a step, the rest is still a step", getValue (stairs, 1.9) == 0.5 && getValue (stairs, 3.9) == 0.1);
+        movePoint (line, 1, 99.0, -3.0);
+        check ("... and cannot be dragged past its neighbours", line[1].beat == 4.0 && line[1].value == 0.0);
+        movePoint (line, 0, -5.0, 0.1);
+        check ("... or out of the clip", line[0].beat == 0.0);
+
+        const auto full = createFullSong();
+        const auto names = [] (const Song& x) { std::string result; for (auto& a : x.automation) result += a.name; return result; };
+        auto s = full;
+        removeInsert (s, 1);
+        check ("Automation goes with its mixer track", names (s) == "acdefg" && isValid (s) && s.playlist.size() == full.playlist.size() - 1);
+        removeInsert (s, 0);
+        check ("... also the effects on it", names (s) == "adeg" && isValid (s));
+
+        s = full;
+        moveChannel (s, 3, 0);
+        check ("It follows a channel that is moved", s.automation[3].target.index == 0 && s.automation[4].target.index == 1 && isValid (s));
+        removeChannel (s, 0);
+        check ("... and goes when the channel is removed", names (s) == "abcefg" && s.automation[3].target.index == 0 && isValid (s));
+
+        s = full;
+        s.inserts[0].effects.clear();
+        check ("Automation of an effect that is gone breaks the rules", ! isValid (s));
+        removeLostAutomation (s);
+        check ("... until it is taken out", isValid (s) && names (s) == "abcdeg");
+
+        s.playlist.pop_back();
+        removeUnusedAutomation (s);
+        check ("Automation without a clip is not kept in a file", names (s) == "abcde" && isValid (s));
+
+        const auto id = s.playlist.back().id;
+        check ("An automation clip can be divided", sliceClip (s, id, s.playlist.back().startBeat + 3.0) && s.playlist.back().offset > 3.0 && isValid (s));
+        trimClips (s, { id }, 0.0, 1000.0);
+        check ("... and pulled out as long as you like", std::any_of (s.playlist.begin(), s.playlist.end(), [&] (auto& p) { return p.id == id && p.length > 1000.0; }) && isValid (s));
+        const auto before = s.automation.size();
+        makeUnique (s, { id });
+        check ("... and made independent", s.automation.size() == before + 1 && isValid (s));
+
+        const auto refused = [] (Song x) { return ! isValid (x) && std::holds_alternative<FileError> (fromText (toText (x))); };
+        auto a = full, b = full, c = full, d = full, e = full, f = full;
+        std::swap (a.automation[1].points[0], a.automation[1].points[1]);
+        b.automation[1].points[0].value = 1.1;
+        c.automation[1].points.clear();
+        d.automation[1].target.index = 9;
+        e.playlist.back().length = 0.0;
+        f.automation[1].points[0].bend = -2.0;
+        check ("Points out of order, wrong values and curves of nothing are refused", refused (a) && refused (b) && refused (c) && refused (d) && refused (e) && refused (f));
+    }
+
     void testRandomEdits()
     {
         std::cout << "\nRandom edits" << std::endl;
@@ -388,7 +509,7 @@ namespace
                 if (random() % 3 == 0)
                     ids.insert (c.id);
 
-            switch (random() % 28)
+            switch (random() % 33)
             {
                 case 0:     if (s.channels.size() < 12) addChannel (s, "New", "kick", (int) (random() % 9)); break;
                 case 1:     if (s.channels.size() < 12) cloneChannel (s, channel, getFreePluginId (s)); break;
@@ -406,7 +527,7 @@ namespace
                 case 13:    setLength (p, (double) (random() % 20)); break;
                 case 14:    rotateSteps (p, channel, (int) (random() % 40) - 20); break;
                 case 15:    fillSteps (p, channel, (int) (random() % 5)); break;
-                case 16:    if (s.playlist.size() < 200) pasteClips (s, copyClips (s.playlist, ids)); break;
+                case 16:    if (s.playlist.size() < 200) pasteClips (s, copy (s, ids)); break;
                 case 17:    moveClips (s.playlist, ids, (double) (random() % 800) / 10.0 - 40.0, (int) (random() % 40) - 20, (int) s.tracks.size()); break;
                 case 18:    removeClips (s.playlist, ids); break;
                 case 19:    s.playlist.push_back ({ getFreeId (s.playlist), pattern, (double) (random() % 100), (int) (random() % s.tracks.size()) }); break;
@@ -415,7 +536,32 @@ namespace
                 case 22:    if (s.inserts.size() < 8) s.inserts.push_back ({ "New" }); break;
                 case 23:    trimClips (s, ids, (double) (random() % 200) / 10.0 - 10.0, (double) (random() % 200) / 10.0 - 10.0); break;
                 case 24:    if (! s.playlist.empty() && s.playlist.size() < 200) sliceClip (s, s.playlist[random() % s.playlist.size()].id, (double) (random() % 1600) / 16.0); break;
-                case 25:    removeUnusedAudio (s); break;
+                case 25:    removeUnusedAudio (s); removeUnusedAutomation (s); break;
+                case 31:
+                    switch (const auto track = (int) (random() % s.tracks.size()); random() % 3)
+                    {
+                        case 0:     if (s.tracks.size() < 30) insertTrack (s, track); break;
+                        case 1:     if (s.tracks.size() > 10) removeTrack (s, track); break;
+                        default:    moveTrack (s, track, (int) (random() % 40) - 5); break;
+                    }
+
+                    break;
+                case 27:    if (! s.automation.empty()) addPoint (s.automation[random() % s.automation.size()].points, { (double) (random() % 100) / 3.0, (double) (random() % 100) / 99.0 }); break;
+                case 28:
+                    if (! s.automation.empty())
+                    {
+                        auto& points = s.automation[random() % s.automation.size()].points;
+                        movePoint (points, (int) (random() % points.size()), (double) (random() % 200) - 50.0, (double) (random() % 300) / 100.0 - 1.0);
+                    }
+
+                    break;
+                case 29:
+                case 30:
+                    if (s.automation.size() < 12)
+                        s.automation.push_back ({ "New", { (Target::Kind) (random() % 5), 0, {} }, { { 0.0, 0.5 } } });
+
+                    s.playlist.push_back ({ getFreeId (s.playlist), (int) (random() % s.automation.size()), (double) (random() % 100), (int) (random() % s.tracks.size()), false, automation, 0.0, 4.0 });
+                    break;
                 case 26:
                     if (s.audio.size() < 12)
                         s.audio.push_back ({ "New", "x.wav", 0.1 + (double) (random() % 100), (int) (random() % s.inserts.size()) });
@@ -454,7 +600,9 @@ int main()
     testPatterns();
     testChannels();
     testClips();
+    testTracks();
     testAudioClips();
+    testAutomation();
     testRandomEdits();
     std::cout << (failures == 0 ? "\nALL PASSED" : "\nFAILED: " + std::to_string (failures)) << std::endl;
     return failures == 0 ? 0 : 1;

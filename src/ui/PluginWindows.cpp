@@ -17,9 +17,7 @@ namespace
             for (auto& control : effect.controls)
             {
                 auto knob = std::make_unique<Knob> (session, theme::utf8 (control.name), control.low, control.high, control.normal, control.low < 0.0 && control.high > 0.0);
-                juce::NormalisableRange<double> range (control.low, control.high);
-                range.setSkewForCentre (juce::jlimit (control.low + (control.high - control.low) * 0.001, control.high * 0.999, control.centre));
-                knob->setNormalisableRange (range);
+                knob->setNormalisableRange (effects::getRange (control));
                 knob->setDoubleClickReturnValue (true, control.normal);
                 knob->setPopupDisplayEnabled (false, false, nullptr);
                 knob->onValueChange = [this, &control, k = knob.get()]
@@ -30,6 +28,13 @@ namespace
                             p->settings[control.id] = value;
                     });
                 };
+
+                if (control.parameter != nullptr)
+                    knob->target = song::Target { song::Target::Kind::plugin, id, control.id };
+
+                knob->toTyped = [&control] (double v) { return effects::toTyped (control, v); };
+                knob->fromTyped = [&control] (double v) { return effects::fromTyped (control, v); };
+
                 addAndMakeVisible (*knob);
                 knobs.push_back (std::move (knob));
             }
@@ -200,7 +205,10 @@ private:
         const auto& parameters = p->getParameters();
 
         if (juce::isPositiveAndBelow (index, parameters.size()) && parameters[index]->isAutomatable())
+        {
             ++owner.session.numPluginTouches;
+            owner.session.lastTouched = ((juce::int64) id << 32) | index;
+        }
     }
 
     void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& details) override

@@ -8,7 +8,8 @@ En gratis, open source DAW for Windows, bygget rundt patterns. Den er i en tidli
 - **Kanaler:** Steps, velocity, volum, pan, demp, solo og valg av mixer-spor. Legg til innebygde lyder, egne lydfiler eller VST3-instrumenter. Et instrument får sitt eget mixer-spor.
 - **Noter:** Tegn, mal, del, lim, demp, kopier og flytt noter. Klikk på pianoet for å høre en tone.
 - **Playlist:** Plasser patterns på spor, og dra inn lydfiler fra biblioteket eller Utforsker. Klipp kan forkortes i kantene, deles, kopieres og dempes. Dobbeltklikk på et klipp for å redigere det, og på et spornavn for å endre det.
-- **Spill og ta opp noter:** Bruk et MIDI-keyboard, eller PC-tastaturet med **Ctrl+T**. I pattern-modus legger hver runde til mer.
+- **Spill og ta opp noter:** Bruk et MIDI-keyboard, eller PC-tastaturet med **Ctrl+T**. I pattern-modus legger hver runde til mer. Pedalen gjør tonene lengre, men pitch bend og modulasjon blir ikke tatt opp.
+- **Automation:** Høyreklikk på en knott eller fader og velg **Lag automation-klipp**. Klippet legges i playlisten, og kurven redigeres i et eget vindu. Høyreklikk på et punkt for å holde verdien til neste punkt, som en trapp. Ligger to klipp for samme knott oppå hverandre, gjelder det som startet sist. For VST3-plugins ligger valget i menyen til pluginen, med knotten du rørte sist øverst.
 - **Ta opp lyd:** Fra mikrofon eller lydkort, rett inn i playlisten på et eget mixer-spor. Trykk **R**, velg **Lyd**, og start.
 - **Mixer:** Volum, pan, målere og en effektkjede per spor og på master.
 - **Effekter:** EQ, kompressor, klang, ekko, lavpass, høypass, chorus og phaser, og dine egne VST3-effekter.
@@ -17,8 +18,8 @@ En gratis, open source DAW for Windows, bygget rundt patterns. Den er i en tidli
 
 ## Hva som mangler
 
-- **Automation.** Den er prøvd ut i prototypen, men er ikke flyttet over.
-- Lyd kan ikke strekkes, så en loop i et annet tempo passer ikke. Du kan heller ikke høre deg selv gjennom mixeren mens du tar opp, eller måle forsinkelsen i lydkortet. Ligger et opptak litt feil, dra det med Alt.
+- Chorus, phaser og tiden i ekkoet kan ikke automatiseres. Det kan heller ikke tempoet, demping, effekter av og på, og volum og pan for et lydklipp. Knotter beveger seg ikke på skjermen mens automation styrer dem, og du kan ikke ta opp bevegelser.
+- Lyd følger ikke tempoet. En loop i et annet tempo passer ikke, og endrer du tempoet, glir delte klipp fra hverandre. Bestem tempoet før du tar opp. Du kan heller ikke høre deg selv gjennom mixeren mens du tar opp, eller måle forsinkelsen i lydkortet. Ligger et opptak litt feil, dra det med Alt.
 - De tre innebygde synthene har fast lyd, og samples kan ikke klippes eller stemmes.
 - Limiter, sends og sidechain. Ekko stilles i millisekunder, ikke i steps.
 - Swing, tempoendringer, andre taktarter enn 4/4, MIDI-import og eksport av hvert spor for seg.
@@ -53,9 +54,10 @@ De følger FL Studio der det samme finnes her. **F1** viser hele listen.
 ## Ta opp lyd
 
 - Bruk hodetelefoner, ellers tar mikrofonen også opp låten og metronomen.
+- Et nytt forsøk fra samme sted demper det forrige, så du bare hører det siste. Knappen står på til du trykker **R** igjen.
 - Filene legges i mappen `Opptak` ved siden av prosjektet. Er prosjektet ikke lagret ennå, havner de i `Dokumenter\SK_DAW\Opptak`.
-- Høyreklikk på opptaksknappen for å velge mikrofon, kanal og inntelling.
-- Det som ble tatt opp under inntellingen, ligger skjult foran klippet. Dra i venstre kant for å få den fram.
+- Høyreklikk på opptaksknappen for å velge mikrofon, kanal, mixer-spor og inntelling.
+- Det som ble tatt opp under inntellingen, ligger skjult foran klippet. Dra i venstre kant for å få det fram. Starter klippet på takt 1, må du flytte det til høyre først.
 
 ## Last ned
 
@@ -82,15 +84,10 @@ Første bygg laster ned JUCE og Tracktion Engine og tar en stund. Alle tester: `
 | `src/song/SongCompiler.*` | Eneste sted som oversetter modellen til Tracktion, så motoren kan byttes |
 | `src/dock/` | Modellen for vindusoppsettet, også uten JUCE |
 | `src/ui/` | Appen: vinduer, paneler, prosjekter, plugins og utseende |
-| `src/app/` | Prototypen fra fase 0: tegnetest, opptak og VST3 |
 | `tests/` | Testene. `CLAUDE.md` sier hva hver av dem sjekker |
 | `assets/` | Skrifttypen, med kilde og lisens |
 | `patches/` | Våre rettelser i JUCE og Tracktion Engine |
 | `docs/DESIGN.md` | Reglene for utseende og vinduer |
-
-## Prototypen
-
-`DawPrototype.exe` ligger i samme bygg. Den tester det vi var mest usikre på: opptak, VST3 og om tegningen er rask nok. I tegnetesten skal 95 % av bildene komme innen 17,7 ms. Det er vårt eget krav, ikke en bransjestandard.
 
 ## Lisens
 

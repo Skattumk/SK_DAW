@@ -110,7 +110,12 @@ namespace ui
         const bool accent;
     };
 
-    /** A knob. One whole drag is one step in the undo history. */
+    class Knob;
+
+    /** Automation, typing a value, and back to normal. */
+    void showKnobMenu (Knob&, Session&);
+
+    /** A knob or a fader. One whole drag is one step in the undo history. */
     class Knob : public juce::Slider
     {
     public:
@@ -135,6 +140,44 @@ namespace ui
 
         void startedDragging() override     { isInGesture = true; session.beginGesture(); }
         void stoppedDragging() override     { isInGesture = false; session.endGesture(); }
+
+        /** What automation turns when it turns this. Empty if it cannot. */
+        std::optional<song::Target> target;
+
+        /** Between the value and the number that the user types, for example in percent. */
+        std::function<double (double)> toTyped, fromTyped;
+
+        void setTypedInPercent()
+        {
+            toTyped = [] (double v) { return v * 100.0; };
+            fromTyped = [] (double v) { return v / 100.0; };
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu())
+                showKnobMenu (*this, session);
+            else
+                Slider::mouseDown (e);
+        }
+
+        // A right click never drags, and two quick ones do not set it back to normal.
+        void mouseDoubleClick (const juce::MouseEvent& e) override  { if (! e.mods.isPopupMenu()) Slider::mouseDoubleClick (e); }
+        void mouseDrag (const juce::MouseEvent& e) override         { if (! e.mods.isPopupMenu()) Slider::mouseDrag (e); }
+        void mouseUp (const juce::MouseEvent& e) override           { if (! e.mods.isPopupMenu()) Slider::mouseUp (e); }
+
+        void paintOverChildren (juce::Graphics& g) override
+        {
+            // Turned by automation
+            if (target && session.isAutomated (*target))
+            {
+                const auto dot = juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ isRotary() ? (float) getWidth() - 4.0f : (float) getWidth() / 2.0f, 4.0f });
+                g.setColour (theme::satinBottom);
+                g.fillEllipse (dot.expanded (1.5f));
+                g.setColour (theme::accent());
+                g.fillEllipse (dot);
+            }
+        }
 
     private:
         Session& session;

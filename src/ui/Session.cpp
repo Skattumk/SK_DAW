@@ -122,21 +122,25 @@ Session::~Session()
 }
 
 //==============================================================================
-void Session::record (const std::function<void (song::Song&)>& f)
+bool Session::record (const std::function<void (song::Song&)>& f)
 {
     auto after = song;
     f (after);
 
-    if (after == song || inGesture || ! song::isValid (after, nullptr, song::States::trust))
-        return;
+    if (after == song)
+        return true;
 
-    std::swap (song, after);
+    if (inGesture || ! song::isValid (after, nullptr, song::States::trust))
+        return false;
+
+    auto before = replaceSong (std::move (after));
 
     if (! beforeRecording)
-        beforeRecording = std::move (after);
+        beforeRecording = std::move (before);
 
     redoSteps.clear();
     songWasChanged();
+    return true;
 }
 
 void Session::finishRecording()
@@ -153,6 +157,9 @@ void Session::change (const std::function<void (song::Song&)>& f)
     auto after = song;
     f (after);
 
+    // For example of an effect that has been deleted
+    song::removeLostAutomation (after);
+
     if (after == song)
         return;
 
@@ -162,13 +169,26 @@ void Session::change (const std::function<void (song::Song&)>& f)
 
     finishRecording();
     keepStates (song, after);
-    std::swap (song, after);
+    auto before = replaceSong (std::move (after));
 
     if (! inGesture)
-        addUndoStep (std::move (after));
+        addUndoStep (std::move (before));
 
     redoSteps.clear();
     songWasChanged();
+}
+
+/** Returns the song as it was. */
+song::Song Session::replaceSong (song::Song s)
+{
+    const bool isMaster = insert == getMasterIndex();
+    std::swap (song, s);
+
+    // The master stays selected when it gets another number.
+    if (isMaster)
+        insert = getMasterIndex();
+
+    return s;
 }
 
 void Session::addUndoStep (song::Song s)
@@ -204,8 +224,7 @@ void Session::step (std::vector<song::Song>& from, std::vector<song::Song>& to)
         return;
 
     keepStates (song, from.back());
-    to.push_back (std::move (song));
-    song = std::move (from.back());
+    to.push_back (replaceSong (std::move (from.back())));
     from.pop_back();
     songWasChanged();
 }
@@ -213,17 +232,19 @@ void Session::step (std::vector<song::Song>& from, std::vector<song::Song>& to)
 //==============================================================================
 namespace
 {
-    /** What a VST3 remembers now, or nullptr if it is not running. */
-    std::shared_ptr<const std::string> readState (te::Plugin* plugin)
+    /** Copies what a VST3 remembers now into the song, if it is running. */
+    void updateState (te::Plugin* plugin, song::Plugin& p, const song::Song& s)
     {
         auto* external = dynamic_cast<te::ExternalPlugin*> (plugin);
 
-        if (external == nullptr || external->getAudioPluginInstance() == nullptr)
-            return nullptr;
+        if (! p.isVst3() || external == nullptr || external->getAudioPluginInstance() == nullptr)
+            return;
 
+        effects::storeKnobs (*external, p, s);
         external->flushPluginStateToValueTree();
-        const auto state = external->state.getProperty (te::IDs::state).toString();
-        return state.isEmpty() ? nullptr : std::make_shared<const std::string> (state.toStdString());
+
+        if (const auto state = external->state.getProperty (te::IDs::state).toString().toStdString(); ! state.empty() && (p.state == nullptr || *p.state != state))
+            p.state = std::make_shared<const std::string> (state);
     }
 }
 
@@ -235,32 +256,22 @@ void Session::keepStates (song::Song& leaving, const song::Song& entering) const
     // A plugin that goes away must come back as it was, if this is undone.
     song::forEachPlugin (leaving, [&] (song::Plugin& p)
     {
-        if (p.isVst3() && stays.count (p.id) == 0)
-            if (auto state = readState (getPlugin (p.id)))
-                p.state = std::move (state);
+        if (stays.count (p.id) == 0)
+            updateState (getPlugin (p.id), p, leaving);
     });
 }
 
 void Session::updatePluginStates()
 {
-    song::forEachPlugin (song, [&] (song::Plugin& p)
-    {
-        if (p.isVst3())
-            if (auto state = readState (getPlugin (p.id)); state != nullptr && (p.state == nullptr || *p.state != *state))
-                p.state = std::move (state);
-    });
+    song::forEachPlugin (song, [&] (song::Plugin& p) { updateState (getPlugin (p.id), p, song); });
 }
 
 song::Song Session::getSongForFile() const
 {
     auto copy = song;
-    song::forEachPlugin (copy, [&] (song::Plugin& p)
-    {
-        if (p.isVst3())
-            if (auto state = readState (getPlugin (p.id)))
-                p.state = std::move (state);
-    });
+    song::forEachPlugin (copy, [&] (song::Plugin& p) { updateState (getPlugin (p.id), p, copy); });
     song::removeUnusedAudio (copy);
+    song::removeUnusedAutomation (copy);
     return copy;
 }
 
@@ -286,10 +297,16 @@ SongCompiler::PluginFactory Session::getPluginFactory() const
 
                  auto plugin = e.getPluginCache().createNewPlugin (tree);
                  auto* external = dynamic_cast<te::ExternalPlugin*> (plugin.get());
-                 return external != nullptr && external->getAudioPluginInstance() != nullptr ? plugin : nullptr;
+
+                 if (external == nullptr || external->getAudioPluginInstance() == nullptr)
+                     return nullptr;
+
+                 effects::restoreKnobs (*external, p);
+                 return plugin;
              },
              [] (te::Plugin& plugin, const song::Plugin& p) { effects::apply (plugin, p); },
              [this] (const std::string& sound) { return getSoundFile (sound); },
+             effects::getKnob,
              nullptr };
 }
 
@@ -427,11 +444,16 @@ void Session::stopNote()
         live.noteOff (note->first, note->second);
 }
 
+bool Session::isSoundFile (const juce::File& f)     { return f.hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"); }
+
 double Session::getSeconds (const std::string& sound)
 {
     const auto file = getSoundFile (sound);
     const std::unique_ptr<juce::AudioFormatReader> reader (file.existsAsFile() ? formats.createReaderFor (file) : nullptr);
-    return reader != nullptr && reader->sampleRate > 0.0 ? (double) reader->lengthInSamples / reader->sampleRate : 0.0;
+    const auto seconds = reader != nullptr && reader->sampleRate > 0.0 ? (double) reader->lengthInSamples / reader->sampleRate : 0.0;
+
+    // A small file can say that it is very long. Drawing it would take all the memory there is.
+    return seconds > 0.0 && seconds < song::maxSeconds ? seconds : 0.0;
 }
 
 void Session::stopPreview()
@@ -497,6 +519,30 @@ void Session::selectInsert (int i)
         listeners.call (&Listener::selectionChanged);
 }
 
+void Session::editCurve (int clip)
+{
+    curveClip = clip;
+    listeners.call (&Listener::selectionChanged);
+
+    if (onEditCurve != nullptr)
+        onEditCurve();
+}
+
+bool Session::isAutomated (const song::Target& t) const
+{
+    return std::any_of (song.playlist.begin(), song.playlist.end(), [&] (auto& p)
+    {
+        return p.kind == song::Placement::Kind::automation && song.automation[(size_t) p.item].target == t;
+    });
+}
+
+SongCompiler::PluginFactory::Knob Session::getKnob (const song::Target& t) const
+{
+    const auto* p = song::findPlugin (song, t.index);
+    auto* plugin = getPlugin (t.index);
+    return t.kind == song::Target::Kind::plugin && p != nullptr && plugin != nullptr ? effects::getKnob (*plugin, *p, t.parameter) : SongCompiler::PluginFactory::Knob();
+}
+
 void Session::play()
 {
     shouldPlay = true;
@@ -533,13 +579,9 @@ void Session::setPlayingOn (bool on)
 
 double Session::getOutputDelay() const
 {
+    // Not the delay of the plugins: the engine has already taken that away from the time that LiveClock gets.
     auto* device = engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
-    const auto* context = edit->getCurrentPlaybackContext();
-
-    if (device == nullptr || device->getCurrentSampleRate() <= 0.0)
-        return 0.0;
-
-    return (device->getOutputLatencyInSamples() + (context != nullptr ? context->getLatencySamples() : 0)) / device->getCurrentSampleRate();
+    return device != nullptr && device->getCurrentSampleRate() > 0.0 ? device->getOutputLatencyInSamples() / device->getCurrentSampleRate() : 0.0;
 }
 
 void Session::pause()
@@ -633,6 +675,10 @@ void Session::timerCallback()
         setPosition (playedPosition);
         edit->getTransport().play (false);
     }
+
+    // Not before a drag is over, because every sync goes through the whole song.
+    if (compiler->hasUserTurnedKnob() && ! juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())
+        syncEngine();
 
     // One meter for each insert, and the master last. The engine makes a new master whenever it rebuilds playback.
     while (meters.size() < song.inserts.size() + 1)

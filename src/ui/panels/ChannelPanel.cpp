@@ -390,7 +390,7 @@ namespace
                 windows.show (instrument->id);
         }
 
-        static bool isSoundFile (const juce::String& path)      { return juce::File (path).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"); }
+        static bool isSoundFile (const juce::String& path)      { return Session::isSoundFile (juce::File (path)); }
 
         void dropSound (int row, const juce::String& sound, const juce::String& name)
         {
@@ -451,7 +451,10 @@ namespace
             };
 
             if (c.instrument)
+            {
                 add (theme::utf8 ("Åpne pluginen"), "", true, [this, id = c.instrument->id] { windows.show (id); });
+                actions::addAutomationMenu (menu, session, c.instrument->id);
+            }
 
             add (theme::utf8 ("Åpne noter"), "F7", true, openNotes);
             menu.addSubMenu ("Bytt lyd", createMenu ([this, row] (const std::string& sound, const juce::String& name) { actions::replaceSound (session, row, sound, name); },
@@ -607,6 +610,9 @@ namespace
                 volumes.push_back (std::make_unique<Knob> (session, "Volum", -60.0, 6.0, 0.0, false));
                 volumes[i]->setNormalisableRange (knobVolumeRange());
                 pans[i]->textFromValueFunction = describePan;
+                pans[i]->setTypedInPercent();
+                pans[i]->target = song::Target { song::Target::Kind::channelPan, (int) i, {} };
+                volumes[i]->target = song::Target { song::Target::Kind::channelVolume, (int) i, {} };
                 volumes[i]->textFromValueFunction = [] (double v) { return theme::describeDb (v) + " dB"; };
                 pans[i]->onValueChange = [this, i] { session.change ([this, i] (song::Song& s) { s.channels[i].pan = pans[i]->getValue(); }); };
                 volumes[i]->onValueChange = [this, i] { session.change ([this, i] (song::Song& s) { s.channels[i].volumeDb = volumes[i]->getValue(); }); };

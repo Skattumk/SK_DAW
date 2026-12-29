@@ -28,12 +28,17 @@ namespace
 
         void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override
         {
-            for (const auto m : midi)
-                numHeld = m.getMessage().isNoteOn() ? numHeld + 1 : m.getMessage().isNoteOff() ? juce::jmax (0, numHeld - 1) : numHeld;
+            auto next = midi.begin();
 
             for (int i = 0; i < buffer.getNumSamples(); ++i)
+            {
+                // To the sample, so that it sounds the same whatever the size of the blocks is
+                for (; next != midi.end() && (*next).samplePosition <= i; ++next)
+                    numHeld = (*next).getMessage().isNoteOn() ? numHeld + 1 : (*next).getMessage().isNoteOff() ? juce::jmax (0, numHeld - 1) : numHeld;
+
                 for (int c = 0; c < buffer.getNumChannels(); ++c)
                     buffer.setSample (c, i, numHeld == 0 ? 0.0f : (position + i) / 50 % 2 == 0 ? level->get() : -level->get());
+            }
 
             position = (position + buffer.getNumSamples()) % 100;
         }

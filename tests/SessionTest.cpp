@@ -235,6 +235,24 @@ namespace
 
 namespace
 {
+    /** Whatever makes or removes a mixer track */
+    void testMasterStaysSelected (te::Engine& engine)
+    {
+        SessionRig rig (engine);
+        auto& session = rig.session;
+        session.openSong (song::createEmptySong());
+        session.selectInsert (session.getMasterIndex());
+        const auto isMaster = [&] { return session.getInsert() == session.getMasterIndex(); };
+        const auto before = session.getMasterIndex();
+        check ("A recording is allowed to make a mixer track", session.record ([] (song::Song& s) { s.inserts.push_back ({ "Opptak" }); }));
+        session.finishRecording();
+        const auto afterRecording = isMaster() && session.getMasterIndex() == before + 1;
+        session.undo();
+        const auto afterUndo = isMaster() && session.getMasterIndex() == before;
+        session.redo();
+        check ("The master stays selected, also after undo and redo", afterRecording && afterUndo && isMaster() && session.getMasterIndex() == before + 1);
+    }
+
     /** Every mixer track and the master have a meter, also when tracks come and go. */
     void testMeters (te::Engine& engine, Player& player)
     {
@@ -367,6 +385,39 @@ namespace
 
         return best / reader->sampleRate;
     }
+
+    /** Passes sound on a tenth of a second late, and says so. */
+    struct LatePlugin : te::Plugin
+    {
+        static constexpr int latency = 4800;
+        explicit LatePlugin (te::PluginCreationInfo info) : Plugin (info) {}
+        ~LatePlugin() override                                      { notifyListenersOfDeletion(); }
+
+        static constexpr const char* xmlTypeName = "lateTest";
+        static const char* getPluginName()                          { return "Late"; }
+
+        juce::String getName() const override                       { return getPluginName(); }
+        juce::String getPluginType() override                       { return xmlTypeName; }
+        juce::String getSelectableDescription() override            { return getPluginName(); }
+        BusLayout getBusses() const override                        { return BusLayout::singleStereoInOut(); }
+        void initialise (const te::PluginInitialisationInfo&) override { delay.setSize (2, latency); delay.clear(); at = 0; }
+        void deinitialise() override                                {}
+        double getLatencySeconds() override                         { return latency / sampleRate; }
+
+        void applyToBuffer (const te::PluginRenderContext& fc) override
+        {
+            for (int i = 0; fc.destBuffer != nullptr && i < fc.bufferNumSamples; ++i, at = (at + 1) % latency)
+                for (int c = 0; c < juce::jmin (2, fc.destBuffer->getNumChannels()); ++c)
+                {
+                    const auto x = fc.destBuffer->getSample (c, fc.bufferStartSample + i);
+                    fc.destBuffer->setSample (c, fc.bufferStartSample + i, delay.getSample (c, at));
+                    delay.setSample (c, at, x);
+                }
+        }
+
+        juce::AudioBuffer<float> delay;
+        int at = 0;
+    };
 
     /** Sound cards that are not there. Like real ones, they have separate buffers for input and output, an input that has to be
         opened, and a device for the inputs that can fail. */
@@ -545,7 +596,7 @@ namespace
         const auto clip = after.playlist.back();
         const auto file = after.audio.empty() ? juce::File() : session.getSoundFile (after.audio.back().sound);
         check ("The recording becomes a clip on a mixer track of its own", after.playlist.size() == before.playlist.size() + 1 && clip.kind == song::Placement::Kind::audio && clip.track == 1
-                                                                              && after.inserts[(size_t) after.audio.back().insert].name == "Opptak" && ! session.liveClip && ! recorder.isArmed());
+                                                                              && after.inserts[(size_t) after.audio.back().insert].name == "Opptak" && ! session.liveClip);
         check ("... of a file with a name of its own", file.existsAsFile() && file.getFileName() == "Opptak 1.wav" && file.getParentDirectory() == folder.getChildFile ("Opptak"));
         const auto found = getClickBeat (clip);
         check ("The sound is where it was played, to the sample", std::abs (found - wanted) * 24000.0 < 1.5, juce::String ((found - wanted) * 24000.0, 2) + " samples off");
@@ -571,6 +622,65 @@ namespace
                juce::String (left, 4) + ", " + juce::String (right, 4) + " for " + juce::String (wanted, 4));
         session.stop();
         session.undo();
+
+        // Another try from the same place, and one that is given up
+        session.setPosition (2.0);
+        recorder.setArmed (true);
+        recorder.play();
+        player.run (0.5);
+        recorder.stop();
+        const auto firstTry = session.getSong();
+        session.setPosition (2.0);
+        recorder.play();
+        player.run (0.5);
+        recorder.stop();
+        const auto& tries = session.getSong().playlist;
+        check ("Another try from the same place mutes the one before", tries.size() == before.playlist.size() + 2 && tries[tries.size() - 2].mute && ! tries.back().mute
+                                                                            && tries.back().track != tries[tries.size() - 2].track);
+        session.undo();
+        check ("... and undo gives it back", session.getSong() == firstTry);
+        session.undo();
+
+        // A new tempo in the middle: beats 2 to 3.2, and on from there at 150
+        session.setPosition (2.0);
+        recorder.play();
+        player.run (0.6);
+        session.change ([] (song::Song& s) { s.bpm = 150.0; });
+        player.run (0.6);
+        recorder.stop();
+        {
+            const auto& now = session.getSong();
+            const auto a = now.playlist[now.playlist.size() - 2], b = now.playlist.back();
+            const auto endOfA = a.startBeat + song::getLength (now, a);
+            check ("A new tempo in the middle keeps both parts in their places", now.playlist.size() == before.playlist.size() + 2 && a.startBeat == 2.0 && std::abs (b.startBeat - 3.2) < 0.2 && endOfA <= b.startBeat + 1.0e-6
+                                                                                    && song::getLength (now, b) > 1.2, juce::String (a.startBeat, 3) + " to " + juce::String (endOfA, 3) + ", " + juce::String (b.startBeat, 3));
+        }
+
+        while (session.canUndo())
+            session.undo();
+
+        ui::actions::addAudio (session, click.getFullPathName().toStdString(), "click", 2.5, 0);
+
+        // A plugin that is late. The engine delays the rest to match, and that must not be counted twice.
+        {
+            const auto id = ui::actions::addEffect (session, 0, "eq");
+            engine.getPluginManager().createBuiltInType<LatePlugin>();
+            auto* effect = session.getPlugin (id);
+            const auto late = createPlugin (effect->edit, LatePlugin::xmlTypeName);
+            effect->getOwnerTrack()->pluginList.insertPlugin (late, 0, nullptr);
+            session.setPosition (2.0);
+            recorder.play();
+            player.run (1.0);
+            recorder.stop();
+            const auto clickBeat = getClickBeat (session.getSong().playlist.back());
+            check ("Plugins that are late do not move a recording", std::abs (clickBeat - wanted) * 24000.0 < 1.5, juce::String ((clickBeat - wanted) * 24000.0, 1) + " samples off");
+            session.undo();
+            session.undo();
+
+            late->removeFromParent();
+        }
+
+        check ("The song is as before", session.getSong() == before);
 
         // Stopped in the count-in: nothing is left
         rig.settings.setValue ("recordCountIn", true);
@@ -607,10 +717,10 @@ namespace
         manager.closeAudioDevice();
         waitFor ([&] { return ! recorder.isArmed(); }, 1000);
         check ("Without its sound card the recording stops, and says so", ! recorder.isArmed() && problem.isNotEmpty());
+        check ("... and the speakers are opened again", player.cards->current != nullptr && player.cards->current->isPlaying() && player.cards->current->inputs.isZero());
         const auto rescued = session.getSong().playlist.back();
         check ("... and what there was is kept", session.getSong().playlist.size() == before.playlist.size() + 1 && std::abs (getClickBeat (rescued) - wanted) * 24000.0 < 1.5);
-        manager.setAudioDeviceSetup (setup, true);
-        engine.getDeviceManager().dispatchPendingUpdates();
+        juce::ignoreUnused (setup);
         player.run (0.3);
         session.undo();
 
@@ -621,9 +731,12 @@ namespace
         session.openSong (song);
         check ("Another song ends it", ! recorder.isArmed() && ! recorder.isBusy() && session.getSong() == song && ! session.liveClip);
 
-        recorder.setWhat (ui::Recorder::What::notes);
-        check ("The input is closed again for notes", ! recorder.getAudio().isOpen());
-        player.run (0.2);
+        recorder.setArmed (true);
+        player.run (0.1);
+        check ("The input is open as long as the button is on", recorder.getAudio().isOpen());
+        recorder.setArmed (false);
+        player.run (0.1);
+        check ("... and closed when it is off", ! recorder.getAudio().isOpen() && player.cards->current != nullptr && player.cards->current->isPlaying());
 
         // An input that does not work
         recorder.setInput ({ "Broken", 0, false });
@@ -724,7 +837,9 @@ namespace
         player.run (0.3);
         recorder.stop();
         notes = getNotes();
-        check ("A key that is down when it stops is kept too", notes.size() == 4 && ! session.isPlaying() && ! recorder.isArmed());
+        check ("A key that is down when it stops is kept too", notes.size() == 4 && ! session.isPlaying());
+        check ("The record button stays on, as in FL Studio", recorder.isArmed() && ! recorder.isBusy());
+        recorder.setArmed (false);
         live.noteOff (0, 70);
         session.undo();
         check ("All of it is one step to undo", session.getSong() == song && ! session.canUndo());
@@ -759,7 +874,7 @@ namespace
         rig.settings.setValue ("recordCountIn", false);
         recorder.setArmed (true);
         recorder.play();
-        waitForBeat (1.1, false);
+        waitForBeat (1.0, false);
         play (60, 0.3);
         waitForBeat (3.93, false);
         play (61, 0.3);
@@ -769,6 +884,45 @@ namespace
         check ("Notes can go to the nearest step", notes.size() == 2 && notes[0].startBeat == 1.0 && notes[0].lengthBeats == 0.25 && notes[1].startBeat == 0.0,
                notes.size() == 2 ? juce::String (notes[0].startBeat) + ", " + juce::String (notes[1].startBeat) : juce::String ((int) notes.size()));
         recorder.setQuantising (false);
+
+        // Another pattern right after a note
+        recorder.play();
+        waitForBeat (1.0, false);
+        play (62, 0.1);
+        session.change ([] (song::Song& s) { s.patterns.push_back ({ "Other", 4.0 }); });
+        const auto recordedIn = session.getPattern();
+        session.selectPattern ((int) session.getSong().patterns.size() - 1);
+        player.run (0.5);
+        recorder.stop();
+        check ("A note stays in the pattern where it was played", song::isEmpty (session.getSong().patterns.back()) && ! song::isEmpty (session.getSong().patterns[(size_t) recordedIn]));
+
+        // While something is dragged
+        session.openSong (song);
+        recorder.setArmed (true);
+        recorder.play();
+        waitForBeat (0.5, false);
+        session.beginGesture();
+        play (62, 0.1);
+        session.change ([] (song::Song& s) { s.masterDb = -9.0; });
+        play (64, 0.1);
+        player.run (0.4);
+        session.change ([] (song::Song& s) { s.masterDb = -12.0; });
+        session.endGesture();
+        player.run (0.2);
+        check ("Notes that are played while a knob is turned are kept", getNotes().size() == 2 && session.getSong().masterDb == -12.0, juce::String ((int) getNotes().size()));
+        session.beginGesture();
+        play (65, 0.1);
+        recorder.stop();
+        const auto during = getNotes().size();
+        session.change ([] (song::Song& s) { s.masterDb = -3.0; });
+        session.endGesture();
+        player.run (0.1);
+        check ("... also when it is stopped in the middle of that", during == 2 && getNotes().size() == 3 && session.getSong().masterDb == -3.0);
+
+        for (int i = 0; i < 4; ++i)
+            session.undo();
+
+        check ("... and the undo history is in order", session.getSong() == song && ! session.canUndo());
 
         // In the song: a pattern of its own in the playlist
         auto demo = ui::createDemoSong();
@@ -794,6 +948,35 @@ namespace
                recorded.count (0) == 1 ? juce::String (recorded.at (0)[0].startBeat, 3) + " for " + juce::String (inSong, 3) : juce::String());
         session.undo();
         check ("... and is one step to undo", session.getSong() == demo);
+
+        // Undone in the middle, and patterns that get other numbers
+        rig.settings.setValue ("recordCountIn", false);
+        recorder.play();
+        player.run (0.3);
+        play (62, 0.2);
+        player.run (0.4);
+        session.undo();
+        play (63, 0.2);
+        player.run (0.4);
+        session.selectPattern (0);
+        ui::actions::clonePattern (session);
+        play (64, 0.2);
+        player.run (0.4);
+        recorder.stop();
+        {
+            const auto& now = session.getSong();
+            const auto& notesNow = now.patterns[(size_t) now.playlist.back().item].notesByChannel;
+            check ("Undo and new patterns do not disturb a recording", now.playlist.size() == demo.playlist.size() + 1 && notesNow.count (0) == 1 && notesNow.at (0).size() == 2
+                                                                          && notesNow.at (0)[0].pitch == 63 && notesNow.at (0)[1].pitch == 64);
+        }
+        recorder.play();
+        player.run (0.3);
+        session.setSongMode (false);
+        player.run (0.1);
+        check ("From the song to a pattern ends it", ! recorder.isArmed() && ! recorder.isBusy() && session.isPlaying());
+        session.stop();
+        session.openSong (demo);
+        session.setSongMode (true);
 
         // Past the end of the song, which otherwise starts again
         session.setPosition (song::getLength (demo) - 1.0);
@@ -832,6 +1015,7 @@ int main()
     SessionRig rig (engine);
     testSelection (rig.session);
     testPlayback (engine, rig.session, player);
+    testMasterStaysSelected (engine);
     testMeters (engine, player);
     testLargePlugins (engine);
     testLiveInput (engine, player);

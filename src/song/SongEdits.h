@@ -3,6 +3,7 @@
 
 #include "Song.h"
 
+#include <functional>
 #include <set>
 
 /** Changes to a song that take more than one line. All of them are plain functions, so that they can be tested alone.
@@ -16,7 +17,6 @@ namespace song
 
     constexpr double beatsPerBar = 4.0;
     constexpr double maxPatternBeats = 1024.0;
-    constexpr double maxSongBeats = 100000.0;       ///< no clip starts later than this
     constexpr double shortestNote = 1.0 / 64.0, shortestClip = 1.0 / 16.0;
 
     //==============================================================================
@@ -88,7 +88,20 @@ namespace song
     std::string makeCopyName (const std::string&);
 
     //==============================================================================
-    // Clips in the playlist
+    // Clips in the playlist, and its tracks
+
+    /** The first track with nothing on it. It is one past the end if there is none. */
+    int getFreeTrack (const Song&);
+
+    /** Like getFreeTrack(), but makes a new one if there is none. */
+    int makeFreeTrack (Song&);
+
+    /** Puts an empty track above this one. */
+    void insertTrack (Song&, int before);
+
+    /** Removes the track and its clips. The last one stays. */
+    void removeTrack (Song&, int track);
+    void moveTrack (Song&, int from, int to);
 
     int getFreeId (const std::vector<Placement>&);
     void moveClips (std::vector<Placement>&, const Ids&, double beats, int tracks, int numTracks);
@@ -96,21 +109,54 @@ namespace song
     void quantiseClips (std::vector<Placement>&, const Ids&, double grid);
     std::vector<Placement> copyClips (const std::vector<Placement>&, const Ids&);
 
+    /** Clips, and what they play. The patterns can be in another order when the clips are pasted, or be gone. */
+    struct Clipboard
+    {
+        std::vector<Placement> clips;
+        std::vector<Pattern> patterns;
+        std::vector<Audio> audio;
+        std::vector<Automation> automation;
+    };
+
+    Clipboard copy (const Song&, const Ids&);
+
     /** Cuts a clip in two. Does nothing at its ends. */
     bool sliceClip (Song&, int id, double beat);
 
-    /** Moves the start and the end of clips, and leaves what they play where it is. */
-    void trimClips (Song&, const Ids&, double startBeats, double endBeats);
+    /** Moves the start and the end of clips, and leaves what they play where it is. None becomes shorter than `shortest`,
+        except those that already are. */
+    void trimClips (Song&, const Ids&, double startBeats, double endBeats, double shortest = shortestClip);
 
     /** For a file. While the song is open it stays, because what was cut out may be put in again. */
     void removeUnusedAudio (Song&);
 
-    /** Like pasteNotes(). Clips whose pattern, audio or track no longer exists are left out. */
-    Ids pasteClips (Song&, const std::vector<Placement>& copied);
+    /** Like pasteNotes(). What the clips play is put in again if it is gone. Clips on a track that is gone are left out. */
+    Ids pasteClips (Song&, Clipboard);
 
-    /** Gives these clips patterns or audio of their own, so that a change in one is not heard in the others.
+    /** Gives these clips patterns, audio or curves of their own, so that a change in one is not heard in the others.
         Returns the last new pattern, or -1. */
     int makeUnique (Song&, const Ids&);
+
+    //==============================================================================
+    // Automation
+
+    /** True if there is something to turn. */
+    bool exists (const Song&, const Target&);
+
+    /** Takes out automation of what is no longer in the song, and its clips. */
+    void removeLostAutomation (Song&);
+
+    /** For a file, like removeUnusedAudio(). */
+    void removeUnusedAutomation (Song&);
+
+    /** The value that the song has without automation, 0 to 1. Not for plugins. */
+    double getStaticValue (const Song&, const Target&);
+
+    /** Puts a point in its place, and returns which one it is. */
+    int addPoint (std::vector<Point>&, Point);
+
+    /** Not past its neighbours. */
+    void movePoint (std::vector<Point>&, int index, double beat, double value);
 
     //==============================================================================
     // Mixer

@@ -104,7 +104,7 @@ juce::Result Project::read (const juce::File& f, song::Song& result)
 
 bool Project::mayOpenSound (const juce::String& path, const juce::File& projectFolder) const
 {
-    if (! juce::File::isAbsolutePath (path) || ! juce::File (path).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"))
+    if (! juce::File::isAbsolutePath (path) || ! Session::isSoundFile (juce::File (path)))
         return false;
 
     // A project may come from anyone. Opening a file on an unknown server would send the Windows login of the user to it.

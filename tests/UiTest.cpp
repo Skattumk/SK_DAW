@@ -425,6 +425,9 @@ namespace
         for (int i = 0; i < 6; ++i)
             ui::actions::addAudio (session, sound, "Sound", i * 6.0, i);
 
+        for (auto kind : { song::Target::Kind::masterVolume, song::Target::Kind::insertPan, song::Target::Kind::channelVolume })
+            session.editCurve (ui::actions::addAutomation (session, { kind, 0, {} }));
+
         juce::Random random (11);
         juce::String problem;
         std::set<std::pair<int, int>> used;
@@ -619,6 +622,7 @@ namespace
         auto& drop = dynamic_cast<juce::FileDragAndDropTarget&> (*panel);
         check ("Sound files can be dropped, and other files not", drop.isInterestedInFileDrag ({ file.getFullPathName() }) && ! drop.isInterestedInFileDrag ({ "/x/song.txt" }));
         drop.filesDropped ({ file.getFullPathName() }, (int) at (4.7, 1).x, (int) at (4.7, 1).y);
+        check ("Only what can be opened again tomorrow", ! drop.isInterestedInFileDrag ({ "/x/song.wma" }));
         check ("A dropped file becomes an audio clip on the grid", song.playlist.size() == 1 && song.playlist[0].kind == song::Placement::Kind::audio && song.playlist[0].startBeat == 4.0
                                                                     && song.playlist[0].track == 1 && song::getLength (song, song.playlist[0]) == 24.0 && song.audio[0].name == "vokal");
         check ("... on a mixer track of its own", song.inserts[(size_t) song.audio[0].insert].name == "Lyd" && song.inserts.size() == empty.inserts.size() + 1);
@@ -674,7 +678,76 @@ namespace
         session.undo();
         check ("... and undo brings it back", song.playlist.size() == 2 && song.audio.size() == 1);
 
-        // The page follows a playhead that leaves it, also in the picture of the clip that is recorded.
+        // Small movements, and clips that are off the grid
+        session.openSong (empty);
+        ui::actions::addAudio (session, file.getFullPathName().toStdString(), "vokal", 4.12, 1);
+        const auto placed = song.playlist[0];
+        drag (at (10.0, 1), at (10.0, 1).translated (2.0f, 1.0f));
+        drag (at (28.12, 1).translated (-3.0f, 0.0f), at (28.12, 1).translated (-5.0f, 0.0f));
+        check ("A click that shakes a little changes nothing", song.playlist[0] == placed);
+        drag (at (10.0, 1), at (14.2, 1));
+        check ("A clip that is off the grid stays as far off it", std::abs (song.playlist[0].startBeat - 8.12) < 1.0e-6, juce::String (song.playlist[0].startBeat));
+
+        // One bar, on a grid of one bar
+        session.openSong (empty);
+        drag (at (0.5, 0), at (0.5, 0));
+        drag (at (4.0, 0).translated (-3.0f, 0.0f), at (2.2, 0));
+        check ("A clip of one bar can be made shorter, on a finer grid", song::getLength (song, song.playlist[0]) == 2.0, juce::String (song::getLength (song, song.playlist[0])));
+        drag (at (2.0, 0).translated (-3.0f, 0.0f), at (-3.0, 0));
+        const auto tiny = song::getLength (song, song.playlist[0]);
+        drag (at (0.0, 0).translated (4.0f, 0.0f), at (4.3, 0));
+        check ("... and a tiny one can be pulled out again", tiny < 0.3 && song::getLength (song, song.playlist[0]) == 4.0, juce::String (tiny) + " to " + juce::String (song::getLength (song, song.playlist[0])));
+        panel->handleKey (juce::KeyPress ('c'));
+        drag (at (1.9, 0), at (1.9, 0));
+        check ("... and divided", song.playlist.size() == 2 && song.playlist[1].startBeat == 2.0);
+        panel->handleKey (juce::KeyPress ('p'));
+
+        // Several files at once, more than there are tracks for, and one that is not a sound
+        session.openSong (empty);
+        const auto wrong = folder.getChildFile ("wrong.wav");
+        wrong.replaceWithText ("hello");
+        const auto numTracks = (int) song.tracks.size();
+        panel->setSize (1200, 38 + 46 * (numTracks + 1) + 12);
+        drop.filesDropped ({ file.getFullPathName(), wrong.getFullPathName(), file.getFullPathName(), "/x/song.wma" }, (int) at (0.0, 0).x, (int) at (0.0, numTracks - 1).y);
+        check ("Several files are put below each other, with a new track when it is needed", song.playlist.size() == 2 && song.playlist[0].track == numTracks - 1 && song.playlist[1].track == numTracks && (int) song.tracks.size() == numTracks + 1);
+        session.undo();
+        check ("... as one step to undo", session.getSong() == empty);
+        pump (50);
+        juce::ModalComponentManager::getInstance()->cancelAllModalComponents();
+        pump (50);
+        panel->setSize (1200, 400);
+
+        // The page follows a playhead that leaves it, but not when the user has scrolled away.
+        ui::actions::addAudio (session, file.getFullPathName().toStdString(), "vokal", 200.0, 0);
+        session.setSongMode (true);
+        const auto isShown = [&]
+        {
+            // Only the playhead is white from the ruler down to the bottom.
+            const auto image = panel->createComponentSnapshot (panel->getLocalBounds());
+            const auto isWhite = [&] (int x) { return image.getPixelAt (x, 200) == juce::Colours::white && image.getPixelAt (x, 380) == juce::Colours::white; };
+
+            for (int x = 158; x < 1180; ++x)
+                if (isWhite (x))
+                    return true;
+
+            return false;
+        };
+        session.play();
+        pump (100);
+        const bool atFirst = isShown();
+        session.setPosition (100.0);
+        pump (150);
+        check ("The page follows the playhead", atFirst && isShown());
+        juce::MouseWheelDetails wheel {};
+        wheel.deltaX = 10.0f;
+        panel->mouseWheelMove (event (at (4.0, 0), at (4.0, 0), {}), wheel);
+        session.setPosition (100.0);        // without a sound card it does not stay there by itself
+        pump (150);
+        check ("... but not someone who scrolls away from it", ! isShown());
+        session.stop();
+        session.openSong (empty);
+
+        // A clip that is recorded, further down and further to the right
         session.liveClip = ui::Session::LiveClip { 15, 100.0, 300.0, { { 100.0, 0.5f }, { 200.0, 0.8f }, { 299.0, 1.0f } } };
         pump (100);
         const auto image = panel->createComponentSnapshot (panel->getLocalBounds());
@@ -697,6 +770,107 @@ namespace
         session.liveClip.reset();
         panel = nullptr;
         pump (50);
+    }
+
+    void testCurve (te::Engine& engine)
+    {
+        std::cout << "\nCurve editor" << std::endl;
+        SessionRig sessionRig (engine);
+        auto& session = sessionRig.session;
+        session.openSong (song::createEmptySong());
+        juce::PopupMenu menu;
+        auto panel = ui::createCurvePanel (session, [&] (juce::PopupMenu m) { menu = std::move (m); });
+        panel->setSize (76 + 20 + 800, 24 + 12 + 20 + 200);        // the curve is 800 by 200 pixels
+        int wanted = 0;
+        session.onEditCurve = [&] { ++wanted; };
+        const auto clip = ui::actions::addAutomation (session, { song::Target::Kind::channelVolume, 0, {} });
+        session.editCurve (clip);
+        check ("The editor is asked for", wanted == 1 && session.isAutomated ({ song::Target::Kind::channelVolume, 0, {} }) && ! session.isAutomated ({ song::Target::Kind::channelVolume, 1, {} }));
+
+        // 16 beats of 50 pixels
+        const auto at = [] (double beat, double value) { return juce::Point<float> ((float) (86.0 + beat * 50.0), (float) (24.0 + 10.0 + (1.0 - value) * 200.0)); };
+        auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        const auto event = [&] (juce::Point<float> p, juce::Point<float> from, juce::ModifierKeys mods)
+        {
+            return juce::MouseEvent (source, p, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, panel.get(), panel.get(), now, from, now, 1, p != from);
+        };
+        const auto drag = [&] (juce::Point<float> from, juce::Point<float> to, juce::ModifierKeys mods = left())
+        {
+            panel->mouseDown (event (from, from, mods));
+            panel->mouseDrag (event (to, from, mods));
+            panel->mouseUp (event (to, from, {}));
+        };
+        const auto points = [&]() -> const std::vector<song::Point>& { return session.getSong().automation[0].points; };
+        const auto normal = song::toFader (session.getSong().channels[0].volumeDb);
+        check ("A new curve is flat, and as long as the song", points().size() == 2 && points()[0].value == normal && points()[1].value == normal && points()[1].beat == 16.0);
+
+        drag (at (4.1, 0.2), at (6.2, 0.5));
+        check ("A click makes a point, which can be dragged on, on the grid", points().size() == 3 && points()[1].beat == 6.0 && std::abs (points()[1].value - 0.5) < 0.01,
+               juce::String (points()[1].beat) + ", " + juce::String (points()[1].value));
+        drag (at (6.0, 0.5), at (7.4, 1.0), juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier));
+        check ("Alt is free from the grid", points().size() == 3 && std::abs (points()[1].beat - 7.4) < 0.02 && points()[1].value > 0.99);
+
+        const auto middle = at (3.7, song::getValue (points(), 3.7));
+        drag (middle, middle.translated (0.0f, 50.0f));
+        check ("The handle bends the line the way it is dragged", points().size() == 3 && std::abs (points()[0].bend - 0.5) < 0.01 && song::getValue (points(), 3.7) < (normal + 1.0) / 2.0, juce::String (points()[0].bend));
+        const auto bent = at (3.7, song::getValue (points(), 3.7));
+        drag (bent, bent, juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier));
+        check ("... and a right click makes it straight again", points()[0].bend == 0.0);
+
+        const auto grabbed = at (7.4, 1.0).translated (2.0f, 4.0f);
+        drag (grabbed, grabbed.translated (2.0f, 100.0f));
+        check ("Another value does not move a point in time, or make it jump to the mouse", std::abs (points()[1].beat - 7.4) < 0.02 && std::abs (points()[1].value - 0.5) < 0.01,
+               juce::String (points()[1].beat) + ", " + juce::String (points()[1].value));
+        drag (at (7.4, 0.5), at (9.1, 0.5));
+        check ("... and another time does not change the value", points()[1].beat == 9.0 && std::abs (points()[1].value - 0.5) < 0.01);
+
+        drag (at (12.0, 0.3), at (12.0, 0.3), juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier));
+        check ("A right click makes a point too", points().size() == 4 && points()[2].beat == 12.0);
+        const auto length = [&] { return session.getSong().playlist[0].length; };
+        check ("The clip is as long as before", length() == 16.0);
+        panel->mouseWheelMove (event (at (0.0, 0.5), at (0.0, 0.5), juce::ModifierKeys (juce::ModifierKeys::ctrlModifier)), { 0.0f, -1.0f, false, false, false });
+        const auto wide = 50.0 / 1.6;
+        const auto zoomed = [&] (double beat, double value) { return juce::Point<float> ((float) (86.0 + beat * wide), at (beat, value).y); };
+        drag (zoomed (20.0, 0.7), zoomed (20.0, 0.7));
+        check ("A point after the end of the clip makes it longer", points().size() == 5 && points()[4].beat == 20.0 && length() == 20.0, juce::String (length()));
+        drag (zoomed (20.0, 0.7), zoomed (18.0, 0.7));
+        check ("... and it keeps its length when that point goes back", points()[4].beat == 18.0 && length() == 20.0);
+
+        const auto choose = [&] (juce::Point<float> where, const char* item)
+        {
+            menu = {};
+            drag (where, where, juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier));
+
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                if (it.getItem().text == item && it.getItem().isEnabled && it.getItem().action != nullptr)
+                    return it.getItem().action(), true;
+
+            return false;
+        };
+        check ("The menu of a point makes a step, and a line again", choose (zoomed (9.0, 0.5), "Hold verdien til neste punkt") && points()[1].bend == song::hold && song::getValue (points(), 11.9) == points()[1].value
+                                                                       && choose (zoomed (9.0, 0.5), "Linje til neste punkt") && points()[1].bend == 0.0);
+        check ("... and deletes the point", choose (zoomed (9.0, 0.5), "Slett punktet") && points().size() == 4 && points()[1].beat == 12.0);
+        check ("The last point has no line to change", ! choose (zoomed (18.0, 0.7), "Hold verdien til neste punkt"));
+
+        // The next clip for the same knob
+        session.change ([] (song::Song& s) { s.playlist.push_back (s.playlist[0]); s.playlist[1].id = 99; s.playlist[1].startBeat = 21.0; });
+        drag (zoomed (23.0, 0.7), zoomed (23.0, 0.7));
+        check ("A clip never gets longer than to the next one for the same knob", length() == 21.0 && points().size() == 5, juce::String (length()));
+
+        while (points().size() > 1)
+            if (const auto size = points().size(); ! choose (zoomed (points()[0].beat, points()[0].value), "Slett punktet") || points().size() != size - 1)
+                break;
+
+        check ("The last one stays", points().size() == 1 && ! choose (zoomed (points()[0].beat, points()[0].value), "Slett punktet"), juce::String ((int) points().size()));
+
+        for (int i = 0; i < 19; ++i)
+            session.undo();
+
+        check ("Each was one step to undo", session.getSong().automation.empty() && session.getSong().playlist.empty());
+        const auto image = panel->createComponentSnapshot (panel->getLocalBounds());
+        check ("Without a clip there is only a text", image.isValid());
+        panel = nullptr;
     }
 
     /** There is no sound card in this test. Waiting for one would freeze the window. */
@@ -781,6 +955,7 @@ int main (int argc, char* argv[])
         testTransport (engine);
         testPiano (engine);
         testPlaylist (engine);
+        testCurve (engine);
         testPreviewWithoutDevice (engine);
         testMainWindow (engine);
         testRecoveryQuestion (engine);

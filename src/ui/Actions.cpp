@@ -298,14 +298,21 @@ void renameInsert (Session& session, int insert, juce::Component* owner)
     });
 }
 
-int getFreeTrack (const song::Song& s)
+int addAudio (song::Song& s, const std::string& sound, const juce::String& name, double seconds, const juce::String& insertName)
 {
-    int track = 0;
+    const auto insert = toName (insertName);
+    auto i = std::find_if (s.inserts.begin(), s.inserts.end(), [&] (auto& in) { return in.name == insert; }) - s.inserts.begin();
 
-    while (track + 1 < (int) s.tracks.size() && std::any_of (s.playlist.begin(), s.playlist.end(), [track] (auto& p) { return p.track == track; }))
-        ++track;
+    if (i == (std::ptrdiff_t) s.inserts.size())
+    {
+        if (s.inserts.size() < song::maxInserts)
+            s.inserts.push_back ({ insert });
+        else
+            i = 0;
+    }
 
-    return track;
+    s.audio.push_back ({ toName (name), sound, seconds, (int) i, 0.0, 0.0, (int) s.audio.size() + 2 });
+    return (int) s.audio.size() - 1;
 }
 
 int addAudio (Session& session, const std::string& sound, const juce::String& name, double beat, int track, const juce::String& insertName)
@@ -318,22 +325,165 @@ int addAudio (Session& session, const std::string& sound, const juce::String& na
     int id = 0;
     session.change ([&] (song::Song& s)
     {
-        const auto insert = toName (insertName);
-        auto i = std::find_if (s.inserts.begin(), s.inserts.end(), [&] (auto& in) { return in.name == insert; }) - s.inserts.begin();
+        while (track >= (int) s.tracks.size() && s.tracks.size() < song::maxTracks)
+            song::insertTrack (s, (int) s.tracks.size());
 
-        if (i == (std::ptrdiff_t) s.inserts.size())
-        {
-            if (s.inserts.size() < song::maxInserts)
-                s.inserts.push_back ({ insert });
-            else
-                i = 0;
-        }
-
-        s.audio.push_back ({ toName (name), sound, seconds, (int) i, 0.0, 0.0, (int) s.audio.size() + 2 });
+        const auto item = addAudio (s, sound, name, seconds, insertName);
         id = song::getFreeId (s.playlist);
-        s.playlist.push_back ({ id, (int) s.audio.size() - 1, juce::jlimit (0.0, song::maxSongBeats, beat), juce::jlimit (0, (int) s.tracks.size() - 1, track), false, song::Placement::Kind::audio });
+        s.playlist.push_back ({ id, item, juce::jlimit (0.0, song::maxSongBeats, beat), juce::jlimit (0, (int) s.tracks.size() - 1, track), false, song::Placement::Kind::audio });
+    });
+
+    // The song may have been full.
+    const auto& clips = session.getSong().playlist;
+    return std::any_of (clips.begin(), clips.end(), [id] (auto& p) { return p.id == id; }) ? id : 0;
+}
+
+//==============================================================================
+juce::String describe (Session& session, const song::Target& t)
+{
+    using Kind = song::Target::Kind;
+    const auto& s = session.getSong();
+    const auto text = [] (const std::string& name) { return juce::String::fromUTF8 (name.c_str()); };
+
+    if (! song::exists (s, t))
+        return {};
+
+    switch (t.kind)
+    {
+        case Kind::masterVolume:        return "Master - Volum";
+        case Kind::insertVolume:        return text (s.inserts[(size_t) t.index].name) + " - Volum";
+        case Kind::insertPan:           return text (s.inserts[(size_t) t.index].name) + " - Pan";
+        case Kind::channelVolume:       return text (s.channels[(size_t) t.index].name) + " - Volum";
+        case Kind::channelPan:          return text (s.channels[(size_t) t.index].name) + " - Pan";
+        case Kind::plugin:              break;
+    }
+
+    const auto& p = *song::findPlugin (s, t.index);
+
+    if (const auto* effect = effects::find (p.type))
+    {
+        const auto* control = effects::findControl (p, t.parameter);
+        return theme::utf8 (effect->name) + " - " + (control != nullptr ? theme::utf8 (control->name) : juce::String());
+    }
+
+    const auto knob = session.getKnob (t);
+    return text (p.name) + (knob.parameter != nullptr ? " - " + knob.parameter->getParameterName() : juce::String());
+}
+
+juce::String describeValue (Session& session, const song::Target& t, double value)
+{
+    using Kind = song::Target::Kind;
+
+    if (t.kind == Kind::masterVolume || t.kind == Kind::insertVolume || t.kind == Kind::channelVolume)
+        return theme::describeDb (song::fromFader (value)) + " dB";
+
+    if (t.kind == Kind::insertPan || t.kind == Kind::channelPan)
+        return describePan (value * 2.0 - 1.0);
+
+    const auto* p = song::findPlugin (session.getSong(), t.index);
+
+    if (const auto* control = p != nullptr ? effects::findControl (*p, t.parameter) : nullptr)
+        return effects::describe (*control, effects::getRange (*control).convertFrom0to1 (value));
+
+    // A VST3 knows itself what its values are called.
+    if (const auto knob = session.getKnob (t); knob.parameter != nullptr)
+        if (const auto text = (knob.parameter->valueToString (knob.getValue (value)) + " " + knob.parameter->getLabel()).trim(); text.isNotEmpty())
+            return text;
+
+    return juce::String (juce::roundToInt (value * 100.0)) + " %";
+}
+
+int addAutomation (Session& session, const song::Target& target)
+{
+    auto value = 0.0;
+
+    if (target.kind != song::Target::Kind::plugin)
+    {
+        value = song::getStaticValue (session.getSong(), target);
+    }
+    else if (const auto knob = session.getKnob (target); knob.parameter != nullptr)
+    {
+        value = knob.normal;
+    }
+    else
+    {
+        return 0;
+    }
+
+    const auto name = toName (describe (session, target));
+    int id = 0;
+    session.change ([&] (song::Song& s)
+    {
+        const bool hasLoop = s.loopEnd > s.loopStart;
+        const auto start = hasLoop ? s.loopStart : 0.0;
+        const auto whole = std::ceil (song::getLength (s) / song::beatsPerBar) * song::beatsPerBar;
+        const auto length = hasLoop ? s.loopEnd - s.loopStart : whole > 0.0 ? whole : 4.0 * song::beatsPerBar;
+        s.automation.push_back ({ name, target, { { 0.0, value }, { length, value } }, (int) s.automation.size() + 4 });
+        id = song::getFreeId (s.playlist);
+        s.playlist.push_back ({ id, (int) s.automation.size() - 1, start, song::makeFreeTrack (s), false, song::Placement::Kind::automation, 0.0, length });
     });
     return id;
+}
+
+void addAutomationItems (juce::PopupMenu& menu, Session& session, const song::Target& target)
+{
+    const auto& s = session.getSong();
+
+    for (auto& p : s.playlist)
+        if (p.kind == song::Placement::Kind::automation && s.automation[(size_t) p.item].target == target)
+        {
+            menu.addItem ("Rediger automation", [&session, id = p.id] { session.editCurve (id); });
+            break;
+        }
+
+    menu.addItem ("Lag automation-klipp", [&session, target]
+    {
+        if (const auto id = addAutomation (session, target); id != 0)
+            session.editCurve (id);
+    });
+}
+
+void addAutomationMenu (juce::PopupMenu& menu, Session& session, int id)
+{
+    const auto* p = song::findPlugin (session.getSong(), id);
+    auto* plugin = session.getPlugin (id);
+
+    if (p == nullptr || ! p->isVst3() || plugin == nullptr)
+        return;
+
+    const auto parameters = effects::getParameters (*plugin);
+    const auto touched = session.lastTouched.load();
+    const auto makeItem = [&session, id] (const std::string& parameter)
+    {
+        return [&session, id, parameter]
+        {
+            if (const auto clip = addAutomation (session, { song::Target::Kind::plugin, id, parameter }); clip != 0)
+                session.editCurve (clip);
+        };
+    };
+
+    if ((touched >> 32) == id)
+        for (auto& parameter : parameters)
+            if (parameter.index == (int) (touched & 0xffffffff))
+                menu.addItem ("Automatiser " + parameter.name + theme::utf8 (" (sist endret)"), makeItem (parameter.id));
+
+    // Some have thousands.
+    constexpr int perMenu = 30;
+    juce::PopupMenu all;
+
+    for (int first = 0; first < (int) parameters.size(); first += perMenu)
+    {
+        juce::PopupMenu part;
+        const auto last = juce::jmin ((int) parameters.size(), first + perMenu) - 1;
+
+        for (int i = first; i <= last; ++i)
+            ((int) parameters.size() <= perMenu ? all : part).addItem (parameters[(size_t) i].name, makeItem (parameters[(size_t) i].id));
+
+        if ((int) parameters.size() > perMenu)
+            all.addSubMenu (parameters[(size_t) first].name + " ... " + parameters[(size_t) last].name, part);
+    }
+
+    menu.addSubMenu ("Automatiser", all, ! parameters.empty());
 }
 
 void renameAudio (Session& session, int audio, juce::Component* owner)
@@ -344,6 +494,18 @@ void renameAudio (Session& session, int audio, juce::Component* owner)
         {
             if (audio < (int) s.audio.size())
                 s.audio[(size_t) audio].name = toName (name);
+        });
+    });
+}
+
+void renameAutomation (Session& session, int automation, juce::Component* owner)
+{
+    askForName (owner, theme::utf8 ("Navn på automation"), juce::String::fromUTF8 (session.getSong().automation[(size_t) automation].name.c_str()), [&session, automation] (juce::String name)
+    {
+        session.change ([&] (song::Song& s)
+        {
+            if (automation < (int) s.automation.size())
+                s.automation[(size_t) automation].name = toName (name);
         });
     });
 }
@@ -370,5 +532,40 @@ void renameChannel (Session& session, int channel, juce::Component* owner)
                 s.channels[(size_t) channel].name = toName (name);
         });
     });
+}
+}
+
+namespace ui
+{
+void showKnobMenu (Knob& knob, Session& session)
+{
+    juce::PopupMenu menu;
+    const juce::Component::SafePointer<Knob> safe (&knob);
+
+    if (knob.target)
+    {
+        actions::addAutomationItems (menu, session, *knob.target);
+        menu.addSeparator();
+    }
+
+    menu.addItem (theme::utf8 ("Skriv inn verdi …"), [safe]
+    {
+        if (safe == nullptr)
+            return;
+
+        const auto value = safe->toTyped != nullptr ? safe->toTyped (safe->getValue()) : safe->getValue();
+        const auto old = juce::String (value, 2).replaceCharacter ('.', ',');
+        actions::askForName (safe, safe->getTitle(), old, [safe] (juce::String text)
+        {
+            if (safe == nullptr || ! text.containsAnyOf ("0123456789"))
+                return;
+
+            // "1,2 kHz" is shown, so it can be typed too.
+            const auto typed = text.replaceCharacter (',', '.').replace (theme::utf8 ("−"), "-").getDoubleValue() * (text.containsIgnoreCase ("k") ? 1000.0 : 1.0);
+            safe->setValue (safe->fromTyped != nullptr ? safe->fromTyped (typed) : typed, juce::sendNotificationSync);
+        });
+    });
+    menu.addItem ("Tilbake til normal", [safe] { if (safe != nullptr) safe->setValue (safe->getDoubleClickReturnValue(), juce::sendNotificationSync); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (knob));
 }
 }

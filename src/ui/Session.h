@@ -52,6 +52,19 @@ namespace ui
         void selectChannel (int);
         void selectInsert (int);
 
+        /** The automation clip in the curve editor. 0 if there is none. */
+        int getCurveClip() const                            { return curveClip; }
+
+        /** Selects it, and asks for the editor. */
+        void editCurve (int clip);
+        std::function<void()> onEditCurve;
+
+        /** True if a clip in the playlist turns this. */
+        bool isAutomated (const song::Target&) const;
+
+        /** The running parameter of an automation target, and what it gives. Only for plugins. */
+        SongCompiler::PluginFactory::Knob getKnob (const song::Target&) const;
+
         //==============================================================================
         /** New channels go to the insert that is selected in the mixer, or to the first if that is the master. */
         int getInsertForNewChannel() const                  { return insert < (int) song.inserts.size() ? insert : 0; }
@@ -80,6 +93,9 @@ namespace ui
 
         /** Goes up when something is turned in the window of a plugin. Any thread. */
         std::atomic<int> numPluginTouches { 0 };
+
+        /** The number of the plugin and of the parameter that was turned last, in the window of a VST3. Any thread. */
+        std::atomic<juce::int64> lastTouched { -1 };
 
         PluginLibrary& getPluginLibrary()                   { return library; }
         SongCompiler::PluginFactory getPluginFactory() const;
@@ -130,8 +146,9 @@ namespace ui
         double toSeconds (double beat) const                { return edit->tempoSequence.toTime (tracktion::BeatPosition::fromBeats (beat)).inSeconds(); }
 
         /** A change from a recording that is going on. All of them are one step to undo, up to finishRecording()
-            or to the next thing the user does. */
-        void record (const std::function<void (song::Song&)>&);
+            or to the next thing the user does. False if it was not possible: while something is dragged, because the
+            drag would undo it, or when the result would break a rule. */
+        bool record (const std::function<void (song::Song&)>&);
         void finishRecording();
 
         /** While something is recorded into the song, it plays on past the end instead of starting again. */
@@ -162,6 +179,9 @@ namespace ui
         double getSeconds (const std::string& sound);                   ///< 0 if it cannot be read
         juce::AudioFormatManager& getFormats()              { return formats; }
 
+        /** The kinds of files that a project may open again. */
+        static bool isSoundFile (const juce::File&);
+
         static bool isSynth (const std::string& sound)      { return sound.rfind ("synth:", 0) == 0; }
         static const std::vector<std::pair<std::string, juce::String>>& getSynths();
 
@@ -177,6 +197,7 @@ namespace ui
         void timerCallback() override;
         void step (std::vector<song::Song>& from, std::vector<song::Song>& to);
         void addUndoStep (song::Song);
+        song::Song replaceSong (song::Song);
         void songWasChanged();
         void keepStates (song::Song& leaving, const song::Song& entering) const;
         void syncEngine();
@@ -190,12 +211,12 @@ namespace ui
         int lastPluginId = 0;
         bool inGesture = false;
         std::vector<song::Song> undoSteps, redoSteps;
-        int pattern = 0, channel = 0, insert = 0;
+        int pattern = 0, channel = 0, insert = 0, curveClip = 0;
         bool songMode = true, looping = true, metronome = false, playsOn = false;
         std::optional<song::Song> beforeRecording;
 
         juce::File soundFolder;
-        LiveInput live { engine };
+        LiveInput live;
         std::unique_ptr<te::Edit> edit;
         std::unique_ptr<SongCompiler> compiler;
 

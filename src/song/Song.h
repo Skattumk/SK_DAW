@@ -2,6 +2,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <optional>
@@ -30,7 +31,7 @@ namespace song
         std::string type;                           ///< "vst3", or one of our own effects, such as "reverb"
         std::string name, maker, uid;               ///< how a VST3 is found again on this computer. Never a path to a file.
         bool on = true;
-        std::map<std::string, double> settings;     ///< of our own effects. What is not here has its normal value.
+        std::map<std::string, double> settings;     ///< of our own effects. What is not here has its normal value. Of a VST3: where automated knobs are without automation, 0 to 1.
         std::shared_ptr<const std::string> state;   ///< what a VST3 remembers, in its own format. Shared, because it can be large.
 
         bool isVst3() const                         { return type == "vst3"; }
@@ -92,19 +93,53 @@ namespace song
         bool operator== (const Audio&) const = default;
     };
 
+    /** Something that can be turned by itself while the song plays. */
+    struct Target
+    {
+        enum class Kind { masterVolume, insertVolume, insertPan, channelVolume, channelPan, plugin };
+
+        Kind kind = Kind::masterVolume;
+        int index = 0;              ///< the insert, the channel or the id of the plugin
+        std::string parameter;      ///< of a plugin: one of our own settings, or what the VST3 calls it
+
+        bool operator== (const Target&) const = default;
+        bool operator< (const Target& o) const      { return std::tie (kind, index, parameter) < std::tie (o.kind, o.index, o.parameter); }
+    };
+
+    /** A corner of an automation curve. */
+    struct Point
+    {
+        double beat = 0.0;
+        double value = 0.0;         ///< 0 to 1, from one end of the knob to the other
+        double bend = 0.0;          ///< of the line to the next point. 0 is straight, 1 waits until the end, -1 hurries, and `hold` is a step.
+
+        bool operator== (const Point&) const = default;
+    };
+
+    /** A curve that turns one knob. The points are in order. Two at the same place are a jump. */
+    struct Automation
+    {
+        std::string name;
+        Target target;
+        std::vector<Point> points;
+        int colour = 0;
+
+        bool operator== (const Automation&) const = default;
+    };
+
     /** A clip in the playlist. It refers to what it plays, it never copies it. */
     struct Placement
     {
-        enum class Kind { pattern, audio };
+        enum class Kind { pattern, audio, automation };
 
         int id = 0;
-        int item = 0;               ///< which pattern or which audio
+        int item = 0;               ///< which pattern, audio or automation
         double startBeat = 0.0;
         int track = 0;
         bool mute = false;
         Kind kind = Kind::pattern;
-        double offset = 0.0;        ///< how much is cut off at the start: beats of a pattern, seconds of audio
-        double length = 0.0;        ///< how much is played, in the same unit. 0 is the rest of it.
+        double offset = 0.0;        ///< how much is cut off at the start: seconds of audio, or beats
+        double length = 0.0;        ///< how much is played, in the same unit. 0 is the rest of it, but automation has no end of its own.
 
         bool operator== (const Placement&) const = default;
     };
@@ -127,6 +162,7 @@ namespace song
         std::vector<Placement> playlist;
         std::vector<Track> tracks;
         std::vector<Audio> audio;
+        std::vector<Automation> automation;
         double loopStart = 0.0, loopEnd = 0.0;      ///< in beats. No loop range if they are equal.
         double masterDb = 0.0;
         std::vector<Plugin> masterEffects;
@@ -184,10 +220,13 @@ namespace song
         return s;
     }
 
+    constexpr double maxSongBeats = 100000.0;       ///< no clip starts later than this
+
     /** How long a clip can be, in the unit of its offset and length. */
     inline double getFullLength (const Song& s, const Placement& p)
     {
-        return p.kind == Placement::Kind::audio ? s.audio[(size_t) p.item].seconds : s.patterns[(size_t) p.item].lengthBeats;
+        return p.kind == Placement::Kind::audio ? s.audio[(size_t) p.item].seconds
+             : p.kind == Placement::Kind::automation ? maxSongBeats : s.patterns[(size_t) p.item].lengthBeats;
     }
 
     /** From the unit of a clip's offset and length to beats, and back. Audio does not follow the tempo. */
@@ -211,4 +250,34 @@ namespace song
 
         return end;
     }
+
+    //==============================================================================
+    /** Stays where it is until the next point. */
+    constexpr double hold = 2.0;
+
+    /** How far a line has come after a part `t` of its way, from 0 to 1. */
+    inline double bendLine (double t, double bend)
+    {
+        if (bend == hold)
+            return t < 1.0 ? 0.0 : 1.0;
+
+        const auto k = bend * 8.0;
+        return std::abs (k) < 1.0e-3 ? t : (std::exp (k * t) - 1.0) / (std::exp (k) - 1.0);
+    }
+
+    /** The value of a curve. Before the first point and after the last one it stands still. */
+    inline double getValue (const std::vector<Point>& points, double beat)
+    {
+        const auto next = std::upper_bound (points.begin(), points.end(), beat, [] (double b, const Point& p) { return b < p.beat; });
+
+        if (next == points.begin())     return points.empty() ? 0.0 : points.front().value;
+        if (next == points.end())       return points.back().value;
+
+        const auto& a = *(next - 1);
+        return a.value + (next->value - a.value) * bendLine ((beat - a.beat) / (next->beat - a.beat), a.bend);
+    }
+
+    /** Faders are automated by their place and not by their level, so that a fade sounds even. 0 is silence and 1 is +6 dB. */
+    inline double toFader (double db)       { return db <= -100.0 ? 0.0 : std::clamp (std::exp ((db - 6.0) / 20.0), 0.0, 1.0); }
+    inline double fromFader (double v)      { return v <= 0.0 ? -100.0 : std::max (-100.0, 20.0 * std::log (v) + 6.0); }
 }

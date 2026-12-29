@@ -17,7 +17,7 @@ namespace ui
 
         struct Input
         {
-            juce::String device;            ///< empty for the one that the system prefers
+            juce::String device;            ///< empty for the one that is chosen with the output, or else what the system prefers
             int channel = 0;                ///< the first one
             bool stereo = false;
 
@@ -26,10 +26,14 @@ namespace ui
 
         juce::StringArray getDevices() const;
 
-        /** Opens the input beside the output that is in use. The sound stops for a moment. If it fails, the output works as before. */
+        /** Opens the input beside the output that is in use. The sound stops for a moment. If it fails, only the output is open. */
         juce::Result open (const Input&);
-        void close();
+        void close();                                   ///< leaves an input alone that was open before open()
+
+        /** Opens an output again if there is none that runs, for example because a microphone took it along when it went. */
+        void restoreOutput();
         bool isOpen() const;
+        bool shouldClose() const                    { return isOurs; }
 
         /** How many channels the open input has. */
         int getNumChannels() const;
@@ -41,11 +45,14 @@ namespace ui
             sound is heard, in seconds. */
         juce::Result start (const juce::File& target, double delay);
 
-        /** Some seconds of the file, and where in the song they were played. */
-        struct Piece { double songStart = 0.0, fileStart = 0.0, length = 0.0; };
+        /** Playback began or jumped. From here on, the file belongs to another place in the song. All in seconds. */
+        struct Piece { double songStart = 0.0, fileStart = 0.0; };
 
-        /** The file is closed. Nothing is left of it if there was no sound in it. */
-        std::vector<Piece> stop();
+        /** The pieces that have begun since the last call. */
+        std::vector<Piece> takePieces();
+
+        /** Closes the file. After this, takePieces() has the last ones. Returns how long the file is, in seconds. */
+        double stop();
 
         bool isRunning() const                      { return take != nullptr; }
 
@@ -62,6 +69,7 @@ namespace ui
 
     private:
         struct Take;
+        void openOutputOnly();
 
         void audioDeviceIOCallbackWithContext (const float* const*, int, float* const*, int, int, const juce::AudioIODeviceCallbackContext&) override;
         void audioDeviceAboutToStart (juce::AudioIODevice*) override {}
@@ -72,5 +80,9 @@ namespace ui
         const LiveInput& live;
         juce::AudioDeviceManager::LevelMeter::Ptr meter;
         std::unique_ptr<Take> take;
+        std::vector<Piece> lastPieces;
+        bool isOurs = false;                            ///< we opened the input, and not the user in the settings
+        juce::String inputBefore;
+        juce::BigInteger channelsBefore;
     };
 }

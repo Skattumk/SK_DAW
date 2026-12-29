@@ -8,12 +8,15 @@ namespace ui::actions
 {
     //==============================================================================
     // Audio in the playlist
-    /** Puts a sound in the playlist, on a mixer track with this name. Returns the id of the clip, or 0 if the file cannot be read. */
-    int addAudio (Session&, const std::string& sound, const juce::String& name, double beat, int track, const juce::String& insertName = "Lyd");
-    void renameAudio (Session&, int audio, juce::Component* owner);
 
-    /** The first track in the playlist with nothing on it, or the last one. */
-    int getFreeTrack (const song::Song&);
+    /** Puts a sound in the playlist, on a mixer track with this name. A new track is made in the playlist if there are too few.
+        Returns the id of the clip, or 0 if the file cannot be read. */
+    int addAudio (Session&, const std::string& sound, const juce::String& name, double beat, int track, const juce::String& insertName = "Lyd");
+
+    /** Only makes the sound, on a mixer track with this name, and returns its number. */
+    int addAudio (song::Song&, const std::string& sound, const juce::String& name, double seconds, const juce::String& insertName);
+    void renameAudio (Session&, int audio, juce::Component* owner);
+    void renameAutomation (Session&, int automation, juce::Component* owner);
 
     // Channels. A drum goes to the selected mixer track, and an instrument gets a track of its own.
     void addChannel (Session&, const std::string& sound, const juce::String& name);
@@ -43,6 +46,24 @@ namespace ui::actions
     void moveEffect (Session&, int id, int steps);
     void addInsert (Session&);
     void removeInsert (Session&);          ///< the selected one
+
+    //==============================================================================
+    // Automation
+
+    /** "Kick - Volum" */
+    juce::String describe (Session&, const song::Target&);
+
+    /** What a knob says at this place, from 0 to 1. */
+    juce::String describeValue (Session&, const song::Target&, double value);
+
+    /** A clip that turns something, flat at the value it has now. It is as long as the loop, or else the song. Returns its id. */
+    int addAutomation (Session&, const song::Target&);
+
+    /** What there is already, and a new one. */
+    void addAutomationItems (juce::PopupMenu&, Session&, const song::Target&);
+
+    /** Everything that can be automated in a VST3, with what was turned last at the top. */
+    void addAutomationMenu (juce::PopupMenu&, Session&, int plugin);
 
     //==============================================================================
     // Menus

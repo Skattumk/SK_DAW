@@ -31,6 +31,53 @@ namespace
 
             p.notesByChannel = std::move (moved);
         }
+
+        for (auto& a : s.automation)
+            if (a.target.kind == Target::Kind::channelVolume || a.target.kind == Target::Kind::channelPan)
+                a.target.index = newIndex (a.target.index);
+    }
+
+    size_t countItems (const Song& s, Placement::Kind kind)
+    {
+        return kind == Placement::Kind::audio ? s.audio.size() : kind == Placement::Kind::automation ? s.automation.size() : s.patterns.size();
+    }
+
+    /** Takes out what `isUnwanted` says, with its clips. The rest keeps its order. */
+    template <typename Item, typename Function>
+    void removeItems (Song& s, std::vector<Item>& items, Placement::Kind kind, Function&& isUnwanted)
+    {
+        std::vector<int> newIndex (items.size());
+        int next = 0;
+
+        for (size_t i = 0; i < items.size(); ++i)
+            newIndex[i] = isUnwanted ((int) i) ? -1 : next++;
+
+        if (next == (int) items.size())
+            return;
+
+        std::vector<Item> kept;
+
+        for (size_t i = 0; i < items.size(); ++i)
+            if (newIndex[i] >= 0)
+                kept.push_back (std::move (items[i]));
+
+        items = std::move (kept);
+        std::erase_if (s.playlist, [&] (auto& p) { return p.kind == kind && newIndex[(size_t) p.item] < 0; });
+
+        for (auto& p : s.playlist)
+            if (p.kind == kind)
+                p.item = newIndex[(size_t) p.item];
+    }
+
+    std::set<int> findUsed (const Song& s, Placement::Kind kind)
+    {
+        std::set<int> result;
+
+        for (auto& p : s.playlist)
+            if (p.kind == kind)
+                result.insert (p.item);
+
+        return result;
     }
 }
 
@@ -315,6 +362,7 @@ void removeChannel (Song& s, int channel)
 
     renumber (s, [=] (int c) { return c == channel ? -1 : c > channel ? c - 1 : c; });
     s.channels.erase (s.channels.begin() + channel);
+    removeLostAutomation (s);
 }
 
 void moveChannel (Song& s, int from, int to)
@@ -388,9 +436,66 @@ std::vector<Placement> copyClips (const std::vector<Placement>& clips, const Ids
     return result;
 }
 
-static bool hasItem (const Song& s, const Placement& p)
+Clipboard copy (const Song& s, const Ids& selected)
 {
-    return p.item >= 0 && p.item < (int) (p.kind == Placement::Kind::audio ? s.audio.size() : s.patterns.size());
+    return { copyClips (s.playlist, selected), s.patterns, s.audio, s.automation };
+}
+
+//==============================================================================
+int getFreeTrack (const Song& s)
+{
+    std::set<int> used;
+
+    for (auto& p : s.playlist)
+        used.insert (p.track);
+
+    int track = 0;
+
+    while (used.count (track) > 0)
+        ++track;
+
+    return track;
+}
+
+int makeFreeTrack (Song& s)
+{
+    const auto track = getFreeTrack (s);
+
+    if (track == (int) s.tracks.size())
+        s.tracks.push_back ({ "Spor " + std::to_string (track + 1) });
+
+    return track;
+}
+
+static void renumberTracks (Song& s, const std::function<int (int)>& newIndex)
+{
+    for (auto& p : s.playlist)
+        p.track = newIndex (p.track);
+}
+
+void insertTrack (Song& s, int before)
+{
+    s.tracks.insert (s.tracks.begin() + before, { "Spor " + std::to_string (s.tracks.size() + 1) });
+    renumberTracks (s, [=] (int t) { return t >= before ? t + 1 : t; });
+}
+
+void removeTrack (Song& s, int track)
+{
+    if (s.tracks.size() <= 1)
+        return;
+
+    std::erase_if (s.playlist, [track] (auto& p) { return p.track == track; });
+    s.tracks.erase (s.tracks.begin() + track);
+    renumberTracks (s, [=] (int t) { return t > track ? t - 1 : t; });
+}
+
+void moveTrack (Song& s, int from, int to)
+{
+    to = std::clamp (to, 0, (int) s.tracks.size() - 1);
+    auto moved = std::move (s.tracks[(size_t) from]);
+    s.tracks.erase (s.tracks.begin() + from);
+    s.tracks.insert (s.tracks.begin() + to, std::move (moved));
+    renumberTracks (s, [=] (int t) { return t == from ? to : from < t && t <= to ? t - 1 : to <= t && t < from ? t + 1 : t; });
 }
 
 bool sliceClip (Song& s, int id, double beat)
@@ -411,7 +516,7 @@ bool sliceClip (Song& s, int id, double beat)
     return true;
 }
 
-void trimClips (Song& s, const Ids& selected, double startBeats, double endBeats)
+void trimClips (Song& s, const Ids& selected, double startBeats, double endBeats, double shortest)
 {
     for (auto& p : s.playlist)
     {
@@ -421,8 +526,9 @@ void trimClips (Song& s, const Ids& selected, double startBeats, double endBeats
         const auto offset = toBeats (s, p, p.offset), length = getLength (s, p), full = toBeats (s, p, getFullLength (s, p));
 
         // Something is always left of it, and it never gets longer than what it plays.
-        const auto start = std::clamp (startBeats, std::max (-offset, -p.startBeat), std::clamp (length - shortestClip, 0.0, maxSongBeats - p.startBeat));
-        const auto end = std::clamp (length + endBeats, start + shortestClip, std::max (start + shortestClip, full - offset));
+        const auto least = std::max (shortestClip, std::min (shortest, length));
+        const auto start = std::clamp (startBeats, std::max (-offset, -p.startBeat), std::clamp (length - least, 0.0, maxSongBeats - p.startBeat));
+        const auto end = std::clamp (length + endBeats, start + least, std::max (start + least, full - offset));
         p.startBeat += start;
         p.offset = std::max (0.0, fromBeats (s, p, offset + start));
         p.length = isAt (offset + end, full) ? 0.0 : fromBeats (s, p, end - start);
@@ -431,28 +537,53 @@ void trimClips (Song& s, const Ids& selected, double startBeats, double endBeats
 
 void removeUnusedAudio (Song& s)
 {
-    for (int i = (int) s.audio.size(); --i >= 0;)
-    {
-        const auto isAudio = [] (auto& p) { return p.kind == Placement::Kind::audio; };
-
-        if (std::any_of (s.playlist.begin(), s.playlist.end(), [&] (auto& p) { return isAudio (p) && p.item == i; }))
-            continue;
-
-        s.audio.erase (s.audio.begin() + i);
-
-        for (auto& p : s.playlist)
-            if (isAudio (p) && p.item > i)
-                --p.item;
-    }
+    removeItems (s, s.audio, Placement::Kind::audio, [used = findUsed (s, Placement::Kind::audio)] (int i) { return used.count (i) == 0; });
 }
 
-Ids pasteClips (Song& s, const std::vector<Placement>& all)
+/** Finds what a clip plays: the same thing in the same place, or anywhere, or else it is put in again. */
+template <typename Item>
+static int findOrAdd (std::vector<Item>& items, const std::vector<Item>& copied, int index)
 {
-    auto copied = all;
-    std::erase_if (copied, [&] (auto& c) { return ! hasItem (s, c) || c.track < 0 || c.track >= (int) s.tracks.size(); });
+    const auto& wanted = copied[(size_t) index];
+
+    if (index < (int) items.size() && items[(size_t) index] == wanted)
+        return index;
+
+    if (const auto it = std::find (items.begin(), items.end(), wanted); it != items.end())
+        return (int) (it - items.begin());
+
+    // Edited since it was copied
+    for (auto i : { index, 0 })
+        for (; i < (int) items.size(); ++i)
+            if (items[(size_t) i].name == wanted.name)
+                return i;
+
+    items.push_back (wanted);
+    return (int) items.size() - 1;
+}
+
+Ids pasteClips (Song& s, Clipboard clipboard)
+{
+    auto& copied = clipboard.clips;
+    std::erase_if (copied, [&] (auto& c)
+    {
+        return c.track < 0 || c.track >= (int) s.tracks.size()
+                || (c.kind == Placement::Kind::automation && ! exists (s, clipboard.automation[(size_t) c.item].target));
+    });
 
     if (copied.empty())
         return {};
+
+    // A pattern can have notes for channels that are gone.
+    for (auto& p : clipboard.patterns)
+        std::erase_if (p.notesByChannel, [&] (auto& entry) { return entry.first >= (int) s.channels.size(); });
+
+    for (auto& a : clipboard.audio)
+        a.insert = a.insert < (int) s.inserts.size() ? a.insert : 0;
+
+    for (auto& c : copied)
+        c.item = c.kind == Placement::Kind::audio ? findOrAdd (s.audio, clipboard.audio, c.item)
+                    : c.kind == Placement::Kind::automation ? findOrAdd (s.automation, clipboard.automation, c.item) : findOrAdd (s.patterns, clipboard.patterns, c.item);
 
     double start = copied.front().startBeat, end = 0.0;
 
@@ -502,11 +633,11 @@ Ids pasteClips (Song& s, const std::vector<Placement>& all)
 //==============================================================================
 int makeUnique (Song& s, const Ids& ids)
 {
-    std::set<int> patterns, audio;
+    std::map<Placement::Kind, std::set<int>> items;
 
     for (auto& p : s.playlist)
         if (ids.count (p.id) > 0)
-            (p.kind == Placement::Kind::audio ? audio : patterns).insert (p.item);
+            items[p.kind].insert (p.item);
 
     const auto use = [&] (Placement::Kind kind, int old, int copy)
     {
@@ -515,14 +646,19 @@ int makeUnique (Song& s, const Ids& ids)
                 p.item = copy;
     };
 
-    for (auto i : audio)
+    const auto copyAll = [&] (auto& list, Placement::Kind kind)
     {
-        auto copy = s.audio[(size_t) i];
-        copy.name = makeCopyName (copy.name);
-        s.audio.push_back (std::move (copy));
-        use (Placement::Kind::audio, i, (int) s.audio.size() - 1);
-    }
-
+        for (auto i : items[kind])
+        {
+            auto copy = list[(size_t) i];
+            copy.name = makeCopyName (copy.name);
+            list.push_back (std::move (copy));
+            use (kind, i, (int) list.size() - 1);
+        }
+    };
+    copyAll (s.audio, Placement::Kind::audio);
+    copyAll (s.automation, Placement::Kind::automation);
+    const auto& patterns = items[Placement::Kind::pattern];
     int result = -1;
 
     // From the end, because a copy moves the patterns after it.
@@ -546,6 +682,79 @@ void removeInsert (Song& s, int insert)
     const auto update = [insert] (auto& item) { item.insert = item.insert == insert ? 0 : item.insert > insert ? item.insert - 1 : item.insert; };
     std::for_each (s.channels.begin(), s.channels.end(), update);
     std::for_each (s.audio.begin(), s.audio.end(), update);
+
+    for (auto& a : s.automation)
+        if (a.target.kind == Target::Kind::insertVolume || a.target.kind == Target::Kind::insertPan)
+            a.target.index = a.target.index == insert ? -1 : a.target.index > insert ? a.target.index - 1 : a.target.index;
+
+    removeLostAutomation (s);
+}
+
+//==============================================================================
+bool exists (const Song& s, const Target& t)
+{
+    const auto isIn = [&t] (auto& list) { return t.index >= 0 && t.index < (int) list.size(); };
+
+    switch (t.kind)
+    {
+        case Target::Kind::masterVolume:        return true;
+        case Target::Kind::insertVolume:
+        case Target::Kind::insertPan:           return isIn (s.inserts);
+        case Target::Kind::channelVolume:
+        case Target::Kind::channelPan:          return isIn (s.channels);
+        case Target::Kind::plugin:              break;
+    }
+
+    return findPlugin (s, t.index) != nullptr;
+}
+
+void removeLostAutomation (Song& s)
+{
+    removeItems (s, s.automation, Placement::Kind::automation, [&s] (int i) { return ! exists (s, s.automation[(size_t) i].target); });
+}
+
+void removeUnusedAutomation (Song& s)
+{
+    removeItems (s, s.automation, Placement::Kind::automation, [used = findUsed (s, Placement::Kind::automation)] (int i) { return used.count (i) == 0; });
+}
+
+double getStaticValue (const Song& s, const Target& t)
+{
+    const auto fromPan = [] (double pan) { return (pan + 1.0) / 2.0; };
+
+    switch (t.kind)
+    {
+        case Target::Kind::masterVolume:        return toFader (s.masterDb);
+        case Target::Kind::insertVolume:        return toFader (s.inserts[(size_t) t.index].volumeDb);
+        case Target::Kind::insertPan:           return fromPan (s.inserts[(size_t) t.index].pan);
+        case Target::Kind::channelVolume:       return toFader (s.channels[(size_t) t.index].volumeDb);
+        case Target::Kind::channelPan:          return fromPan (s.channels[(size_t) t.index].pan);
+        case Target::Kind::plugin:              break;
+    }
+
+    return 0.0;
+}
+
+int addPoint (std::vector<Point>& points, Point p)
+{
+    p.beat = std::clamp (p.beat, 0.0, maxSongBeats);
+    p.value = std::clamp (p.value, 0.0, 1.0);
+    const auto index = std::upper_bound (points.begin(), points.end(), p.beat, [] (double b, auto& q) { return b < q.beat; }) - points.begin();
+
+    // In the middle of a step, the rest of it is still a step.
+    if (index > 0 && points[(size_t) index - 1].bend == hold)
+        p.bend = hold;
+
+    points.insert (points.begin() + index, p);
+    return (int) index;
+}
+
+void movePoint (std::vector<Point>& points, int index, double beat, double value)
+{
+    const auto i = (size_t) index;
+    const auto low = i > 0 ? points[i - 1].beat : 0.0, high = i + 1 < points.size() ? points[i + 1].beat : maxSongBeats;
+    points[i].beat = std::clamp (beat, low, high);
+    points[i].value = std::clamp (value, 0.0, 1.0);
 }
 
 std::vector<Plugin>& getEffects (Song& s, int insert)

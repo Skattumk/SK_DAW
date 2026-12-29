@@ -5,6 +5,7 @@
 
 #include <bitset>
 #include <mutex>
+#include <set>
 
 namespace ui
 {
@@ -59,8 +60,8 @@ namespace ui
     class LiveInput : private juce::MidiInputCallback
     {
     public:
-        explicit LiveInput (te::Engine&);
-        ~LiveInput() override;
+        LiveInput() = default;
+        ~LiveInput() override                               { devices.clear(); }
 
         /** One note, when it began or ended. */
         struct Event
@@ -82,8 +83,12 @@ namespace ui
         /** The notes that began or ended since the last call. */
         std::vector<Event> takeEvents();
 
-        /** Turns on every MIDI input that has not been seen before, so that a new keyboard just works. */
+        /** Opens every MIDI input that is there, except those that the user has turned off. Call it when one comes or goes. */
         void updateDevices (juce::PropertiesFile&);
+
+        /** Turns a MIDI input on or off, also for the next time. */
+        static void setDeviceOn (juce::PropertiesFile&, const juce::String& identifier, bool);
+        static bool isDeviceOn (juce::PropertiesFile&, const juce::String& identifier);
 
         /** For the edit that is playing: takes in the notes of a channel, before its instrument. */
         te::Plugin::Ptr createInput (te::Edit&, int channel);
@@ -100,14 +105,17 @@ namespace ui
         void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m) override      { handleMessage (m); }
         LiveQueue& getQueue (int channel);
         void send (int channel, const juce::MidiMessage&, double time);
+        void addEvent (double time, int channel, int pitch, int velocity);
 
-        te::Engine& engine;
         std::mutex lock;                ///< between the windows and the MIDI devices. Never taken by the audio thread.
         std::vector<std::shared_ptr<LiveQueue>> queues;     ///< one for each channel
         std::map<int, int> held;        ///< pitch on the MIDI device -> the channel where it began
         std::vector<Event> events;
         std::bitset<128> sounding;
         int current = 0;
+        bool isPedalDown = false;
+        std::set<std::pair<int, int>> sustained;            ///< channel and pitch of keys that are up, but still heard
+        std::map<juce::String, std::unique_ptr<juce::MidiInput>> devices;       ///< by identifier. Closed first, because they call us.
         const std::shared_ptr<LiveClock> clock { std::make_shared<LiveClock>() };
     };
 }

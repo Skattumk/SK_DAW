@@ -373,6 +373,146 @@ namespace
         }
     }
 
+    /** Automation turns the knobs of a VST3 itself. Where the user had put them must not be lost, whenever the song is saved. */
+    void testKnobOfUser (ui::Session& session, ui::Project& project, const song::Target& target, const juce::File& saved, const juce::File& file)
+    {
+        const auto removeClip = [&] { session.change ([] (song::Song& s) { std::erase_if (s.playlist, [] (auto& p) { return p.kind == song::Placement::Kind::automation; }); s.automation.clear(); }); };
+
+        // As the audio thread does it while the song plays
+        const auto turn = [&] { session.getKnob (target).parameter->updateFromAutomationSources (tracktion::TimePosition::fromSeconds (3.0 * 60.0 / session.getSong().bpm)); };
+        const auto getUserValue = [&] { return session.getKnob (target).normal; };
+        const auto getInstance = [&] { return dynamic_cast<te::ExternalPlugin&> (*session.getPlugin (target.index)).getAudioPluginInstance(); };
+        const auto getParameter = [&]() -> juce::AudioProcessorParameter*
+        {
+            for (auto* p : getInstance()->getParameters())
+                if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*> (p); hosted != nullptr && hosted->getParameterID().toStdString() == target.parameter)
+                    return p;
+
+            return nullptr;
+        };
+        const auto part = juce::roundToInt (2.0 * 60.0 / session.getSong().bpm * 48000.0) - 600;
+        const auto isSame = [&] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, int numSamples)
+        {
+            auto difference = 0.0f;
+
+            for (int i = 0; i < numSamples; ++i)
+                difference = juce::jmax (difference, std::abs (a.getSample (0, i) - b.getSample (0, i)));
+
+            return difference < 1.0e-5f;
+        };
+
+        const auto clips = session.getSong();
+        removeClip();
+        const auto plain = renderEffect (session, file);
+        const auto normal = getUserValue();
+        const auto level = plain.getMagnitude (0, part);
+        check ("The knob is somewhere in the middle", normal > 0.1 && normal < 0.9 && level > 0.01f, juce::String (normal, 3));
+
+        session.change ([&] (song::Song& s)
+        {
+            s = clips;
+            s.automation[0].points = { { 0.0, 1.0 } };
+
+            for (auto& p : s.playlist)
+                if (p.kind == song::Placement::Kind::automation)
+                    p.startBeat = 2.0;
+        });
+        const auto later = renderEffect (session, file);
+        check ("Before the clip, a VST3 is where the user had it", isSame (later, plain, part) && later.getMagnitude (part + 1200, plain.getNumSamples() - part - 1200) > level * 1.5f,
+               juce::String (later.getMagnitude (0, part), 4) + ", " + juce::String (later.getMagnitude (part + 1200, plain.getNumSamples() - part - 1200), 4) + " for " + juce::String (level, 4));
+
+        turn();
+        check ("The clip turns the knob of the plugin", session.getKnob (target).parameter->getCurrentValue() > 0.99f && std::abs (getUserValue() - normal) < 1.0e-6);
+        getInstance()->updateHostDisplay();
+        pump (100);
+        check ("... also when the plugin says that something has changed", std::abs (getUserValue() - normal) < 1.0e-6, juce::String (getUserValue(), 3));
+        project.save (saved);
+        project.startNew();
+        project.open (saved);
+        session.setSongMode (true);
+        check ("... which does not change where it is before the clip, after it is saved and opened", std::abs (getUserValue() - normal) < 1.0e-6 && isSame (renderEffect (session, file), later, later.getNumSamples()));
+
+        // In the window of the plugin
+        const auto getStart = [&] { return session.getKnob (target).parameter->getCurve().getValueAt (tracktion::TimePosition(), 0.0f); };
+        getParameter()->setValueNotifyingHost (0.6f);
+        pump (200);
+        check ("A knob that is turned in the plugin counts before the clip at once", std::abs (getUserValue() - 0.6) < 0.001 && std::abs (getStart() - 0.6f) < 0.001f, juce::String (getStart(), 3));
+        getParameter()->setValueNotifyingHost ((float) normal);
+        pump (200);
+        turn();
+        session.change ([] (song::Song& s) { s.channels[0].instrument.reset(); });
+        session.undo();
+        check ("... or after the plugin is deleted and comes back", std::abs (getUserValue() - normal) < 1.0e-6, juce::String (getUserValue(), 3));
+        removeClip();
+        check ("Without the clip it sounds as before", isSame (renderEffect (session, file), plain, plain.getNumSamples()));
+    }
+
+    /** Every knob: a flat curve must sound the same as the knob at that place. */
+    void testEffectAutomation (te::Engine& engine)
+    {
+        std::cout << "\nAutomation of effects" << std::endl;
+        SessionRig rig (engine);
+        TemporaryFolder folder;
+        auto& session = rig.session;
+        const auto file = folder.getChildFile ("effect.wav");
+        session.change ([] (song::Song& s) { s.playlist = { { 1, 0, 0.0, 0 } }; });
+        session.setSongMode (true);
+        int numAutomated = 0;
+
+        for (auto& effect : effects::getAll())
+        {
+            ui::actions::addEffect (session, session.getMasterIndex(), effect.type);
+            const auto id = session.getSong().masterEffects.back().id;
+
+            for (auto& control : effect.controls)
+            {
+                const song::Target target { song::Target::Kind::plugin, id, control.id };
+
+                if (control.parameter == nullptr)
+                {
+                    check (juce::String (effect.type) + ": " + control.id + " cannot be automated, and says so", ui::actions::addAutomation (session, target) == 0);
+                    continue;
+                }
+
+                // Not 0.8 of a gain, because that is the 12 dB that all of them have here.
+                const auto value = juce::String (control.id).contains ("Gain") ? 0.3 : 0.8, real = effects::getRange (control).convertFrom0to1 (value);
+                const auto set = [&] (std::optional<double> knob)
+                {
+                    session.change ([&] (song::Song& s)
+                    {
+                        auto* p = song::findPlugin (s, id);
+                        p->settings.clear();
+
+                        for (auto& other : effect.controls)
+                            if (juce::String (other.id).contains ("Gain"))
+                                p->settings[other.id] = 12.0;
+
+                        if (knob)
+                            p->settings[control.id] = *knob;
+                    });
+                    return renderEffect (session, file);
+                };
+
+                const auto wanted = set (real), normal = set ({});
+                const auto clip = ui::actions::addAutomation (session, target);
+                session.change ([&] (song::Song& s) { s.automation.back().points = { { 0.0, value } }; });
+                const auto automated = renderEffect (session, file);
+                const auto difference = getDifference (wanted, automated), change = getDifference (wanted, normal);
+                check (juce::String (effect.type) + ": " + control.id + " can be automated", clip != 0 && change > 0.0005f && difference < change * 0.05f,
+                       juce::String (difference, 5) + " off, of " + juce::String (change, 5));
+
+                session.change ([&] (song::Song& s) { song::removeClips (s.playlist, { clip }); song::removeUnusedAutomation (s); });
+                const auto after = getDifference (renderEffect (session, file), normal);
+                check ("... and the knob decides again afterwards", after < 1.0e-5f, juce::String (after, 6));
+                ++numAutomated;
+            }
+
+            ui::actions::removeEffect (session, id);
+        }
+
+        check ("Most knobs can be automated", numAutomated > 20, juce::String (numAutomated));
+    }
+
     void testManyEffects (te::Engine& engine)
     {
         SessionRig rig (engine);
@@ -531,6 +671,42 @@ namespace
         const auto again = renderEffect (session, file);
         check ("It sounds the same tomorrow", getDifference (heard, again) < 1.0e-5f, juce::String (getDifference (heard, again), 5));
 
+        // Automation of the plugin's own level, from silence to full
+        {
+            const auto synthId = session.getSong().channels[0].instrument->id;
+            const auto parameters = effects::getParameters (*session.getPlugin (synthId));
+            const auto level = std::find_if (parameters.begin(), parameters.end(), [] (auto& p) { return p.name == "Level"; });
+            check ("The parameters of a VST3 are listed", level != parameters.end());
+
+            if (level != parameters.end())
+            {
+                session.change ([&] (song::Song& s) { s.playlist = { { 1, session.getPattern(), 0.0, 0 } }; });
+                session.setSongMode (true);
+                const song::Target target { song::Target::Kind::plugin, synthId, level->id };
+                const auto touches = session.numPluginTouches.load();
+                const auto clip = ui::actions::addAutomation (session, target);
+                const auto flat = session.getSong().automation.back().points[0].value;
+                check ("Automation of a VST3 begins where the knob is", clip != 0 && std::abs (flat - level->parameter->getCurrentBaseValue()) < 0.001 && ui::actions::describe (session, target).contains ("Level"),
+                       juce::String (flat, 3) + " " + ui::actions::describe (session, target));
+                session.change ([] (song::Song& s) { s.automation.back().points = { { 0.0, 0.0 }, { 2.0, 0.0 }, { 2.0, 1.0 } }; });
+                const auto automated = renderEffect (session, file);
+                const auto half = juce::roundToInt (2.0 * 60.0 / session.getSong().bpm * 48000.0);
+                check ("... and is heard, from the right sample", automated.getMagnitude (0, half - 600) < 1.0e-6f && automated.getMagnitude (half, automated.getNumSamples() - half) > heard.getMagnitude (0, heard.getNumSamples()) * 2.0f,
+                       juce::String (automated.getMagnitude (0, half - 600), 4) + ", " + juce::String (automated.getMagnitude (half, automated.getNumSamples() - half), 3));
+                project.save (folder.getChildFile ("automation.skdaw"));
+                project.startNew();
+                project.open (folder.getChildFile ("automation.skdaw"));
+                session.setSongMode (true);
+                check ("... also after it is saved and opened", session.getSong().automation.size() == 1 && getDifference (renderEffect (session, file), automated) < 1.0e-5f
+                                                                 && session.numPluginTouches == touches && ! project.isModified());
+                session.change ([] (song::Song& s) { s.channels[0].instrument.reset(); });
+                check ("Without the plugin, its automation goes too", session.getSong().automation.empty());
+                session.undo();
+                check ("... and comes back with it", session.getSong().automation.size() == 1 && session.getPlugin (session.getSong().channels[0].instrument->id) != nullptr);
+                testKnobOfUser (session, project, target, folder.getChildFile ("turned.skdaw"), file);
+            }
+        }
+
         // Stopping a search that has work to do
         known.clear();
         const auto hanging = folder.getChildFile ("hang");
@@ -638,7 +814,7 @@ int main (int argc, char* argv[])
         if (wants ("project"))      testProject (engine);
         if (wants ("sounds"))       testSounds (engine);
         if (wants ("export"))       testExport (engine);
-        if (wants ("effects"))      { testEffects (engine); testManyEffects (engine); }
+        if (wants ("effects"))      { testEffects (engine); testManyEffects (engine); testEffectAutomation (engine); }
         if (wants ("plugins"))      testPlugins (engine);
         if (wants ("actions"))      testActions (engine);
     }

@@ -11,9 +11,8 @@ namespace song
 {
 namespace
 {
-    constexpr double maxSeconds = 100000.0;
-    constexpr size_t maxAudio = 20000, maxPatterns = 5000, maxTracks = 1000, maxNotes = 1000000,
-                     maxName = 400, maxSound = 4000, maxState = 128 * 1024 * 1024, maxSettings = 200, maxValues = 2500000;
+    constexpr size_t maxAudio = 20000, maxAutomation = 20000, maxPoints = 1000000, maxPatterns = 5000, maxNotes = 1000000,
+                     maxName = 400, maxSound = 4000, maxState = 128 * 1024 * 1024, maxSettings = maxAutomation, maxValues = 2500000;
     constexpr int maxDepth = 12;
 
     struct Problem
@@ -414,6 +413,36 @@ namespace
                 result.push_back (toPlugin (item));
     }
 
+    /** In the file a kind of target is a word. */
+    constexpr std::pair<Target::Kind, const char*> targetNames[] { { Target::Kind::masterVolume, "masterVolume" }, { Target::Kind::insertVolume, "insertVolume" },
+                                                                    { Target::Kind::insertPan, "insertPan" }, { Target::Kind::channelVolume, "channelVolume" },
+                                                                    { Target::Kind::channelPan, "channelPan" }, { Target::Kind::plugin, "plugin" } };
+
+    Automation toAutomation (const Value& v)
+    {
+        Automation a;
+        take (v, "name", a.name);
+        take (v, "index", a.target.index);
+        take (v, "parameter", a.target.parameter);
+        take (v, "colour", a.colour);
+
+        const auto& name = need (v, "target", Value::Type::text).text;
+        const auto it = std::find_if (std::begin (targetNames), std::end (targetNames), [&] (auto& t) { return name == t.second; });
+
+        if (it == std::end (targetNames))
+            fail ("automation of something unknown");
+
+        a.target.kind = it->first;
+
+        for (auto& item : need (v, "points", Value::Type::list).items)
+        {
+            const auto& row = toRow (item, 2, "a point");
+            a.points.push_back ({ row[0], row[1], row.size() > 2 ? row[2] : 0.0 });
+        }
+
+        return a;
+    }
+
     Song toSong (const Value& v)
     {
         Song s;
@@ -499,6 +528,10 @@ namespace
                 s.audio.push_back (std::move (a));
             }
 
+        if (v.find ("automation") != nullptr)
+            for (auto& item : needObjects (v, "automation"))
+                s.automation.push_back (toAutomation (item));
+
         for (auto& item : need (v, "playlist", Value::Type::list).items)
         {
             const auto& row = toRow (item, 3, "a clip");
@@ -506,10 +539,10 @@ namespace
 
             if (row.size() > 4)
             {
-                if (row.size() < 7 || (row[4] != 0.0 && row[4] != 1.0))
+                if (row.size() < 7 || (row[4] != 0.0 && row[4] != 1.0 && row[4] != 2.0))
                     fail ("an unknown kind of clip");
 
-                p.kind = row[4] == 1.0 ? Placement::Kind::audio : Placement::Kind::pattern;
+                p.kind = (Placement::Kind) (int) row[4];
                 p.offset = row[5];
                 p.length = row[6];
             }
@@ -687,10 +720,29 @@ bool isValid (const Song& s, std::string* why, States states)
                       && inRange (a.seconds, 1.0e-3, maxSeconds) && inRange (a.colour, 0, 1.0e6), "a sound file"))
             return false;
 
+    if (! check (s.automation.size() <= maxAutomation, "the number of curves"))
+        return false;
+
+    size_t numPoints = 0;
+
+    for (auto& a : s.automation)
+    {
+        numPoints += a.points.size();
+
+        if (! check (isName (a.name) && inRange (a.colour, 0, 1.0e6) && a.target.parameter.size() <= maxName && isUtf8 (a.target.parameter), "a curve")
+             || ! check (exists (s, a.target), "what a curve turns") || ! check (! a.points.empty() && numPoints <= maxPoints, "the number of points"))
+            return false;
+
+        for (size_t i = 0; i < a.points.size(); ++i)
+            if (const auto& p = a.points[i]; ! check (inRange (p.beat, i > 0 ? a.points[i - 1].beat : 0.0, maxSongBeats) && inRange (p.value, 0.0, 1.0) && (inRange (p.bend, -1.0, 1.0) || p.bend == hold), "a point"))
+                return false;
+    }
+
     std::set<int> ids;
 
     for (auto& p : s.playlist)
-        if (! check (isIndex (p.item, p.kind == Placement::Kind::audio ? s.audio.size() : s.patterns.size()) && isIndex (p.track, s.tracks.size())
+        if (! check (isIndex (p.item, p.kind == Placement::Kind::audio ? s.audio.size() : p.kind == Placement::Kind::automation ? s.automation.size() : s.patterns.size())
+                       && (p.kind != Placement::Kind::automation || p.length > 0.0) && isIndex (p.track, s.tracks.size())
                        && inRange (p.startBeat, 0.0, maxSongBeats) && inRange (p.offset, 0.0, maxSeconds) && inRange (p.length, 0.0, maxSeconds), "a clip")
              || ! check (ids.insert (p.id).second, "the number of a clip"))
             return false;
@@ -841,13 +893,34 @@ std::string toText (const Song& s)
         w.text += "}";
     });
 
+    // Plugins get new numbers when a file is opened: the order they come in.
+    std::map<int, int> pluginNumbers;
+    forEachPlugin (s, [&] (auto& p) { pluginNumbers.emplace (p.id, (int) pluginNumbers.size() + 1); });
+
+    w.text += ",\n  ";
+    w.list ("automation", s.automation, [&] (const Automation& a)
+    {
+        w.text += "{";
+        w.field ("name", a.name);
+        w.field ("target", std::string (targetNames[(size_t) a.target.kind].second));
+        w.field ("index", a.target.kind == Target::Kind::plugin ? pluginNumbers[a.target.index] : a.target.index);
+
+        if (! a.target.parameter.empty())
+            w.field ("parameter", a.target.parameter);
+
+        w.field ("colour", a.colour);
+        w.text += ", ";
+        w.list ("points", a.points, [&] (const Point& p) { p.bend == 0.0 ? row ({ p.beat, p.value }, false) : row ({ p.beat, p.value, p.bend }, false); }, "      ");
+        w.text += "}";
+    });
+
     w.text += ",\n  ";
     w.list ("playlist", s.playlist, [&] (const Placement& p)
     {
         if (p.kind == Placement::Kind::pattern && p.offset == 0.0 && p.length == 0.0)
             row ({ (double) p.item, p.startBeat, (double) p.track }, p.mute);
         else
-            row ({ (double) p.item, p.startBeat, (double) p.track, p.mute ? 1.0 : 0.0, p.kind == Placement::Kind::audio ? 1.0 : 0.0, p.offset, p.length }, false);
+            row ({ (double) p.item, p.startBeat, (double) p.track, p.mute ? 1.0 : 0.0, (double) (int) p.kind, p.offset, p.length }, false);
     });
     w.text += "\n}\n";
     return w.text;

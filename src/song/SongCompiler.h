@@ -31,6 +31,7 @@ struct SongEngineBehaviour : te::EngineBehaviour
     Volume, pan and mute -> the track's own volume plugin and mute. Solo becomes mute on the others.
     Pattern placement x channel -> one MIDI clip.
     Audio placement -> one audio clip on the track of its insert, before the effects.
+    Automation placements with the same target -> the curve of one parameter.
     Effects -> plugins on the insert's track, before its fader. A VST3 instrument replaces the channel's sound.
 
     It holds references to clips in the edit, so destroy it before the edit.
@@ -52,6 +53,17 @@ public:
         /** The file with a sound, for audio in the playlist. */
         std::function<juce::File (const std::string& sound)> getFile;
 
+        /** What automation of a plugin turns, and what it gives for 0 to 1. The parameter is nullptr if there is no such thing. */
+        struct Knob
+        {
+            te::AutomatableParameter::Ptr parameter;
+            std::function<float (double)> getValue;
+            bool isStraight = true;         ///< a straight line stays straight
+            double normal = 0.0;            ///< 0 to 1, where the knob is without automation
+        };
+
+        std::function<Knob (te::Plugin&, const song::Plugin&, const std::string& parameter)> getKnob;
+
         /** Makes what goes before the instrument of a channel, for playing along. Not needed for an export. */
         std::function<te::Plugin::Ptr (te::Edit&, int channel)> createInput;
     };
@@ -63,6 +75,12 @@ public:
 
     te::AudioTrack* getInsertTrack (int index) const    { return insertTracks[(size_t) index]; }
     te::AudioTrack* getChannelTrack (int index) const   { return channelTracks[(size_t) index]; }
+
+    /** True if a knob with automation was turned in the window of a VST3. It counts before the first clip, after the next sync(). */
+    bool hasUserTurnedKnob() const;
+
+    /** From 0 to 1, where the user has put a knob of a VST3. Automation does not change this. */
+    static double getUserValue (const te::AutomatableParameter&);
 
     /** The running plugin with this id, or nullptr if it could not be made. */
     te::Plugin* getPlugin (int id) const;
@@ -88,6 +106,13 @@ private:
         double startBeat = 0.0, offset = 0.0, lengthBeats = 0.0, bpm = 0.0, fadeIn = 0.0, fadeOut = 0.0;
     };
 
+    struct CompiledCurve
+    {
+        te::Plugin::Ptr owner;                              ///< keeps the parameter alive
+        PluginFactory::Knob knob;
+        std::vector<std::pair<double, float>> points;       ///< seconds and the value of the parameter
+    };
+
     /** The strip settings a track has now. New tracks start with these values. */
     struct Strip
     {
@@ -95,12 +120,16 @@ private:
         bool mute = false;
     };
 
+    /** What automation turns, or a knob without a parameter if it is not running. */
+    PluginFactory::Knob findKnob (const song::Song&, const song::Target&, te::Plugin::Ptr& owner) const;
+
     te::AudioTrack* addTrack (const std::string& name);
     static void apply (te::AudioTrack&, Strip& current, const Strip& wanted);
     void removeOldInstruments (const song::Song&);
     void addInstrument (const song::Song&, size_t channel);
     void syncPatternClips (const song::Song&);
     void syncAudioClips (const song::Song&);
+    void syncAutomation (const song::Song&);
     void syncChain (te::PluginList&, const std::vector<song::Plugin>&);
     te::Plugin* updatePlugin (const song::Plugin&);
 
@@ -121,5 +150,6 @@ private:
     std::vector<std::string> sounds;
     std::map<std::pair<int, int>, CompiledClip> clips;   // key: placement id, channel
     std::map<int, CompiledAudio> audioClips;             // key: placement id
+    std::map<song::Target, CompiledCurve> curves;
     int clipsTouched = 0;
 };

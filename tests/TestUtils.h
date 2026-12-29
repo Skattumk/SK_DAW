@@ -88,7 +88,7 @@ namespace test
         return edit.getPluginCache().createNewPlugin (type, {});
     }
 
-    inline juce::AudioBuffer<float> render (te::Edit& edit, int blockSize, double seconds)
+    inline juce::AudioBuffer<float> render (te::Edit& edit, int blockSize, double seconds, bool withMaster = false)
     {
         juce::TemporaryFile temp (".wav");
         const te::Edit::ScopedRenderStatus status (edit, true);
@@ -102,6 +102,7 @@ namespace test
         p.tracksToDo = te::toBitSet (te::getAllTracks (edit));
         p.time = { tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (seconds) };
         p.canRenderInMono = false;
+        p.useMasterPlugins = withMaster;
         p.checkNodesForAudio = false;
 
         if (auto task = te::render_utils::createRenderTask (p, "test", nullptr, nullptr))

@@ -2,7 +2,7 @@
 
 A free, open source, pattern-based DAW for Windows: C++20, JUCE 9 and Tracktion Engine. Version 1 needs patterns, piano roll, playlist, mixer, built-in effects, VST3 hosting, recording and automation. Budget: 0 NOK.
 
-**Status: phase 1, the real app has started.** `SkDaw` (`src/ui`) is the product. `DawPrototype` (`src/app`) is the throwaway prototype from phase 0. Keep it until `SkDaw` has automation too, then delete it. Update this line when the phase changes.
+**Status: phase 1.** Everything version 1 needs is there for the first time. Now it has to be tried on real hardware, and get better. Update this line when the phase changes.
 
 ## Working with Kevin
 
@@ -23,7 +23,7 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 - All tests must pass before every push:
   - `SongTest` checks edits to the song and the file format, with thousands of damaged files. It needs neither JUCE nor a screen.
   - `PatternTest` checks every note, sample by sample.
-  - `EngineTest` checks automation, VST3 hosting and recording against a simulated sound card.
+  - `EngineTest` checks automation and VST3 hosting in Tracktion, with our patches.
   - `SessionTest` checks playback, undo, selection and recording the way the panels use them, with simulated sound cards.
   - `ProjectTest` checks project files, backups, recovery, export, every knob of every effect, and VST3 plugins, one of which crashes. Give it a name to run one part, for example `ProjectTest effects`.
   - `DockTest` checks the window layout, with random moves and damaged files.
@@ -33,7 +33,6 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 - Kevin wants every change reviewed by a separate agent: run `reviewer` (`.claude/agents/reviewer.md`) on the diff before each push. Fix the real findings, and tell him about any that you leave.
 - After a push, check that the Windows build in GitHub Actions is green.
 - A bug in timing, routing or saving gets a test that fails before the fix.
-- `DawPrototype --benchmark` runs the drawing test. Results from Linux say nothing about Windows.
 
 ## Architecture
 
@@ -47,21 +46,22 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 - A plugin changes inside its own window, where the song does not see it. `Session::updatePluginStates()` copies its state into the song before saving, and `numPluginTouches` goes up when there is something new to save.
 - `ui::LiveInput` takes in what is played now, and gives it to the audio thread without a lock. `LiveClock` says which place in the song belongs to which moment.
 - `ui::Recorder` is the record button: it turns notes from `LiveInput` into a pattern, and files from `ui::AudioRecorder` into audio clips. We do not use Tracktion's own recording, because it throws the take away when a device comes or goes.
-- A `song::Placement` plays a part of a pattern or of a `song::Audio`. Its offset and length are in beats for a pattern and in seconds for audio, which does not follow the tempo.
+- A `song::Placement` plays a part of a pattern, of a `song::Audio` or of a `song::Automation`. Its offset and length are in beats, but in seconds for audio, which does not follow the tempo.
+- A `song::Target` says what automation turns. A curve goes from 0 to 1, from one end of the knob to the other. `Session::change()` takes out automation whose target is gone. `SongCompiler::syncAutomation()` gives the engine straight lines only.
 - `src/dock` is the window layout model, without JUCE. `ui::DockManager` shows it. `docs/DESIGN.md` has the rules for looks and windows; read it before changing the UI.
 - A placement refers to a pattern and never copies its notes.
 - Every engine that plays our songs needs `SongEngineBehaviour`. Tracktion's own limits are low (4 effects on the master), and what is above them is left out without a word.
 - `Session::change()` ignores a change that breaks a rule of `song::isValid()`, so that every song can be saved and opened again.
 - `SongCompiler` holds clips owned by the `Edit`. Destroy it before the `Edit`.
-- Dependencies are pinned to exact commits in `CMakeLists.txt`. Do not move a pin as part of another change.
+- Dependencies are pinned to exact commits in `cmake/Dependencies.cmake`. Do not move a pin as part of another change.
 - `patches/` holds our fixes to JUCE and Tracktion. CMake applies them after download, so they must match the pinned commits. Do not edit the downloaded code directly.
 
 ## Known problems
 
 - Tracktion stops playback when an audio or MIDI device appears or disappears. `Session` starts it again, and `Recorder` keeps what it has and goes on in a new clip. The input latency that a sound card reports can be wrong, and we do not measure it yet.
-- The recording part of `EngineTest` tests Tracktion's recorder, which only the prototype uses. It fails now and then when the machine is busy. Remove it with the prototype.
 - `SongCompiler::sync()` trusts the indices in `Song`. `song::fromText()` validates a file, and `SongEdits` keeps them right when something is removed. Use those.
 - A VST3 runs in our process, so a crash in one closes the app. The recovery copy is at most a minute old.
+- A VST3 that rounds an automated value, for a knob with steps, can make the engine take it for the user's own. `patches/tracktion-keep-user-value.patch` only knows a value that comes back unchanged.
 - Very dense automation points split the audio into very small blocks. The CPU cost is not measured.
 
 ## Audio thread

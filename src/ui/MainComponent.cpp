@@ -45,6 +45,7 @@ MainComponent::MainComponent (te::Engine& e, juce::PropertiesFile& f)
     recorder.getFolder = [this] { return project.getFile() == juce::File() ? getDefaultFolder().getChildFile ("Opptak") : project.getFile().getSiblingFile ("Opptak"); };
     recorder.onProblem = [this] (const juce::String& text) { dialogs::showMessage (this, "Opptak", text); };
 
+    session.onEditCurve = [this] { dock.show ("curve"); };
     dock.onKey = [this] (const juce::KeyPress& k) { return handleKey (k); };
     windows.onKey = dock.onKey;
     dock.onKeyUp = [this] { typing.update(); };
@@ -89,6 +90,7 @@ std::vector<PanelType> MainComponent::makePanels()
         { "channels", "Kanaler", "F6", { "playlist", Zone::bottom, 0.45 }, { 720, 540 },
           [this, search] { return createChannelPanel (session, windows, [this] { dock.show ("notes"); }, search); } },
         { "notes", "Noter", "F7", { "channels", Zone::centre, 0.5 }, { 900, 560 }, [this] { return createNotesPanel (session); } },
+        { "curve", "Automation", "", { "notes", Zone::centre, 0.5 }, { 900, 420 }, [this] { return createCurvePanel (session); } },
         { "mixer", "Mixer", "F9", { "channels", Zone::right, 0.46 }, { 640, 560 }, [this, search] { return createMixerPanel (session, windows, search); } },
         { "browser", "Bibliotek", "Alt+F8", { {}, Zone::left, 0.15 }, { 300, 620 }, [this, search] { return createBrowserPanel (session, windows, settings, search); } } };
 }
@@ -485,6 +487,21 @@ juce::PopupMenu MainComponent::makeOptionsMenu()
 {
     juce::PopupMenu menu;
     add (menu, theme::utf8 ("Lydenhet …"), "F10", true, [this] { showAudioSettings(); });
+
+    // All of them play the selected channel.
+    juce::PopupMenu midi;
+
+    for (auto& d : juce::MidiInput::getAvailableDevices())
+        midi.addItem (d.name, true, LiveInput::isDeviceOn (settings, d.identifier), [this, id = d.identifier]
+        {
+            LiveInput::setDeviceOn (settings, id, ! LiveInput::isDeviceOn (settings, id));
+            session.getLiveInput().updateDevices (settings);
+        });
+
+    if (midi.getNumItems() == 0)
+        midi.addItem ("Ingen er koblet til", false, false, nullptr);
+
+    menu.addSubMenu ("MIDI-keyboard", midi);
     menu.addSeparator();
     add (menu, theme::utf8 ("Søk etter VST3-plugins …"), "", true, [this] { dialogs::searchForPlugins (this, session); });
     add (menu, theme::utf8 ("Mapper med plugins …"), "", true, [this] { dialogs::showPluginFolders (this, library); });
@@ -504,8 +521,8 @@ void MainComponent::showAudioSettings()
     if (audioDialog != nullptr)
         return audioDialog->toFront (true);
 
-    auto selector = std::make_unique<juce::AudioDeviceSelectorComponent> (engine.getDeviceManager().deviceManager, 0, 2, 2, 2, true, false, true, false);
-    selector->setSize (480, 460);
+    auto selector = std::make_unique<juce::AudioDeviceSelectorComponent> (engine.getDeviceManager().deviceManager, 0, 2, 2, 2, false, false, true, false);
+    selector->setSize (480, 400);
     juce::DialogWindow::LaunchOptions options;
     options.content.setOwned (selector.release());
     options.dialogTitle = "Lydenhet";

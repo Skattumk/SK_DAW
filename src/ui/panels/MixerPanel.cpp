@@ -31,10 +31,12 @@ namespace
                                           [] (double, double, double p) { return theme::positionToDb (p); },
                                           [] (double, double, double v) { return theme::dbToPosition (v); } });
             fader.setDoubleClickReturnValue (true, 0.0);
-            fader.setWantsKeyboardFocus (false);
             fader.setSliderSnapsToMousePosition (false);
-            fader.onDragStart = [this] { session.beginGesture(); };
-            fader.onDragEnd = [this] { session.endGesture(); };
+            fader.setPopupDisplayEnabled (false, false, nullptr);
+            fader.setMouseDragSensitivity (250);        // the normal value, for Ctrl and Shift
+            fader.target = song::Target { isMaster ? song::Target::Kind::masterVolume : song::Target::Kind::insertVolume, isMaster ? 0 : index, {} };
+            pan.target = song::Target { song::Target::Kind::insertPan, index, {} };
+            pan.setTypedInPercent();
             fader.onValueChange = [this]
             {
                 if (isMaster)
@@ -188,7 +190,7 @@ namespace
         Session& session;
         const int index;
         const bool isMaster;
-        juce::Slider fader;
+        Knob fader { session, "Volum", -90.0, 6.0, 0.0, false };
         Knob pan { session, "Pan", -1.0, 1.0, 0.0, true };
         SmallKey mute { "M", false }, solo { "S", true };
         juce::Rectangle<int> meter;
@@ -345,6 +347,7 @@ namespace
             menu.addItem ("Flytt opp", i > 0, false, [this, id] { actions::moveEffect (session, id, -1); });
             menu.addItem ("Flytt ned", i + 1 < (int) list.size(), false, [this, id] { actions::moveEffect (session, id, 1); });
             menu.addSeparator();
+            actions::addAutomationMenu (menu, session, id);
             menu.addItem ("Slett", [this, id] { actions::removeEffect (session, id); });
             menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
         }

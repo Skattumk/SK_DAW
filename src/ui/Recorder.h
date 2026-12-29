@@ -11,7 +11,8 @@ namespace ui
         In pattern mode the notes go into the selected pattern, which repeats while more is added. In song mode they get
         a pattern of their own in the playlist, from where the recording began.
 
-        Sound from a microphone or a sound card always goes to the playlist, as an audio clip of a new file.
+        Sound from a microphone or a sound card always goes to the playlist, as an audio clip of a new file. Another try from
+        the same place mutes the one before.
     */
     class Recorder : private Session::Listener
     {
@@ -19,7 +20,7 @@ namespace ui
         Recorder (Session&, juce::PropertiesFile&);
         ~Recorder() override;
 
-        /** While this is on, playback records. It turns itself off when playback stops. */
+        /** While this is on, playback records. */
         bool isArmed() const                    { return armed; }
         void setArmed (bool);
 
@@ -34,6 +35,10 @@ namespace ui
         AudioRecorder::Input getInput() const;
         void setInput (const AudioRecorder::Input&);
         const AudioRecorder& getAudio() const   { return audio; }
+
+        /** The mixer track that sound goes to. It is made if it is not there. */
+        juce::String getInsertName() const;
+        void setInsertName (const juce::String& name)       { settings.setValue ("recordInsert", name); }
 
         /** From 0 to 1 while the input is open for a recording. */
         float getInputLevel()                   { return armed && getWhat() == What::audio ? audio.getLevel() : 0.0f; }
@@ -68,44 +73,82 @@ namespace ui
         static constexpr double step = 0.25;
 
     private:
+        struct Held { double beat = 0.0; int pass = 0, velocity = 0; };
+        struct Done { int channel = 0, pass = 0; song::Note note; };
+
+        /** Where notes go. In the song that is a clip, which is known by its id, because patterns get other numbers
+            when the user clones or removes one. */
+        struct Destination
+        {
+            bool isSong = false;
+            int pattern = 0, clip = 0;
+            double start = 0.0;                 ///< the first beat of the clip's pattern
+        };
+
+        /** One file of sound, and which part of it belongs where. */
+        struct Sound
+        {
+            struct Piece { double beat = 0.0, bpm = 120.0, fileStart = 0.0; };
+
+            juce::File file;
+            std::vector<Piece> pieces;
+            double start = 0.0, seconds = 0.0;
+            int track = 0;
+        };
+
         struct Take
         {
-            bool isSong = false, isAudio = false, hasBegun = false;
+            bool isAudio = false, hasBegun = false;
             double start = 0.0;                 ///< the first beat that is recorded, in song mode
             int pass = 0, firstPass = 0;        ///< how often the pattern has started again, and from when it is recorded
             double lastPosition = 0.0;
-
-            struct Held { double beat = 0.0; int pass = 0, velocity = 0; };
-            struct Done { int channel = 0, pass = 0; song::Note note; };
             std::map<std::pair<int, int>, Held> held;       ///< channel and pitch
             std::vector<Done> done;                         ///< on their way into the song
-            int pattern = -1;                               ///< what song mode records into, once there is a note
-            double patternStart = 0.0;
-
-            juce::File file;                                ///< what audio is written to
-            int track = 0;
+            Destination destination;
+            size_t numPatterns = 0;
+            song::Pattern pattern;              ///< the one that is recorded into, to find it again
+            Sound sound;
             double peakTime = 0.0;
         };
 
         void playheadMoved() override;
+        void songChanged() override;
+        void selectionChanged() override;
         void engineWillStop() override;
         void begin (bool withCountIn);
+        void recordInto (int pattern);
         void finish();
+        void update();
         void handleEvent (const LiveInput::Event&, const LiveClock::Reading&, double length);
         void endNote (int channel, int pitch, double beat, int pass, double length);
-        void writeNotes (double position, bool all);
+        void endHeldNotes();
+        void writeNotes (double position);
+        bool insert (Destination&, const std::vector<Done>&);
         bool openInput();
         bool startFile();
+        void addPieces();
         void finishFile();
+        void insert (const Sound&);
+        void muteLastTake();
+        void unmuteLast();
         void goOnAfterProblem();
         void updateLiveClip (double position);
         void tell (const juce::String& problem);
+        void whenFree (std::function<void()>);
+        double getPatternLength() const;
         void changed()                          { if (onChange != nullptr) onChange(); }
 
         Session& session;
         juce::PropertiesFile& settings;
         AudioRecorder audio;
-        bool armed = false;
+        bool armed = false, isFinishing = false;
         std::unique_ptr<Take> take;
+
+        /** What has to wait until the mouse is let go. */
+        std::vector<std::function<void()>> waiting;
+
+        /** The last recording of sound. A new one from the same place replaces it. */
+        struct Last { double start = -1.0; std::string sound; song::Ids clips, muted; };
+        Last last;
     };
 }
