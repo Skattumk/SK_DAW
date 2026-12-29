@@ -3,6 +3,7 @@
 #include "SongEdits.h"
 
 #include <charconv>
+#include <string_view>
 #include <cmath>
 #include <cstdint>
 
@@ -568,7 +569,7 @@ namespace
 }
 
 //==============================================================================
-bool isValid (const Song& s, std::string* why)
+bool isValid (const Song& s, std::string* why, States states)
 {
     const auto check = [why] (bool ok, const std::string& what)
     {
@@ -600,7 +601,7 @@ bool isValid (const Song& s, std::string* why)
     bool pluginsAreGood = true;
     const auto isPlain = [] (const std::string& text, const char* others)
     {
-        return std::all_of (text.begin(), text.end(), [others] (char c) { return std::isalnum ((unsigned char) c) != 0 || std::string (others).find (c) != std::string::npos; });
+        return std::all_of (text.begin(), text.end(), [others] (char c) { return std::isalnum ((unsigned char) c) != 0 || std::string_view (others).find (c) != std::string_view::npos; });
     };
 
     forEachPlugin (s, [&] (const Plugin& p)
@@ -612,7 +613,7 @@ bool isValid (const Song& s, std::string* why)
                           && check (p.settings.size() <= maxSettings
                                      && std::all_of (p.settings.begin(), p.settings.end(), [&] (auto& e) { return e.first.size() < 100 && isPlain (e.first, "-_") && inRange (e.second, -1.0e6, 1.0e6); }),
                                     "the settings of a plugin")
-                          && check (p.state == nullptr || (p.state->size() <= maxState && isPlain (*p.state, ".+/=")), "what a plugin remembers");
+                          && check (p.state == nullptr || (p.state->size() <= maxState && (states == States::trust || isPlain (*p.state, ".+/="))), "what a plugin remembers");
     });
 
     if (! pluginsAreGood || ! check (s.masterEffects.size() <= maxEffects, "the number of effects"))

@@ -31,6 +31,7 @@ namespace ui
         Project& getProject()                           { return project; }
 
         std::function<void (const juce::String&)> onTitleChange;
+        std::function<void()> onQuit;           ///< everything is saved, or thrown away on purpose
 
         void paint (juce::Graphics&) override;
         void resized() override;

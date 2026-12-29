@@ -153,15 +153,20 @@ namespace ui
         std::unique_ptr<te::Edit> edit;
         std::unique_ptr<SongCompiler> compiler;
 
+        /** Listens to one level in the engine, which must not know of it when it is gone. */
         struct Meter
         {
-            te::LevelMeasurer* source = nullptr;
+            ~Meter()        { listenTo (nullptr); }
+
+            /** True if it is another one than before. */
+            bool listenTo (te::LevelMeasurer*);
+
+            juce::WeakReference<te::LevelMeasurer> source;
             te::LevelMeasurer::Client client;
         };
 
         std::vector<std::unique_ptr<Meter>> meters;
         std::vector<std::array<float, 2>> levels;
-        juce::WeakReference<te::EditPlaybackContext> meteredContext;
 
         bool shouldPlay = false;        ///< what the user asked for. The engine can stop by itself.
         double playedPosition = 0.0;

@@ -228,6 +228,54 @@ namespace
     }
 }
 
+namespace
+{
+    /** Every mixer track and the master have a meter, also when tracks come and go. */
+    void testMeters (te::Engine& engine, Player& player)
+    {
+        std::cout << "\nMeters" << std::endl;
+        SessionRig rig (engine);
+        auto& session = rig.session;
+        session.play();
+        player.run (1.0);
+        const auto master = session.getLevel (session.getMasterIndex(), 0);
+        check ("The master shows a level", master > -30.0f, juce::String (master, 1) + " dB");
+
+        session.change ([] (song::Song& s) { s.inserts.push_back ({ "Empty" }); });
+        player.run (1.0);
+        const auto added = session.getMasterIndex() - 1;
+        check ("A new track without sound shows nothing", session.getLevel (added, 0) < -80.0f, juce::String (session.getLevel (added, 0), 1) + " dB");
+        check ("... and the master still shows a level", session.getLevel (session.getMasterIndex(), 0) > -30.0f);
+
+        session.undo();
+        player.run (0.5);
+        check ("After an undo, the master is where the new track was", session.getLevel (added, 0) > -30.0f);
+        session.openSong (ui::createDemoSong());
+        session.play();
+        player.run (0.5);
+        check ("Another song can be opened after that", session.getLevel (session.getMasterIndex(), 0) > -30.0f);
+    }
+
+    /** A drag changes the song for every movement of the mouse. */
+    void testLargePlugins (te::Engine& engine)
+    {
+        SessionRig rig (engine);
+        auto& session = rig.session;
+        auto song = session.getSong();
+        song.masterEffects = { { 1, "vst3", "Large", {}, "ff", true, {}, std::make_shared<const std::string> (40 * 1024 * 1024, 'A') } };
+        session.openSong (song);
+        session.beginGesture();
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+
+        for (int i = 0; i < 100; ++i)
+            session.change ([i] (song::Song& s) { s.masterDb = -0.1 * i; });
+
+        const auto each = (juce::Time::getMillisecondCounterHiRes() - start) / 100.0;
+        session.endGesture();
+        check ("A fader is not slowed down by what a plugin remembers", each < 5.0, juce::String (each, 2) + " ms for each step");
+    }
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -242,5 +290,7 @@ int main()
     SessionRig rig (engine);
     testSelection (rig.session);
     testPlayback (engine, rig.session, player);
+    testMeters (engine, player);
+    testLargePlugins (engine);
     return finish();
 }

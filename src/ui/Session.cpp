@@ -79,13 +79,6 @@ void Session::stopEngine()
     stopNote();
     edit->getTransport().stop (false, true);
 
-    for (size_t i = 0; i + 1 < meters.size(); ++i)
-        if (meters[i]->source != nullptr)
-            meters[i]->source->removeClient (meters[i]->client);
-
-    if (auto* context = edit->getCurrentPlaybackContext(); context != nullptr && ! meters.empty() && meters.back()->source == &context->masterLevels)
-        context->masterLevels.removeClient (meters.back()->client);
-
     meters.clear();
     compiler = nullptr;     // before the edit it holds clips in
     edit = nullptr;
@@ -128,7 +121,7 @@ void Session::change (const std::function<void (song::Song&)>& f)
         return;
 
     // It would make a file that cannot be opened again.
-    if (! song::isValid (after))
+    if (! song::isValid (after, nullptr, song::States::trust))
         return;
 
     keepStates (song, after);
@@ -514,6 +507,23 @@ double Session::getPositionInPattern() const
 //==============================================================================
 float Session::getCpuUsage() const              { return engine.getDeviceManager().getCpuUsage(); }
 
+bool Session::Meter::listenTo (te::LevelMeasurer* wanted)
+{
+    if (source.get() == wanted)
+        return false;
+
+    if (source != nullptr)
+        source->removeClient (client);
+
+    source = wanted;
+    client.reset();
+
+    if (wanted != nullptr)
+        wanted->addClient (client);
+
+    return true;
+}
+
 void Session::timerCallback()
 {
     // The engine stops whenever a sound card or a MIDI device comes or goes. The music should go on.
@@ -532,6 +542,7 @@ void Session::timerCallback()
     while (meters.size() < song.inserts.size() + 1)
         meters.push_back (std::make_unique<Meter>());
 
+    meters.resize (song.inserts.size() + 1);
     levels.resize (meters.size(), { silence, silence });
 
     for (size_t i = 0; i < meters.size(); ++i)
@@ -546,24 +557,13 @@ void Session::timerCallback()
         else if (auto* context = edit->getCurrentPlaybackContext())
         {
             source = &context->masterLevels;
-
-            // A new context can end up at the address of the old one.
-            if (meteredContext != context)
-                meters[i]->source = nullptr;
-
-            meteredContext = context;
         }
 
         auto& meter = *meters[i];
 
-        if (meter.source != source)
-        {
-            meter.source = source;
-            meter.client.reset();
-
-            if (source != nullptr)
-                source->addClient (meter.client);
-        }
+        // For example when a track was added, so that this is no longer the master.
+        if (meter.listenTo (source))
+            levels[i] = { silence, silence };
 
         for (int side = 0; side < 2; ++side)
         {

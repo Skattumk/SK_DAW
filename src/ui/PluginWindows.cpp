@@ -247,7 +247,7 @@ void PluginWindows::show (int id)
                                       .withMessage (juce::String::fromUTF8 (p->name.empty() ? p->type.c_str() : p->name.c_str())
                                                      + theme::utf8 (" er ikke installert på denne maskinen, eller den startet ikke.\n\nInnstillingene er tatt vare på i prosjektet. "
                                                                     "Installer pluginen, og velg Søk etter VST3-plugins under Valg."))
-                                      .withButton ("OK", 0).withAssociatedComponent (&mainArea), nullptr);
+                                      .withButton ("OK", 0).withAssociatedComponent (&mainArea), [] (int) {});
 }
 
 void PluginWindows::toggle (int id)

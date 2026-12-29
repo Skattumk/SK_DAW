@@ -34,6 +34,9 @@ namespace song
     /** The ids of clips and plugins are not stored, so they are numbered from 1 in the order of the file. */
     std::variant<Song, FileError> fromText (const std::string&);
 
+    /** What a plugin remembers can be many megabytes. It only has to be read when it comes from a file. */
+    enum class States { check, trust };
+
     /** Whether every rule holds that the rest of the app relies on. `why` explains the first one that does not. */
-    bool isValid (const Song&, std::string* why = nullptr);
+    bool isValid (const Song&, std::string* why = nullptr, States = States::check);
 }

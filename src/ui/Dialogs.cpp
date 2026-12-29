@@ -199,7 +199,8 @@ namespace
 //==============================================================================
 void showMessage (juce::Component* owner, const juce::String& title, const juce::String& text)
 {
-    juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle (title).withMessage (text).withButton ("OK", 0).withAssociatedComponent (owner), nullptr);
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle (title).withMessage (text).withButton ("OK", 0).withAssociatedComponent (owner),
+                                  [] (int) {});         // with a nullptr, JUCE would stop here until it is closed
 }
 
 void askToSave (juce::Component* owner, const juce::String& name, std::function<void (SaveAnswer)> use)

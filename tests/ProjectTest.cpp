@@ -511,10 +511,19 @@ namespace
 
         // Stopping a search that has work to do
         known.clear();
+        const auto hanging = folder.getChildFile ("hang");
+        plugins.getChildFile (crashFile.getFileName()).isDirectory() ? plugins.getChildFile (crashFile.getFileName()).copyDirectoryTo (hanging.getChildFile (crashFile.getFileName()))
+                                                                     : (hanging.createDirectory(), crashFile.copyFileTo (hanging.getChildFile (crashFile.getFileName())));
+        library.setFolders ({ hanging.getFullPathName() });
+        done = false;
         library.startSearch();
+        const bool hangs = waitFor ([&] { return library.getProgress().file == "SK Crash Effect"; }, 60000);
+        pump (2000);
         const auto start = juce::Time::getMillisecondCounter();
         library.stopSearch();
-        check ("A search can be stopped at once", juce::Time::getMillisecondCounter() - start < 3000);
+        const auto taken = juce::Time::getMillisecondCounter() - start;
+        check ("A search can be stopped at once, also when a plugin never answers", hangs && ! done && taken < 3000, juce::String (taken) + " ms");
+        library.setFolders ({ plugins.getFullPathName() });
         done = false;
         library.startSearch();
         check ("... and the next one works", waitFor ([&] { return done; }, 90000) && ! library.getInstruments().empty());

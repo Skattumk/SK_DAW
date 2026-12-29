@@ -180,7 +180,8 @@ void MainComponent::quitWhenReady()
         if (! isAskingAboutRecovery)
             project.discardRecovery();
 
-        juce::JUCEApplicationBase::quit();
+        if (onQuit != nullptr)
+            onQuit();
     });
 }
 

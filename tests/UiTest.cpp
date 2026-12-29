@@ -271,9 +271,10 @@ namespace
             if (! rig.manager.getLayout().isValid (&why))
                 problem = "step " + juce::String (i) + ": " + why;
 
+            // The windows follow the layout a moment later. On a busy computer that can take more than the pause above.
             for (auto* p : ids)
                 if (const auto* group = rig.manager.getLayout().findGroup (p); group != nullptr && group->panels[(size_t) group->active] == p
-                                                                                 && rig.manager.getMaximised().empty() && rig.findGroup (p) == nullptr)
+                                                                                 && rig.manager.getMaximised().empty() && ! waitFor ([&] { return rig.findGroup (p) != nullptr; }, 1000))
                     problem = "step " + juce::String (i) + ": " + p + " is open, but not shown";
         }
 
@@ -475,6 +476,64 @@ namespace
         window.clearContentComponent();
     }
 
+    /** The question after a crash. Whatever happens to it, the only copy of the user's work must not be lost. */
+    void testRecoveryQuestion (te::Engine& engine)
+    {
+        std::cout << "\nAfter a crash" << std::endl;
+        TemporaryFolder data;
+        juce::PropertiesFile settings (data.getChildFile ("test.settings"), SessionRig::getOptions());
+        const auto copy = data.getChildFile ("Recovery.skdaw");
+        song::Song lost;
+
+        const auto start = [&]
+        {
+            auto main = std::make_unique<ui::MainComponent> (engine, settings);
+            main->setSize (900, 640);
+            main->start ({});
+            pump (50);
+            return main;
+        };
+        const auto answer = [] (int number)
+        {
+            if (auto* question = juce::ModalComponentManager::getInstance()->getModalComponent (0))
+                question->exitModalState (number);
+
+            pump (100);
+        };
+
+        {
+            auto main = start();
+            main->getSession().change ([] (song::Song& s) { s.bpm = 87.0; });
+            lost = main->getSession().getSong();
+            main->getProject().writeRecovery();
+        }
+
+        const auto text = copy.loadFileAsString();
+        check ("The app left a copy", text.isNotEmpty());
+
+        {
+            auto main = start();
+            bool quit = false;
+            main->onQuit = [&] { quit = true; };
+            check ("It asks about the copy at the next start", juce::ModalComponentManager::getInstance()->getNumModalComponents() == 1);
+            main->quitWhenReady();
+            check ("Quitting without an answer keeps it", quit && copy.loadFileAsString() == text);
+            answer (0);
+            const auto backups = data.getChildFile ("Backup").findChildFiles (juce::File::findFiles, false, "*.skdaw");
+            check ("Closing the question moves it to the backups", ! copy.exists() && backups.size() == 1 && backups[0].loadFileAsString() == text);
+        }
+
+        copy.replaceWithText (text);
+
+        {
+            auto main = start();
+            answer (1);
+            check ("Yes brings the song back, and it is not saved yet", main->getSession().getSong() == lost && main->getProject().isModified());
+        }
+
+        juce::Desktop::getInstance().getAnimator().cancelAllAnimations (false);
+    }
+
     void testPiano (te::Engine& engine)
     {
         std::cout << "\nPiano" << std::endl;
@@ -586,6 +645,7 @@ int main (int argc, char* argv[])
         testPiano (engine);
         testPreviewWithoutDevice (engine);
         testMainWindow (engine);
+        testRecoveryQuestion (engine);
     }
 
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);

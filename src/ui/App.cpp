@@ -33,6 +33,7 @@ namespace
             auto content = std::make_unique<MainComponent> (e, f);
             main = content.get();
             main->onTitleChange = [this] (const juce::String& title) { setName (title); };
+            main->onQuit = [] { juce::JUCEApplicationBase::quit(); };
 
             // The first time, as large as in the design if the screen has room for it.
             juce::Rectangle<int> screen (1536, 900);

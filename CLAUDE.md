@@ -44,7 +44,7 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 - `ui::MainComponent` has the menus and the shortcuts. The panel that was used last gets a key first, in `Panel::handleKey()`. A new shortcut also goes in the list in `Dialogs.cpp`. The keys follow FL Studio's manual.
 - `ui::actions` holds what menus, keys and dragging have in common. `ui::Project` is the file behind the song, and `ui::PluginLibrary` the VST3 plugins on the computer.
 - A plugin id is never used twice in a session, so that undo cannot mix up two plugins. Get one from `Session::makePluginId()`.
-- A plugin changes inside its own window, where the song does not see it. `Session::updatePluginStates()` copies its state into the song before saving, and `pluginWasTouched` says that there is something to save.
+- A plugin changes inside its own window, where the song does not see it. `Session::updatePluginStates()` copies its state into the song before saving, and `numPluginTouches` goes up when there is something new to save.
 - `src/dock` is the window layout model, without JUCE. `ui::DockManager` shows it. `docs/DESIGN.md` has the rules for looks and windows; read it before changing the UI.
 - A placement refers to a pattern and never copies its notes.
 - Every engine that plays our songs needs `SongEngineBehaviour`. Tracktion's own limits are low (4 effects on the master), and what is above them is left out without a word.
