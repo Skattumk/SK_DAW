@@ -15,7 +15,7 @@ namespace theme
     inline const Colour gap { 0xff0b0c0d }, satinTop { 0xff26272a }, satinBottom { 0xff212225 },
                         wellFill { 0xff0d0e10 }, wellEdge { 0xff08090a }, ruler { 0xff1a1b1d },
                         text { 0xffe9e9ec }, textSoft { 0xffb4b5ba }, textDim { 0xff9a9ba1 },
-                        light { 0xffece4d3 }, lightLow { 0xff57534a }, ledOff { 0xff2b2c2f },
+                        light { 0xffdfdcd3 }, lightLow { 0xff4f4d47 }, ledOff { 0xff2b2c2f },
                         recordRed { 0xffd4523f }, meterHigh { 0xfff0b45a }, meterOver { 0xffe0523f };
 
     Colour accent();
@@ -44,11 +44,12 @@ namespace theme
     /** A step key. `level` is how high the light stands in it, from 0 (off) to 1. */
     void drawStep (juce::Graphics&, juce::Rectangle<float>, float level, bool isPlaying, bool oddBeat);
 
-    void drawKnob (juce::Graphics&, juce::Rectangle<float>, float value, bool bipolar, bool enabled);
+    /** The arc is only in the accent colour while the knob belongs to what is selected, or is being touched. */
+    void drawKnob (juce::Graphics&, juce::Rectangle<float>, float value, bool bipolar, bool enabled, bool lit);
     void drawFaderCap (juce::Graphics&, juce::Rectangle<float>);
 
     enum class Icon { pencil, magnet, loop, search, zoomIn, zoomOut, left, right, down, plus, close, more, play, stop,
-                      velocity, folder, sound, maximise, window };
+                      velocity, folder, sound, maximise, window, brush, eraser, mute, slice, select };
     void drawIcon (juce::Graphics&, Icon, juce::Rectangle<float>, Colour);
 
     /** Decibels to a position on a mixer scale, 0 at the bottom and 1 at the top (+6 dB). */
@@ -94,6 +95,7 @@ namespace theme
         juce::Font getAlertWindowTitleFont() override                       { return font (15.0f, true); }
         juce::Font getAlertWindowMessageFont() override                     { return font (13.0f); }
         juce::Font getAlertWindowFont() override                            { return font (13.0f); }
+        void drawProgressBar (juce::Graphics&, juce::ProgressBar&, int w, int h, double progress, const juce::String&) override;
         void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool over, bool down) override;
         juce::Font getSliderPopupFont (juce::Slider&) override              { return font (12.0f, true); }
     };

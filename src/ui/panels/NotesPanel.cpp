@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#include "ui/EditTools.h"
 #include "ui/Panels.h"
 
 #include <bitset>
+#include <numeric>
 
 namespace ui
 {
 namespace
 {
-    constexpr int keyHeight = 16, keysWidth = 78, blackKeyWidth = 48, rulerHeight = 22, lowestPitch = 12, highestPitch = 108;
+    constexpr int keyHeight = 16, keysWidth = 78, blackKeyWidth = 48, rulerHeight = 22, barSize = 12, lowestPitch = 12, highestPitch = 108;
 
     bool isBlack (int pitch)
     {
@@ -33,10 +35,16 @@ namespace
     public:
         explicit NotesPanel (Session& s) : session (s)
         {
-            addAndMakeVisible (vertical);
-            vertical.addListener (this);
-            vertical.setAutoHide (false);
-            toolbar.addAndMakeVisible (channel);
+            for (auto* bar : { &vertical, &horizontal })
+            {
+                addAndMakeVisible (bar);
+                bar->addListener (this);
+                bar->setAutoHide (false);
+            }
+
+            for (juce::Component* c : { (juce::Component*) &channel, (juce::Component*) &tools, (juce::Component*) &snapButton })
+                toolbar.addAndMakeVisible (c);
+
             channel.hasMenuArrow = true;
             channel.onClick = [this] { showChannelMenu(); };
             session.addListener (this);
@@ -49,13 +57,15 @@ namespace
 
         void resized() override
         {
-            vertical.setBounds (getLocalBounds().removeFromRight (12).withTrimmedTop (rulerHeight));
+            const auto grid = getGrid();
+            vertical.setBounds (getWidth() - barSize, grid.getY(), barSize, grid.getHeight());
+            horizontal.setBounds (grid.getX(), getHeight() - barSize, grid.getWidth(), barSize);
 
             // The first time, and after a change of channel, the notes should be in view.
             if (needsCentring && getHeight() > rulerHeight)
                 centreOnNotes();
 
-            updateScrollBar();
+            updateScrollBars();
         }
 
         void paint (juce::Graphics& g) override
@@ -86,13 +96,7 @@ namespace
                     }
                 }
 
-                const auto steps = juce::roundToInt (pattern.lengthBeats * 4.0);
-
-                for (int i = 0; i <= steps; ++i)
-                {
-                    g.setColour (juce::Colour (i % 16 == 0 ? 0xff3a3b3f : i % 4 == 0 ? 0xff2a2b2e : 0xff1a1b1d));
-                    g.fillRect (juce::roundToInt (beatToX (i * 0.25)), area.getY(), 1, area.getHeight());
-                }
+                drawGridLines (g, area);
 
                 // What the other channels play, only to see.
                 g.setColour (juce::Colours::white.withAlpha (0.09f));
@@ -104,9 +108,20 @@ namespace
 
                 const auto& tone = theme::tone (pattern.colour);
 
-                for (auto& n : getNotes())
+                for (int i = 0; i < (int) getNotes().size(); ++i)
                 {
+                    const auto& n = getNotes()[(size_t) i];
                     const auto b = getBounds (n);
+
+                    if (n.mute)
+                    {
+                        g.setColour (tone.noteLow.withAlpha (0.35f));
+                        g.drawRoundedRectangle (b.reduced (0.5f), 3.0f, 1.0f);
+
+                        if (! isSelected (i))
+                            continue;
+                    }
+
                     g.setColour (juce::Colours::black.withAlpha (0.45f));
                     g.fillRoundedRectangle (b.translated (0.0f, 1.5f), 3.0f);
                     const auto strength = 0.55f + 0.45f * (float) n.velocity / 127.0f;
@@ -115,7 +130,24 @@ namespace
                     g.fillRoundedRectangle (b, 3.0f);
                     g.setColour (juce::Colours::white.withAlpha (0.35f));
                     g.fillRect (b.getX() + 2.0f, b.getY(), b.getWidth() - 4.0f, 1.0f);
+
+                    if (isSelected (i))
+                    {
+                        g.setColour (theme::accent());
+                        g.drawRoundedRectangle (b.reduced (0.75f), 3.0f, 1.5f);
+                    }
                 }
+
+                // After the end of the pattern. A note here makes the pattern longer.
+                if (const auto end = juce::roundToInt (beatToX (pattern.lengthBeats)); end < area.getRight())
+                {
+                    g.setColour (juce::Colours::black.withAlpha (0.45f));
+                    g.fillRect (area.withLeft (juce::jmax (end, area.getX())));
+                    g.setColour (juce::Colour (0xff5a5b61));
+                    g.fillRect (end, area.getY(), 1, area.getHeight());
+                }
+
+                marquee.draw (g);
 
                 if (const auto beat = session.getPositionInPattern(); beat >= 0.0)
                 {
@@ -126,16 +158,22 @@ namespace
                 drawPiano (g);
             }
 
+            drawVelocities (g);
+
             g.setColour (theme::ruler);
             g.fillRect (0, 0, getWidth(), rulerHeight - 1);
             g.setColour (theme::wellEdge);
             g.fillRect (0, rulerHeight - 1, getWidth(), 1);
             g.setFont (theme::font (12.0f));
 
-            for (int i = 0; i < juce::roundToInt (pattern.lengthBeats); ++i)
+            juce::Graphics::ScopedSaveState state (g);
+            g.reduceClipRegion (area.getX(), 0, area.getWidth(), rulerHeight);
+            const auto every = getBeatWidth() > 34.0 ? 1 : getBeatWidth() * 4.0 > 34.0 ? 4 : 16;
+
+            for (int i = 0; beatToX (i) < area.getRight(); i += every)
             {
-                g.setColour (theme::textDim);
-                g.drawText (juce::String (i / 4 + 1) + "." + juce::String (i % 4 + 1), juce::roundToInt (beatToX (i)) + 5, 0, 40, rulerHeight - 1,
+                g.setColour (i < pattern.lengthBeats ? theme::textDim : theme::textDim.withAlpha (0.4f));
+                g.drawText (every == 1 ? juce::String (i / 4 + 1) + "." + juce::String (i % 4 + 1) : juce::String (i / 4 + 1), juce::roundToInt (beatToX (i)) + 5, 0, 40, rulerHeight - 1,
                             juce::Justification::centredLeft, false);
             }
         }
@@ -143,104 +181,295 @@ namespace
         void mouseMove (const juce::MouseEvent& e) override
         {
             const auto i = findNote (e.getPosition());
-            setMouseCursor (i < 0 ? juce::MouseCursor::NormalCursor
+            setMouseCursor (i < 0 || tools.get() == Tool::remove || tools.get() == Tool::mute ? juce::MouseCursor::NormalCursor
+                                  : tools.get() == Tool::slice ? juce::MouseCursor::IBeamCursor
                                   : isOnEnd (i, e.x) ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::DraggingHandCursor);
         }
 
         void mouseDown (const juce::MouseEvent& e) override
         {
             action = Action::none;
+            marquee.isActive = false;
+            const auto beat = xToBeat (e.x);
 
-            if (e.x < keysWidth && e.y >= rulerHeight)
+            if (e.mods.isMiddleButtonDown())
+            {
+                action = Action::pan;
+                panStart = { scrollX, scroll };
+                return;
+            }
+
+            if (getVelocityLane().contains (e.getPosition()) && e.x >= keysWidth)
+            {
+                action = Action::velocity;
+                session.beginGesture();
+                return dragVelocity (e.getPosition(), e.getPosition());
+            }
+
+            if (e.x < keysWidth && getGrid().withLeft (0).contains (e.getPosition()))
             {
                 action = Action::play;
                 return press (getKeyAt (e.getPosition()));
             }
 
+            // The ruler moves playback, when it is this pattern that plays.
+            if (e.y < rulerHeight && e.x >= keysWidth && ! session.isSongMode())
+                return session.setPosition (juce::jlimit (0.0, getPattern().lengthBeats, snapButton.round (beat, e.mods)));
+
             if (! getGrid().contains (e.getPosition()))
                 return;
 
-            session.beginGesture();
             held = findNote (e.getPosition());
 
-            if (e.mods.isPopupMenu())
+            if (e.mods.isPopupMenu() || (tools.get() == Tool::remove && ! e.mods.isCtrlDown()))
             {
                 action = Action::erase;
-                return eraseAt (e.getPosition());
+                session.beginGesture();
+
+                // One of several selected notes takes the others with it.
+                if (held >= 0 && isSelected (held))
+                    change ([this] (auto& notes) { song::removeNotes (notes, std::exchange (selected, {})); });
+                else
+                    eraseAt (e.getPosition());
+
+                return;
             }
 
-            const auto beat = xToBeat (e.x);
+            if (e.mods.isCtrlDown() || (tools.get() == Tool::select && held < 0))
+            {
+                action = Action::select;
+                marquee = { e.getPosition(), e.getPosition(), false };
+                selectedBefore = e.mods.isShiftDown() ? selected : song::Indices();
+                return;
+            }
+
+            session.beginGesture();
+
+            if (tools.get() == Tool::mute)
+            {
+                action = Action::mute;
+                muteTo = held < 0 || ! getNotes()[(size_t) held].mute;
+                return muteAt (e.getPosition());
+            }
+
+            if (tools.get() == Tool::slice)
+            {
+                action = Action::done;
+
+                if (held >= 0)
+                    change ([&, this] (auto& notes) { song::sliceNote (notes, held, snapButton.round (beat, e.mods)); selected.clear(); });
+
+                return;
+            }
 
             if (held < 0)
             {
-                const song::Note n { std::floor (beat * 4.0) / 4.0, lastLength, yToPitch (e.y), 100 };
-                change ([&] (auto& notes) { notes.push_back (n); });
-                held = (int) getNotes().size() - 1;
-                grab = beat - n.startBeat;
-                action = Action::move;
-                return press (n.pitch, n.velocity);
+                selected.clear();
+                add (snapButton.floor (beat, e.mods), yToPitch (e.y));
+                moving = { held };
+                action = tools.get() == Tool::paint ? Action::paint : Action::move;
+            }
+            else
+            {
+                if (! isSelected (held))
+                    selected = tools.get() == Tool::select ? song::Indices { held } : song::Indices();
+
+                moving = selected.empty() ? song::Indices { held } : selected;
+                action = isOnEnd (held, e.x) ? Action::resize : Action::move;
+
+                // Shift leaves the originals, and drags copies.
+                if (e.mods.isShiftDown() && action == Action::move)
+                    leaveCopies();
             }
 
-            const auto n = getNotes()[(size_t) held];
-            action = isOnEnd (held, e.x) ? Action::resize : Action::move;
-            grab = action == Action::resize ? beat - (n.startBeat + n.lengthBeats) : beat - n.startBeat;
+            original = getNotes();
+            lengthBefore = getPattern().lengthBeats;
+            grab = beat;
+            const auto& n = getNotes()[(size_t) held];
             lastLength = n.lengthBeats;
+            lastVelocity = n.velocity;
 
-            if (action == Action::move)
+            if (action != Action::resize)
                 press (n.pitch, n.velocity);
         }
 
         void mouseDrag (const juce::MouseEvent& e) override
         {
             const auto beat = xToBeat (e.x);
-            const auto snap = [&] (double b) { return e.mods.isAltDown() ? b : std::round (b * 4.0) / 4.0; };
 
-            if (action == Action::play)
-                return press (getKeyAt (e.getPosition()));
+            switch (action)
+            {
+                case Action::play:      return press (getKeyAt (e.getPosition()));
+                case Action::erase:     return eraseAt (e.getPosition());
+                case Action::mute:      return muteAt (e.getPosition());
+                case Action::velocity:  return dragVelocity (lastMouse, e.getPosition());
 
-            if (action == Action::erase)
-                return eraseAt (e.getPosition());
+                case Action::pan:
+                    fit = fit && e.getDistanceFromDragStartX() == 0;
+                    scrollX = panStart.x - e.getDistanceFromDragStartX();
+                    scroll = panStart.y - e.getDistanceFromDragStartY();
+                    return updateScrollBars();
 
-            if (action == Action::none || held < 0 || held >= (int) getNotes().size())
+                case Action::select:
+                    marquee.end = e.getPosition();
+                    marquee.isActive = marquee.isActive || e.getDistanceFromDragStart() > 3;
+                    return selectInFrame();
+
+                case Action::paint:
+                {
+                    if (held < 0 || held >= (int) getNotes().size())
+                        return;
+
+                    const auto last = getNotes()[(size_t) held];
+                    const auto next = last.startBeat + juce::jmax (last.lengthBeats, snapButton.getStep());
+
+                    if (beat >= next && next + last.lengthBeats <= song::maxPatternBeats)
+                    {
+                        add (next, yToPitch (e.y));
+                        press (getNotes()[(size_t) held].pitch, last.velocity);
+                    }
+
+                    return;
+                }
+
+                case Action::move:
+                case Action::resize:    break;
+                case Action::done:
+                case Action::none:      return;
+            }
+
+            if (held < 0 || held >= (int) original.size())
                 return;
+
+            const auto from = original[(size_t) held];
+            const auto pitches = yToPitch (e.y) - from.pitch;
 
             change ([&, this] (auto& notes)
             {
-                auto& n = notes[(size_t) held];
+                notes = original;
 
-                if (action == Action::resize)
+                if (action == Action::move)
+                    return song::moveNotes (notes, moving, snapButton.round (from.startBeat + beat - grab, e.mods) - from.startBeat, pitches);
+
+                const auto end = from.startBeat + from.lengthBeats;
+                const auto longer = snapButton.round (end + beat - grab, e.mods) - end;
+
+                for (auto i : moving)
                 {
-                    n.lengthBeats = juce::jmax (0.0625, snap (beat - grab) - n.startBeat);
-                    lastLength = n.lengthBeats;
+                    auto& n = notes[(size_t) i];
+                    n.lengthBeats = juce::jlimit (song::shortestNote, song::maxPatternBeats - n.startBeat, juce::jmax (snapButton.get() > 0.0 && ! e.mods.isAltDown() ? juce::jmin (snapButton.get(), n.lengthBeats) : song::shortestNote,
+                                                                                                                      n.lengthBeats + longer));
                 }
-                else
-                {
-                    n.startBeat = juce::jlimit (0.0, juce::jmax (0.0, getPattern().lengthBeats - 0.0625), snap (beat - grab));
-                    n.pitch = yToPitch (e.y);
-                }
-            });
+
+                lastLength = notes[(size_t) held].lengthBeats;
+            }, lengthBefore);
 
             if (action == Action::move)
                 press (getNotes()[(size_t) held].pitch, getNotes()[(size_t) held].velocity);
         }
 
-        void mouseUp (const juce::MouseEvent&) override
+        void mouseUp (const juce::MouseEvent& e) override
         {
-            if (action != Action::none && action != Action::play)
+            if (action == Action::select && ! marquee.isActive)
+            {
+                // A click selects or releases one note.
+                if (const auto i = findNote (e.getPosition()); i < 0)
+                    selected.clear();
+                else if (isSelected (i))
+                    std::erase (selected, i);
+                else
+                    selected.insert (std::upper_bound (selected.begin(), selected.end(), i), i);
+            }
+
+            if (action != Action::none && action != Action::play && action != Action::pan && action != Action::select)
                 session.endGesture();
 
             action = Action::none;
+            marquee.isActive = false;
             press (-1);
+            repaint();
         }
 
-        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
         {
-            scroll -= w.deltaY * 220.0;
-            updateScrollBar();
+            if (e.mods.isCtrlDown())
+                return zoom (std::pow (1.6, (double) w.deltaY), e.x - getGrid().getX());
+
+            if (const auto i = findNote (e.getPosition()); e.mods.isAltDown() && i >= 0)
+            {
+                const auto notes = isSelected (i) ? selected : song::Indices { i };
+                return change ([&] (auto& list)
+                {
+                    for (auto k : notes)
+                        list[(size_t) k].velocity = juce::jlimit (1, 127, list[(size_t) k].velocity + (w.deltaY > 0.0f ? 5 : -5));
+                });
+            }
+
+            const bool sideways = e.mods.isShiftDown();
+            scrollX -= (sideways ? w.deltaY : w.deltaX) * 320.0;
+            scroll -= sideways ? 0.0 : w.deltaY * 220.0;
+            updateScrollBars();
+        }
+
+        bool handleKey (const juce::KeyPress& k) override
+        {
+            using juce::KeyPress;
+            const auto edit = [this] (auto&& f) { change (f); return true; };
+
+            if (tools.handleKey (k))                            return true;
+            if (isKey (k, KeyPress::pageUpKey))                 return zoom (1.25, getGrid().getWidth() / 2.0), true;
+            if (isKey (k, KeyPress::pageDownKey))               return zoom (0.8, getGrid().getWidth() / 2.0), true;
+            if (isKey (k, '1', shift))                          return zoom (200.0 / getBeatWidth(), getGrid().getWidth() / 2.0), true;
+            if (isKey (k, '2', shift))                          return zoom (80.0 / getBeatWidth(), getGrid().getWidth() / 2.0), true;
+            if (isKey (k, '3', shift))                          return zoom (30.0 / getBeatWidth(), getGrid().getWidth() / 2.0), true;
+            if (isKey (k, '4', shift) || isKey (k, '5', shift)) return fitPattern(), true;
+            if (isKey (k, 'v', ctrl))                           return paste(), true;
+
+            if (isKey (k, 'a', ctrl))
+            {
+                selected = getAll();
+                return repaint(), true;
+            }
+
+            // Without a selection the ones that make sense work on every note.
+            const auto notes = selected.empty() ? getAll() : selected;
+            const auto step = snapButton.getStep();
+
+            if (notes.empty())
+                return false;
+
+            if (isKey (k, 'q', shift) || isKey (k, 'q', ctrl))  return edit ([&] (auto& list) { song::quantiseNotes (list, notes, step); });
+            if (isKey (k, KeyPress::upKey, ctrl))               return edit ([&] (auto& list) { song::moveNotes (list, notes, 0.0, 12); });
+            if (isKey (k, KeyPress::downKey, ctrl))             return edit ([&] (auto& list) { song::moveNotes (list, notes, 0.0, -12); });
+            if (isKey (k, KeyPress::upKey, shift))              return edit ([&] (auto& list) { song::moveNotes (list, notes, 0.0, 1); });
+            if (isKey (k, KeyPress::downKey, shift))            return edit ([&] (auto& list) { song::moveNotes (list, notes, 0.0, -1); });
+            if (isKey (k, KeyPress::leftKey, shift))            return edit ([&] (auto& list) { song::moveNotes (list, notes, -step, 0); });
+            if (isKey (k, KeyPress::rightKey, shift))           return edit ([&] (auto& list) { song::moveNotes (list, notes, step, 0); });
+            if (isKey (k, 'b', ctrl))                           return clipboard = song::copyNotes (getNotes(), notes), paste(), true;
+
+            if (selected.empty())
+                return false;
+
+            if (isKey (k, 'd', ctrl))                           return selected.clear(), repaint(), true;
+            if (isKey (k, 'c', ctrl))                           return clipboard = song::copyNotes (getNotes(), selected), true;
+            if (isKey (k, KeyPress::deleteKey))                 return edit ([this] (auto& list) { song::removeNotes (list, std::exchange (selected, {})); });
+            if (isKey (k, 'g', ctrl))                           return edit ([this] (auto& list) { selected = song::glueNotes (list, selected); });
+            if (isKey (k, 'm', alt) || isKey (k, 'm', alt | shift))
+                return edit ([&] (auto& list) { for (auto i : selected) list[(size_t) i].mute = ! k.getModifiers().isShiftDown(); });
+            if (isKey (k, KeyPress::leftKey, alt))              return edit ([&] (auto& list) { song::moveNotes (list, selected, -1.0 / 32.0, 0); });
+            if (isKey (k, KeyPress::rightKey, alt))             return edit ([&] (auto& list) { song::moveNotes (list, selected, 1.0 / 32.0, 0); });
+
+            if (isKey (k, 'x', ctrl))
+            {
+                clipboard = song::copyNotes (getNotes(), selected);
+                return edit ([this] (auto& list) { song::removeNotes (list, std::exchange (selected, {})); });
+            }
+
+            return false;
         }
 
     private:
-        enum class Action { none, move, resize, erase, play };
+        enum class Action { none, move, resize, erase, play, select, mute, velocity, paint, pan, done };
 
         /** Sounds a key until the next one, or until -1. */
         void press (int pitch, int velocity = 100)
@@ -358,7 +587,18 @@ namespace
             g.fillRect (keysWidth - 1, rulerHeight, 1, getHeight());
         }
 
-        juce::Rectangle<int> getGrid() const        { return getLocalBounds().withTrimmedLeft (keysWidth).withTrimmedRight (12).withTrimmedTop (rulerHeight); }
+        int getVelocityHeight() const               { return getHeight() > 260 ? 64 : 0; }
+
+        juce::Rectangle<int> getGrid() const
+        {
+            return getLocalBounds().withTrimmedLeft (keysWidth).withTrimmedRight (barSize).withTrimmedTop (rulerHeight).withTrimmedBottom (barSize + getVelocityHeight());
+        }
+
+        juce::Rectangle<int> getVelocityLane() const
+        {
+            const auto grid = getGrid();
+            return { 0, grid.getBottom(), grid.getRight(), getVelocityHeight() };
+        }
         const song::Pattern& getPattern() const     { return session.getSong().patterns[(size_t) session.getPattern()]; }
 
         const std::vector<song::Note>& getNotes() const
@@ -368,9 +608,10 @@ namespace
             return it != getPattern().notesByChannel.end() ? it->second : none;
         }
 
-        double getBeatWidth() const                 { return juce::jmax (1, getGrid().getWidth() - 2) / getPattern().lengthBeats; }
-        double beatToX (double beat) const          { return getGrid().getX() + beat * getBeatWidth(); }
-        double xToBeat (int x) const                { return (x - getGrid().getX()) / getBeatWidth(); }
+        /** Until the user zooms, the whole pattern fits in the window. */
+        double getBeatWidth() const                 { return fit ? juce::jmax (1, getGrid().getWidth() - 2) / getPattern().lengthBeats : beatWidth; }
+        double beatToX (double beat) const          { return getGrid().getX() + beat * getBeatWidth() - scrollX; }
+        double xToBeat (int x) const                { return juce::jmax (0.0, (x - getGrid().getX() + scrollX) / getBeatWidth()); }
         int pitchToY (int pitch) const              { return rulerHeight + (highestPitch - pitch) * keyHeight - (int) scroll; }
         int yToPitch (int y) const                  { return juce::jlimit (lowestPitch, highestPitch, highestPitch - juce::roundToInt (std::floor ((y - rulerHeight + scroll) / keyHeight))); }
 
@@ -400,15 +641,176 @@ namespace
             return b.getWidth() > 12.0f && (float) x > b.getRight() - 6.0f;
         }
 
-        void change (const std::function<void (std::vector<song::Note>&)>& f)
+        /** Notes past the end make the pattern longer. While dragging it starts from the length it had, so that it can get shorter again. */
+        void change (const std::function<void (std::vector<song::Note>&)>& f, double lengthFrom = 0.0)
         {
-            session.change ([&, this] (song::Song& s) { f (s.patterns[(size_t) session.getPattern()].notesByChannel[session.getChannel()]); });
+            const juce::ScopedValueSetter<bool> own (ownChange, true);
+            session.change ([&, this] (song::Song& s)
+            {
+                auto& p = s.patterns[(size_t) session.getPattern()];
+                f (p.notesByChannel[session.getChannel()]);
+
+                if (p.notesByChannel[session.getChannel()].empty())
+                    p.notesByChannel.erase (session.getChannel());
+
+                if (lengthFrom > 0.0)
+                    p.lengthBeats = lengthFrom;
+
+                song::growToFit (p);
+            });
         }
 
         void eraseAt (juce::Point<int> at)
         {
             if (const auto i = findNote (at); i >= 0)
-                change ([i] (auto& notes) { notes.erase (notes.begin() + i); });
+                change ([i, this] (auto& notes) { notes.erase (notes.begin() + i); selected.clear(); });
+        }
+
+        song::Indices getAll() const
+        {
+            song::Indices all (getNotes().size());
+            std::iota (all.begin(), all.end(), 0);
+            return all;
+        }
+
+        bool isSelected (int note) const        { return std::binary_search (selected.begin(), selected.end(), note); }
+
+        void add (double beat, int pitch)
+        {
+            const song::Note n { juce::jmin (beat, song::maxPatternBeats - lastLength), lastLength, pitch, lastVelocity };
+            change ([&] (auto& notes) { notes.push_back (n); });
+            held = (int) getNotes().size() - 1;
+        }
+
+        void leaveCopies()
+        {
+            const auto copies = song::copyNotes (getNotes(), moving);
+            const auto first = (int) getNotes().size();
+            const auto heldAt = (int) (std::find (moving.begin(), moving.end(), held) - moving.begin());
+            change ([&] (auto& notes) { notes.insert (notes.end(), copies.begin(), copies.end()); });
+            std::iota (moving.begin(), moving.end(), first);
+            held = first + heldAt;
+
+            if (! selected.empty())
+                selected = moving;
+        }
+
+        void muteAt (juce::Point<int> at)
+        {
+            if (const auto i = findNote (at); i >= 0 && getNotes()[(size_t) i].mute != muteTo)
+                change ([&, this] (auto& notes)
+                {
+                    for (auto k : isSelected (i) ? selected : song::Indices { i })
+                        notes[(size_t) k].mute = muteTo;
+                });
+        }
+
+        void selectInFrame()
+        {
+            selected = selectedBefore;
+
+            if (marquee.isActive)
+                for (int i = 0; i < (int) getNotes().size(); ++i)
+                    if (! isSelected (i) && getBounds (getNotes()[(size_t) i]).getSmallestIntegerContainer().intersects (marquee.get()))
+                        selected.insert (std::upper_bound (selected.begin(), selected.end(), i), i);
+
+            repaint();
+        }
+
+        void paste()
+        {
+            if (! clipboard.empty())
+                change ([this] (auto& notes) { selected = song::pasteNotes (notes, clipboard); });
+        }
+
+        //==============================================================================
+        /** Sets the notes that the mouse passed between two positions. Selected notes come first if there are any. */
+        void dragVelocity (juce::Point<int> from, juce::Point<int> to)
+        {
+            lastMouse = to;
+            const auto lane = getVelocityLane().reduced (0, 6);
+            const auto left = juce::jmin (from.x, to.x) - 4, right = juce::jmax (from.x, to.x) + 4;
+
+            change ([&, this] (auto& notes)
+            {
+                for (int i = 0; i < (int) notes.size(); ++i)
+                {
+                    const auto x = juce::roundToInt (beatToX (notes[(size_t) i].startBeat));
+
+                    if (x < left || x > right || (! selected.empty() && ! isSelected (i)))
+                        continue;
+
+                    // In a fast drag each note gets the height the mouse had above it.
+                    const auto t = from.x == to.x ? 1.0 : juce::jlimit (0.0, 1.0, (double) (x - from.x) / (to.x - from.x));
+                    const auto y = from.y + t * (to.y - from.y);
+                    notes[(size_t) i].velocity = juce::jlimit (1, 127, juce::roundToInt ((lane.getBottom() - y) / lane.getHeight() * 127.0));
+                    lastVelocity = notes[(size_t) i].velocity;
+                }
+            });
+        }
+
+        void drawVelocities (juce::Graphics& g)
+        {
+            const auto lane = getVelocityLane();
+
+            if (lane.isEmpty())
+                return;
+
+            juce::Graphics::ScopedSaveState state (g);
+            g.reduceClipRegion (lane);
+            g.setColour (theme::wellFill);
+            g.fillRect (lane);
+            g.setColour (theme::satinBottom);
+            g.fillRect (lane.withWidth (keysWidth));
+            g.setColour (theme::textDim);
+            g.setFont (theme::font (12.0f));
+            g.drawText ("Velocity", lane.withWidth (keysWidth - 8), juce::Justification::centredRight, false);
+            g.reduceClipRegion (lane.withLeft (keysWidth));
+            drawGridLines (g, lane.withLeft (keysWidth));
+
+            const auto area = lane.reduced (0, 6);
+            const auto& tone = theme::tone (getPattern().colour);
+
+            for (int i = 0; i < (int) getNotes().size(); ++i)
+            {
+                const auto& n = getNotes()[(size_t) i];
+                const auto x = (float) juce::roundToInt (beatToX (n.startBeat)) + 1.0f;
+                const auto y = (float) area.getBottom() - (float) area.getHeight() * (float) n.velocity / 127.0f;
+                g.setColour (isSelected (i) ? theme::accent() : tone.noteHigh.withAlpha (n.mute ? 0.4f : 1.0f));
+                g.fillRect (x, y, 2.0f, (float) lane.getBottom() - y);
+                g.fillEllipse (x - 2.0f, y - 3.0f, 6.0f, 6.0f);
+            }
+
+            g.setColour (theme::wellEdge);
+            g.fillRect (lane.withHeight (1));
+        }
+
+        void drawGridLines (juce::Graphics& g, juce::Rectangle<int> area) const
+        {
+            const auto step = getBeatWidth() > 24.0 ? 1 : getBeatWidth() > 7.0 ? 4 : 16;
+
+            for (int i = (int) (xToBeat (area.getX()) * 4.0) / step * step; beatToX (i * 0.25) < area.getRight(); i += step)
+            {
+                g.setColour (juce::Colour (i % 16 == 0 ? 0xff46474c : i % 4 == 0 ? 0xff2c2d30 : 0xff1c1d1f));
+                g.fillRect (juce::roundToInt (beatToX (i * 0.25)), area.getY(), 1, area.getHeight());
+            }
+        }
+
+        //==============================================================================
+        void zoom (double factor, double around)
+        {
+            const auto beat = (around + scrollX) / getBeatWidth();
+            beatWidth = juce::jlimit (4.0, 600.0, getBeatWidth() * factor);
+            fit = false;
+            scrollX = beat * beatWidth - around;
+            updateScrollBars();
+        }
+
+        void fitPattern()
+        {
+            fit = true;
+            scrollX = 0.0;
+            updateScrollBars();
         }
 
         void centreOnNotes()
@@ -423,18 +825,25 @@ namespace
             needsCentring = false;
         }
 
-        void updateScrollBar()
+        void updateScrollBars()
         {
             const auto tall = (double) (highestPitch - lowestPitch + 1) * keyHeight, view = (double) juce::jmax (1, getGrid().getHeight());
             scroll = juce::jlimit (0.0, juce::jmax (0.0, tall - view), scroll);
             vertical.setRangeLimits (0.0, tall, juce::dontSendNotification);
             vertical.setCurrentRange (scroll, view, juce::dontSendNotification);
+
+            // With some room after the end to draw in.
+            const auto across = (double) juce::jmax (1, getGrid().getWidth());
+            const auto wide = fit ? across : (getPattern().lengthBeats + 16.0) * getBeatWidth();
+            scrollX = juce::jlimit (0.0, juce::jmax (0.0, wide - across), scrollX);
+            horizontal.setRangeLimits (0.0, juce::jmax (wide, across), juce::dontSendNotification);
+            horizontal.setCurrentRange (scrollX, across, juce::dontSendNotification);
             repaint();
         }
 
-        void scrollBarMoved (juce::ScrollBar*, double start) override
+        void scrollBarMoved (juce::ScrollBar* bar, double start) override
         {
-            scroll = start;
+            (bar == &vertical ? scroll : scrollX) = start;
             repaint();
         }
 
@@ -449,13 +858,25 @@ namespace
             menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (channel).withDeletionCheck (*this));
         }
 
-        void songChanged() override             { update(); }
+        void songChanged() override
+        {
+            // Someone else changed the notes, for example with undo, so the numbers of the selected ones mean nothing.
+            if (! ownChange && knownNotes != getNotes())
+                selected.clear();
+
+            knownNotes = getNotes();
+            updateScrollBars();
+            update();
+        }
 
         void selectionChanged() override
         {
             if (const std::pair now { session.getPattern(), session.getChannel() }; std::exchange (shown, now) != now)
             {
                 needsCentring = true;
+                selected.clear();
+                knownNotes = getNotes();
+                fitPattern();
                 resized();
             }
 
@@ -496,19 +917,39 @@ namespace
 
         struct Toolbar : public juce::Component
         {
-            explicit Toolbar (KeyButton& b) : button (b)        { setInterceptsMouseClicks (false, true); }
-            void resized() override     { button.setBounds (getLocalBounds().withWidth (juce::jmin (getWidth(), button.getIdealWidth())).withSizeKeepingCentre (juce::jmin (getWidth(), button.getIdealWidth()), 28)); }
-            KeyButton& button;
+            explicit Toolbar (NotesPanel& p) : owner (p)        { setInterceptsMouseClicks (false, true); }
+
+            void resized() override
+            {
+                auto r = getLocalBounds().withSizeKeepingCentre (getWidth(), 28);
+                owner.channel.setBounds (r.removeFromLeft (juce::jmin (r.getWidth(), owner.channel.getIdealWidth())));
+                const auto snapWidth = owner.snapButton.getIdealWidth(), toolsWidth = owner.tools.getIdealWidth();
+                owner.snapButton.setVisible (r.getWidth() > snapWidth + 8);
+                owner.snapButton.setBounds (r.removeFromRight (snapWidth));
+                owner.tools.setVisible (r.getWidth() > toolsWidth + 16);
+                owner.tools.setBounds (r.withTrimmedLeft (10).withWidth (toolsWidth));
+            }
+
+            NotesPanel& owner;
         };
 
         Session& session;
-        juce::ScrollBar vertical { true };
+        juce::ScrollBar vertical { true }, horizontal { false };
         KeyButton channel { juce::String(), KeyButton::Style::flat };
-        Toolbar toolbar { channel };
+        ToolButtons tools { Tool::draw, Tool::paint, Tool::remove, Tool::mute, Tool::slice, Tool::select };
+        SnapButton snapButton { 0.25 };
+        Toolbar toolbar { *this };
         Action action = Action::none;
         int held = -1, playheadX = -10, pressedKey = -1;
         std::bitset<128> sounding;
-        double scroll = 0.0, grab = 0.0, lastLength = 1.0;
+        double scroll = 0.0, scrollX = 0.0, beatWidth = 80.0, grab = 0.0, lastLength = 1.0, lengthBefore = 4.0;
+        int lastVelocity = 100;
+        bool fit = true, muteTo = true, ownChange = false;
+        Marquee marquee;
+        song::Indices selected, selectedBefore, moving;
+        std::vector<song::Note> original, clipboard, knownNotes;
+        juce::Point<double> panStart;
+        juce::Point<int> lastMouse;
         bool needsCentring = true;
         std::pair<int, int> shown { -1, -1 };
     };

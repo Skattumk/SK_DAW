@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
-#include "Controls.h"
+#include "Actions.h"
 
 namespace ui
 {
@@ -31,36 +31,65 @@ namespace ui
         void paint (juce::Graphics& g) override
         {
             const auto& pattern = session.getSong().patterns[(size_t) session.getPattern()];
-            theme::drawWell (g, getLocalBounds().toFloat(), 4.0f);
+            // A key, so that it shows that it can be clicked.
+            theme::drawKey (g, getLocalBounds().toFloat().reduced (0.5f), 4.0f, isOver ? theme::KeyLook::hover : theme::KeyLook::up);
             g.setColour (theme::tone (pattern.colour).chip);
             g.fillRoundedRectangle (30.0f, (float) getHeight() / 2.0f - 7.0f, 3.0f, 14.0f, 1.0f);
             g.setColour (theme::text);
             g.setFont (theme::font (13.0f, true));
-            g.drawText (juce::String::fromUTF8 (pattern.name.c_str()), getLocalBounds().withTrimmedLeft (40).withTrimmedRight (26), juce::Justification::centredLeft);
+            g.drawText (juce::String::fromUTF8 (pattern.name.c_str()), getLocalBounds().withTrimmedLeft (40).withTrimmedRight (44), juce::Justification::centredLeft);
+            theme::drawIcon (g, theme::Icon::down, juce::Rectangle<float> (14.0f, 14.0f).withCentre ({ (float) getWidth() - 35.0f, (float) getHeight() / 2.0f }), theme::textDim);
         }
 
         void mouseDown (const juce::MouseEvent&) override
         {
-            juce::PopupMenu menu;
+            juce::PopupMenu menu, colours, lengths;
+            const auto& patterns = session.getSong().patterns;
+            const auto pattern = session.getPattern();
 
-            for (int i = 0; i < (int) session.getSong().patterns.size(); ++i)
-                menu.addItem (juce::String::fromUTF8 (session.getSong().patterns[(size_t) i].name.c_str()), true, i == session.getPattern(),
-                              [this, i] { session.selectPattern (i); });
+            for (int i = 0; i < (int) patterns.size(); ++i)
+            {
+                juce::PopupMenu::Item item (juce::String::fromUTF8 (patterns[(size_t) i].name.c_str()));
+                item.isTicked = i == pattern;
+                item.colour = theme::tone (patterns[(size_t) i].colour).chip;
+                item.action = [this, i] { session.selectPattern (i); };
+                menu.addItem (std::move (item));
+            }
+
+            for (int i = 0; i < theme::getNumTones(); ++i)
+            {
+                juce::PopupMenu::Item item ("Farge " + juce::String (i + 1));
+                item.isTicked = patterns[(size_t) pattern].colour % theme::getNumTones() == i;
+                item.colour = theme::tone (i).chip;
+                item.action = [this, i, pattern] { session.change ([=] (song::Song& s) { s.patterns[(size_t) pattern].colour = i; }); };
+                colours.addItem (std::move (item));
+            }
+
+            for (auto bars : { 1, 2, 4, 8, 16 })
+                lengths.addItem (juce::String (bars) + (bars == 1 ? " takt" : " takter"), true, patterns[(size_t) pattern].lengthBeats == bars * song::beatsPerBar,
+                                 [this, bars, pattern] { session.change ([=] (song::Song& s) { song::setLength (s.patterns[(size_t) pattern], bars * song::beatsPerBar); }); });
+
+            const auto add = [&menu] (const juce::String& name, const char* key, std::function<void()> f)
+            {
+                juce::PopupMenu::Item item (name);
+                item.shortcutKeyDescription = key;
+                item.action = std::move (f);
+                menu.addItem (std::move (item));
+            };
 
             menu.addSeparator();
-            menu.addItem ("Nytt pattern", [this] { addPattern (session); });
-            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (*this).withDeletionCheck (*this));
+            add ("Nytt pattern", "Ctrl+F4", [this] { actions::goToEmptyPattern (session, actions::Pattern::nextEmpty); });
+            add (theme::utf8 ("Gi nytt navn …"), "F2", [this] { actions::renamePattern (session, this); });
+            add ("Klon", "Ctrl+Shift+C", [this] { actions::clonePattern (session); });
+            menu.addSubMenu ("Lengde", lengths);
+            menu.addSubMenu ("Farge", colours);
+            menu.addSeparator();
+            add ("Slett", "Ctrl+Shift+Del", [this] { actions::removePattern (session); });
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (*this).withMinimumWidth (220).withDeletionCheck (*this));
         }
 
-        static void addPattern (Session& session)
-        {
-            session.change ([] (song::Song& s)
-            {
-                const auto number = (int) s.patterns.size() + 1;
-                s.patterns.push_back ({ "Pattern " + std::to_string (number), 4.0, {}, number - 1 });
-            });
-            session.selectPattern ((int) session.getSong().patterns.size() - 1);
-        }
+        void mouseEnter (const juce::MouseEvent&) override      { isOver = true; repaint(); }
+        void mouseExit (const juce::MouseEvent&) override       { isOver = false; repaint(); }
 
     private:
         void songChanged() override             { repaint(); }
@@ -73,6 +102,7 @@ namespace ui
         }
 
         Session& session;
+        bool isOver = false;
         KeyButton previous { theme::Icon::left, "Forrige pattern" }, next { theme::Icon::right, "Neste pattern" };
     };
 }

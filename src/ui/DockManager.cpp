@@ -141,13 +141,14 @@ public:
             const auto tab = getTabBounds (i);
             const bool front = i == active;
             g.setFont (theme::font (14.0f, true));
-            g.setColour (front ? theme::text : i == hovered ? theme::textSoft : theme::textDim);
+            const bool active = front && panels[(size_t) i] == manager.getActiveId();
+            g.setColour (active ? juce::Colours::white : front ? theme::textSoft : i == hovered ? theme::textSoft : theme::textDim);
             g.drawText (manager.getName (panels[(size_t) i]), tab, juce::Justification::centred, false);
 
             // One panel is a title. Several are tabs, and the one in front is marked.
             if (front && panels.size() > 1)
             {
-                g.setColour (theme::accent());
+                g.setColour (active ? theme::accent() : theme::textDim);
                 g.fillRect (tab.reduced (8, 0).withTop (headerHeight - 2).withHeight (2));
             }
         }
@@ -653,10 +654,12 @@ private:
 DockManager::DockManager (std::vector<PanelType> t)
     : types (std::move (t)), mainArea (std::make_unique<DockArea> (*this, 0))
 {
+    juce::Desktop::getInstance().addGlobalMouseListener (this);
 }
 
 DockManager::~DockManager()
 {
+    juce::Desktop::getInstance().removeGlobalMouseListener (this);
     cancelPendingUpdate();
     drag = nullptr;
     floating.clear();
@@ -753,6 +756,7 @@ void DockManager::show (const std::string& id)
         maximised = layout.isOpen (id) && layout.findGroup (id) == layout.findGroup (maximised) ? id : std::string();
 
     layout.show (id, getType (id).home);
+    activate (id);
     changed();
 
     if (auto it = floating.find (layout.getWindowOf (id)); it != floating.end())
@@ -849,6 +853,35 @@ void DockManager::windowMoved (int windowId, juce::Rectangle<int> bounds)
 
     if (onLayoutChange != nullptr)
         onLayoutChange();
+}
+
+void DockManager::mouseDown (const juce::MouseEvent& e)
+{
+    for (auto* c = e.eventComponent; c != nullptr; c = c->getParentComponent())
+        if (auto* group = dynamic_cast<GroupView*> (c))
+            return activate (group->getActivePanel());
+}
+
+void DockManager::activate (const std::string& id)
+{
+    if (std::exchange (activePanel, id) != id)
+        repaintEverything();
+}
+
+Panel* DockManager::getActivePanel()
+{
+    const auto* group = layout.findGroup (activePanel);
+    return group != nullptr && group->panels[(size_t) group->active] == activePanel ? &getPanel (activePanel) : nullptr;
+}
+
+void DockManager::activateNext()
+{
+    const auto ids = getPanelIds();
+    const auto now = std::find (ids.begin(), ids.end(), activePanel) - ids.begin();
+
+    for (size_t i = 1; i <= ids.size(); ++i)
+        if (const auto& id = ids[((size_t) now + i) % ids.size()]; layout.isOpen (id))
+            return show (id);
 }
 
 void DockManager::repaintEverything()

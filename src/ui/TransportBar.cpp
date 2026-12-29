@@ -61,9 +61,22 @@ void TransportBar::addMenu (const juce::String& name, std::function<juce::PopupM
 {
     auto button = std::make_unique<KeyButton> (name, KeyButton::Style::flat);
     auto* b = button.get();
-    b->onClick = [b, build = std::move (build)] { build().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (*b)); };
+    builders.emplace_back (name, build);
+    b->onClick = [b, build = std::move (build)] { build().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (*b).withDeletionCheck (*b)); };
     addAndMakeVisible (*b);
     menus.push_back (std::move (button));
+
+    // All of them in one, for a narrow window.
+    allMenus.onClick = [this]
+    {
+        juce::PopupMenu all;
+
+        for (auto& m : builders)
+            all.addSubMenu (m.first, m.second());
+
+        all.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (allMenus).withDeletionCheck (*this));
+    };
+    addChildComponent (allMenus);
     resized();
 }
 
@@ -74,10 +87,22 @@ void TransportBar::resized()
     int menuWidth = 0;
 
     for (auto& m : menus)
+        menuWidth += m->getIdealWidth();
+
+    // Centred controls need as much room to the left as to the right.
+    const bool showAll = getWidth() >= 2 * menuWidth + 620;
+    allMenus.setVisible (! showAll && ! menus.empty());
+
+    for (auto& m : menus)
     {
-        m->setBounds (middle (r.removeFromLeft (m->getIdealWidth()), 28));
-        menuWidth += m->getWidth();
+        m->setVisible (showAll);
+
+        if (showAll)
+            m->setBounds (middle (r.removeFromLeft (m->getIdealWidth()), 28));
     }
+
+    if (allMenus.isVisible())
+        allMenus.setBounds (middle (r.removeFromLeft (allMenus.getIdealWidth()), 28));
 
     master.setBounds (middle (r.removeFromRight (46), 46));
     showCpu = getWidth() >= 940;

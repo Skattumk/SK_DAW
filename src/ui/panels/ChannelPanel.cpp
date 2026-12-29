@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#include "ui/Actions.h"
+#include "ui/EditTools.h"
 #include "ui/Panels.h"
 #include "ui/PatternChooser.h"
 
@@ -6,7 +8,7 @@ namespace ui
 {
 namespace
 {
-    constexpr int rowHeight = 40, nameWidth = 92, knobWidth = 36, insertWidth = 38, footer = 14, top = 20;
+    constexpr int rowHeight = 36, nameWidth = 104, knobWidth = 34, insertWidth = 40, footer = 44, top = 20;
 
     bool isStep (const song::Note& n)
     {
@@ -15,11 +17,22 @@ namespace
     }
 
     class Rows : public juce::Component,
+                 public juce::DragAndDropTarget,
+                 public juce::FileDragAndDropTarget,
                  private Session::Listener
     {
     public:
-        Rows (Session& s, std::function<void()> open) : session (s), openNotes (std::move (open))
+        Rows (Session& s, PluginWindows& w, std::function<void()> open, std::function<void()> search)
+            : session (s), windows (w), openNotes (std::move (open)), searchPlugins (std::move (search))
         {
+            addAndMakeVisible (addButton);
+            addButton.icon = theme::Icon::plus;
+            addButton.onClick = [this]
+            {
+                createMenu ([this] (const std::string& sound, const juce::String& name) { actions::addChannel (session, sound, name); },
+                            [this] (const juce::PluginDescription& d) { addPlugin (d); })
+                    .showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addButton).withDeletionCheck (*this));
+            };
             session.addListener (this);
             songChanged();
         }
@@ -41,8 +54,8 @@ namespace
             {
                 pans[i]->setVisible (showKnobs);
                 volumes[i]->setVisible (showKnobs);
-                pans[i]->setBounds (area.getX(), getRowY ((int) i) + 5, 30, 30);
-                volumes[i]->setBounds (area.getX() + knobWidth, getRowY ((int) i) + 5, 30, 30);
+                pans[i]->setBounds (area.getX(), getRowY ((int) i) + 3, 30, 30);
+                volumes[i]->setBounds (area.getX() + knobWidth, getRowY ((int) i) + 3, 30, 30);
             }
 
             if (showKnobs)
@@ -51,7 +64,8 @@ namespace
             area.removeFromRight (insertWidth);
             steps = area;
             const auto groups = juce::jmax (1, getNumSteps() / 4);
-            stepWidth = juce::jlimit (8.0f, 34.0f, (float) (steps.getWidth() - (groups - 1) * groupGap) / (float) getNumSteps());
+            stepWidth = juce::jlimit (8.0f, 30.0f, (float) (steps.getWidth() - (groups - 1) * groupGap) / (float) getNumSteps());
+            addButton.setBounds (10, getRowY ((int) pans.size()) + 12, juce::jmin (getWidth() - 20, addButton.getIdealWidth()), 26);
         }
 
         void paint (juce::Graphics& g) override
@@ -80,6 +94,12 @@ namespace
                 if (clip.intersects (juce::Rectangle<int> (0, getRowY (i), getWidth(), rowHeight)))
                     drawRow (g, i, song.channels[(size_t) i]);
 
+            if (dropLine >= 0 || dropRow == (int) song.channels.size())
+            {
+                g.setColour (theme::accent());
+                g.fillRect (4, getRowY (dropLine >= 0 ? dropLine : dropRow) - 1, getWidth() - 8, 2);
+            }
+
             for (int i = 0; i < getNumSteps(); ++i)
             {
                 g.setColour (i == playingStep ? theme::accent() : juce::Colour (i % 4 == 0 ? 0xff5c5d62 : 0xff3a3b3f));
@@ -87,9 +107,26 @@ namespace
             }
         }
 
+        void mouseMove (const juce::MouseEvent& e) override     { setHovered (getRowAt (e.y)); }
+        void mouseExit (const juce::MouseEvent&) override       { setHovered (-1); }
+
+        void mouseDoubleClick (const juce::MouseEvent& e) override
+        {
+            const auto row = getRowAt (e.y);
+
+            if (row < 0 || e.x < 34 || e.x >= 14 + nameWidth || e.mods.isPopupMenu())
+                return;
+
+            if (const auto& instrument = session.getSong().channels[(size_t) row].instrument)
+                windows.show (instrument->id);
+            else
+                openNotes();
+        }
+
         void mouseDown (const juce::MouseEvent& e) override
         {
             const auto row = getRowAt (e.y);
+            namePressed = -1;
 
             if (row < 0)
                 return;
@@ -99,11 +136,27 @@ namespace
             if (e.x < 14 + nameWidth)
             {
                 if (e.x < 34)
-                    session.change ([row] (song::Song& s) { s.channels[(size_t) row].mute = ! s.channels[(size_t) row].mute; });
-                else
-                    session.preview (session.getSong().channels[(size_t) row].sound);
+                {
+                    const bool solo = e.mods.isPopupMenu() || e.mods.isCtrlDown();
+                    return session.change ([row, solo] (song::Song& s)
+                    {
+                        auto& c = s.channels[(size_t) row];
 
-                return;
+                        if (solo)
+                            c.solo = ! c.solo;
+                        else
+                            c.mute = ! c.mute;
+                    });
+                }
+
+                if (e.mods.isPopupMenu())
+                    return showChannelMenu();
+
+                namePressed = row;
+                dropLine = -1;
+
+                // A key is held down, so that long sounds stop when the mouse is let go.
+                return session.playNote (row, 60);
             }
 
             if (e.x > getWidth() - 14 - insertWidth)
@@ -135,6 +188,13 @@ namespace
 
         void mouseDrag (const juce::MouseEvent& e) override
         {
+            // A name that is dragged up or down takes the channel along.
+            if (namePressed >= 0 && (dropLine >= 0 || std::abs (e.getDistanceFromDragStartY()) > 8))
+            {
+                dropLine = juce::jlimit (0, (int) session.getSong().channels.size(), (e.y - top + rowHeight / 2) / rowHeight);
+                return repaint();
+            }
+
             if (dragRow < 0)
                 return;
 
@@ -151,6 +211,92 @@ namespace
                 session.endGesture();
 
             dragRow = velocityStep = -1;
+
+            if (const auto row = std::exchange (namePressed, -1); row >= 0)
+            {
+                session.stopNote();
+
+                if (const auto line = std::exchange (dropLine, -1); line >= 0 && line != row && line != row + 1)
+                    actions::moveChannel (session, row, line > row ? line - 1 : line);
+
+                repaint();
+            }
+        }
+
+        //==============================================================================
+        // Sounds from the library or from Explorer. On a row they replace its sound, below the rows they get a new channel.
+        bool isInterestedInDragSource (const SourceDetails& d) override       { return d.description.toString().startsWith ("sound:") || d.description.toString().startsWith ("instrument:"); }
+        void itemDragMove (const SourceDetails& d) override                 { setDropRow (d.localPosition.y); }
+        void itemDragEnter (const SourceDetails& d) override                { setDropRow (d.localPosition.y); }
+        void itemDragExit (const SourceDetails&) override                   { setDropRow (-1000); }
+
+        void itemDropped (const SourceDetails& d) override
+        {
+            const auto text = d.description.toString();
+            const auto row = getRowAt (d.localPosition.y);
+            setDropRow (-1000);
+
+            if (text.startsWith ("sound:"))
+                return dropSound (row, text.fromFirstOccurrenceOf (":", false, false).upToFirstOccurrenceOf ("\n", false, false), text.fromFirstOccurrenceOf ("\n", false, false));
+
+            for (auto& plugin : session.getPluginLibrary().getInstruments())
+                if (plugin.createIdentifierString() == text.fromFirstOccurrenceOf (":", false, false))
+                    return row < 0 ? addPlugin (plugin) : actions::replaceSound (session, row, plugin);
+        }
+
+        bool isInterestedInFileDrag (const juce::StringArray& files) override   { return std::any_of (files.begin(), files.end(), isSoundFile); }
+        void fileDragMove (const juce::StringArray&, int, int y) override       { setDropRow (y); }
+        void fileDragExit (const juce::StringArray&) override                   { setDropRow (-1000); }
+
+        void filesDropped (const juce::StringArray& files, int, int y) override
+        {
+            auto row = getRowAt (y);
+            setDropRow (-1000);
+
+            for (auto& f : files)
+                if (isSoundFile (f))
+                {
+                    dropSound (row, f, juce::File (f).getFileNameWithoutExtension());
+                    row = -1;       // one replaces, the rest are new
+                }
+        }
+
+        //==============================================================================
+        bool handleKey (const juce::KeyPress& k)
+        {
+            using juce::KeyPress;
+            const auto channel = session.getChannel(), pattern = session.getPattern();
+            const auto rotate = [&] (int by)
+            {
+                session.change ([&] (song::Song& s) { song::rotateSteps (s.patterns[(size_t) pattern], channel, by); });
+                return true;
+            };
+
+            if (isKey (k, KeyPress::upKey))                     return session.selectChannel (channel - 1), true;
+            if (isKey (k, KeyPress::downKey))                   return session.selectChannel (channel + 1), true;
+            if (isKey (k, KeyPress::upKey, alt))                return actions::moveChannel (session, channel, channel - 1), true;
+            if (isKey (k, KeyPress::downKey, alt))              return actions::moveChannel (session, channel, channel + 1), true;
+            if (isKey (k, 'c', alt))                            return actions::cloneChannel (session), true;
+            if (isKey (k, KeyPress::deleteKey, alt))            return actions::removeChannel (session), true;
+            if (isKey (k, KeyPress::leftKey, ctrl | shift))     return rotate (-1);
+            if (isKey (k, KeyPress::rightKey, ctrl | shift))    return rotate (1);
+            if (isKey (k, 'c', ctrl))                           return copySteps(), true;
+            if (isKey (k, 'x', ctrl))                           return copySteps(), setNotes ({}), true;
+            if (isKey (k, 'v', ctrl))                           return clipboard ? (setNotes (*clipboard), true) : true;
+            if (isKey (k, KeyPress::deleteKey))                 return setNotes ({}), true;
+
+            // 1 to 9 and 0 are the first ten channels.
+            for (int i = 0; i < 10 && i < (int) session.getSong().channels.size(); ++i)
+                for (auto key : { '0' + (i + 1) % 10, KeyPress::numberPad0 + (i + 1) % 10 })
+                {
+                    if (isKey (k, key))
+                        return session.change ([i] (song::Song& s) { s.channels[(size_t) i].mute = ! s.channels[(size_t) i].mute; }), true;
+
+                    if (isKey (k, key, ctrl))
+                        return session.change ([i] (song::Song& s) { s.channels[(size_t) i].solo = ! s.channels[(size_t) i].solo; }), true;
+                }
+
+            return false;
         }
 
     private:
@@ -168,7 +314,7 @@ namespace
 
         juce::Rectangle<float> getStepBounds (int row, int step) const
         {
-            return { (float) steps.getX() + (float) step * stepWidth + (float) (step / 4 * groupGap), (float) getRowY (row) + 4.0f, stepWidth, 32.0f };
+            return { (float) steps.getX() + (float) step * stepWidth + (float) (step / 4 * groupGap), (float) getRowY (row) + 4.0f, stepWidth, 28.0f };
         }
 
         int getStepAt (int x) const
@@ -230,6 +376,109 @@ namespace
             });
         }
 
+        juce::PopupMenu createMenu (actions::ChooseSound sound, actions::ChoosePlugin plugin)
+        {
+            return actions::createSoundMenu (session, std::move (sound), std::move (plugin), searchPlugins);
+        }
+
+        /** A new plugin opens at once, because it makes no sound of its own before a preset is chosen in many of them. */
+        void addPlugin (const juce::PluginDescription& d)
+        {
+            actions::addChannel (session, d);
+
+            if (const auto& instrument = session.getSong().channels.back().instrument)
+                windows.show (instrument->id);
+        }
+
+        static bool isSoundFile (const juce::String& path)      { return juce::File (path).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"); }
+
+        void dropSound (int row, const juce::String& sound, const juce::String& name)
+        {
+            if (row < 0)
+                actions::addChannel (session, sound.toStdString(), name);
+            else
+                actions::replaceSound (session, row, sound.toStdString(), name);
+        }
+
+        void setDropRow (int y)
+        {
+            const auto row = y < -100 ? -1 : getRowAt (y) >= 0 ? getRowAt (y) : (int) session.getSong().channels.size();
+
+            if (std::exchange (dropRow, row) != row)
+                repaint();
+        }
+
+        void setHovered (int row)
+        {
+            if (std::exchange (hoveredRow, row) != row)
+                repaint();
+        }
+
+        void copySteps()
+        {
+            const auto* notes = getNotes (session.getChannel());
+            clipboard = notes != nullptr ? *notes : std::vector<song::Note>();
+        }
+
+        void setNotes (const std::vector<song::Note>& notes)
+        {
+            session.change ([&, this] (song::Song& s)
+            {
+                auto& p = s.patterns[(size_t) session.getPattern()];
+
+                if (notes.empty())
+                    p.notesByChannel.erase (session.getChannel());
+                else
+                    p.notesByChannel[session.getChannel()] = notes;
+
+                song::growToFit (p);
+            });
+        }
+
+        void showChannelMenu()
+        {
+            const auto row = session.getChannel();
+            const auto& c = session.getSong().channels[(size_t) row];
+            juce::PopupMenu menu, fill;
+
+            const auto add = [&menu] (const juce::String& name, const char* key, bool enabled, std::function<void()> f)
+            {
+                juce::PopupMenu::Item item (name);
+                item.shortcutKeyDescription = key;
+                item.isEnabled = enabled;
+                item.action = std::move (f);
+                menu.addItem (std::move (item));
+            };
+
+            if (c.instrument)
+                add (theme::utf8 ("Åpne pluginen"), "", true, [this, id = c.instrument->id] { windows.show (id); });
+
+            add (theme::utf8 ("Åpne noter"), "F7", true, openNotes);
+            menu.addSubMenu ("Bytt lyd", createMenu ([this, row] (const std::string& sound, const juce::String& name) { actions::replaceSound (session, row, sound, name); },
+                                                    [this, row] (const juce::PluginDescription& d)
+                                                    {
+                                                        actions::replaceSound (session, row, d);
+
+                                                        if (const auto& instrument = session.getSong().channels[(size_t) row].instrument)
+                                                            windows.show (instrument->id);
+                                                    }));
+            add (theme::utf8 ("Gi nytt navn …"), "", true, [this, row] { actions::renameChannel (session, row, this); });
+            menu.addSeparator();
+
+            for (auto every : { 2, 4, 8 })
+                fill.addItem ("Hvert " + juce::String (every) + ". steg", [this, every] { actions::fillSteps (session, every); });
+
+            menu.addSubMenu ("Fyll steps", fill);
+            add ("Kopier steps", "Ctrl+C", getNotes (row) != nullptr, [this] { copySteps(); });
+            add ("Lim inn steps", "Ctrl+V", clipboard.has_value(), [this] { setNotes (*clipboard); });
+            menu.addSeparator();
+            add ("Klon", "Alt+C", true, [this] { actions::cloneChannel (session); });
+            add ("Flytt opp", "Alt+Opp", row > 0, [this, row] { actions::moveChannel (session, row, row - 1); });
+            add ("Flytt ned", "Alt+Ned", row + 1 < (int) session.getSong().channels.size(), [this, row] { actions::moveChannel (session, row, row + 1); });
+            add ("Slett", "Alt+Del", session.getSong().channels.size() > 1, [this] { actions::removeChannel (session); });
+            menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
+        }
+
         void chooseInsert (int row)
         {
             juce::PopupMenu menu;
@@ -240,31 +489,52 @@ namespace
                               song.channels[(size_t) row].insert == i,
                               [this, row, i] { session.change ([row, i] (song::Song& s) { s.channels[(size_t) row].insert = i; }); });
 
+            menu.addSeparator();
+            menu.addItem ("Nytt mixer-spor", [this, row]
+            {
+                session.change ([row] (song::Song& s)
+                {
+                    s.inserts.push_back ({ s.channels[(size_t) row].name });
+                    s.channels[(size_t) row].insert = (int) s.inserts.size() - 1;
+                });
+            });
             menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
         }
 
         void drawRow (juce::Graphics& g, int row, const song::Channel& channel)
         {
             const auto y = getRowY (row);
-            const bool selected = row == session.getChannel();
+            const bool selected = row == session.getChannel(), heard = song::isHeard (session.getSong().channels, row);
 
-            if (selected)
+            if (selected || row == hoveredRow || row == dropRow)
             {
-                g.setColour (juce::Colours::white.withAlpha (0.035f));
+                g.setColour (row == dropRow ? theme::accent().withAlpha (0.18f) : juce::Colours::white.withAlpha (selected ? 0.05f : 0.022f));
                 g.fillRect (0, y, getWidth(), rowHeight);
             }
 
-            const auto led = juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ 18.0f, (float) y + 20.0f });
+            if (selected)
+            {
+                g.setColour (theme::accent());
+                g.fillRect (0, y, 2, rowHeight);
+            }
+
+            const auto led = juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ 18.0f, (float) y + (float) rowHeight / 2.0f });
             g.setColour (juce::Colour (0xff111214));
             g.fillEllipse (led.expanded (1.5f));
-            g.setColour (channel.mute ? theme::ledOff : theme::accent());
+            g.setColour (heard ? theme::accent() : theme::ledOff);
             g.fillEllipse (led);
 
-            g.setColour (channel.mute ? theme::textDim : theme::text);
-            g.setFont (theme::font (13.0f, true));
-            g.drawText (juce::String::fromUTF8 (channel.name.c_str()), 30, y, nameWidth - 18, rowHeight, juce::Justification::centredLeft);
+            if (channel.solo)
+            {
+                g.setColour (theme::accent());
+                g.drawEllipse (led.expanded (3.5f), 1.2f);
+            }
 
-            if (channel.mute)
+            g.setColour (heard ? theme::text : theme::textDim);
+            g.setFont (theme::font (13.0f, true));
+            g.drawText (juce::String::fromUTF8 (channel.name.c_str()), 30, y, nameWidth - 20, rowHeight, juce::Justification::centredLeft);
+
+            if (! heard)
                 g.beginTransparencyLayer (0.5f);
 
             if (isStepRow (row))
@@ -273,7 +543,7 @@ namespace
                 {
                     const auto* note = findStep (row, i);
                     const auto level = note == nullptr ? 0.0f : showVelocity ? (float) note->velocity / 127.0f : 1.0f;
-                    theme::drawStep (g, getStepBounds (row, i), level, i == playingStep && ! channel.mute, i / 4 % 2 == 1);
+                    theme::drawStep (g, getStepBounds (row, i), level, i == playingStep && heard, i / 4 % 2 == 1);
                 }
             }
             else
@@ -281,13 +551,14 @@ namespace
                 drawNotes (g, row);
             }
 
-            const auto well = juce::Rectangle<float> ((float) getWidth() - 14.0f - 22.0f, (float) y + 9.0f, 22.0f, 22.0f);
-            theme::drawWell (g, well, 3.0f);
-            g.setColour (theme::textSoft);
-            g.setFont (theme::font (12.0f));
-            g.drawText (juce::String (channel.insert + 1), well, juce::Justification::centred, false);
+            // A key, because a click opens the list of mixer tracks.
+            const auto key = juce::Rectangle<float> ((float) getWidth() - 12.0f - 28.0f, (float) y + 8.0f, 28.0f, 20.0f);
+            theme::drawKey (g, key, 3.0f, row == hoveredRow ? theme::KeyLook::hover : theme::KeyLook::up);
+            g.setColour (theme::text);
+            g.setFont (theme::font (12.0f, true));
+            g.drawText (juce::String (channel.insert + 1), key, juce::Justification::centred, false);
 
-            if (channel.mute)
+            if (! heard)
                 g.endTransparencyLayer();
         }
 
@@ -337,13 +608,20 @@ namespace
                 addAndMakeVisible (*volumes[i]);
             }
 
+            pans.resize (channels.size());
+            volumes.resize (channels.size());
+
             for (size_t i = 0; i < channels.size(); ++i)
             {
+                const bool heard = song::isHeard (channels, (int) i);
                 pans[i]->setValue (channels[i].pan, juce::dontSendNotification);
                 volumes[i]->setValue (channels[i].volumeDb, juce::dontSendNotification);
-                pans[i]->setAlpha (channels[i].mute ? 0.5f : 1.0f);
-                volumes[i]->setAlpha (channels[i].mute ? 0.5f : 1.0f);
+                pans[i]->setAlpha (heard ? 1.0f : 0.5f);
+                volumes[i]->setAlpha (heard ? 1.0f : 0.5f);
             }
+
+            if (onHeightChange != nullptr && std::exchange (shownRows, channels.size()) != channels.size())
+                onHeightChange();
 
             resized();
             repaint();
@@ -351,6 +629,10 @@ namespace
 
         void selectionChanged() override
         {
+            for (int i = 0; i < (int) pans.size(); ++i)
+                for (auto* knob : { pans[(size_t) i].get(), volumes[(size_t) i].get() })
+                    knob->getProperties().set ("lit", i == session.getChannel());
+
             resized();
             repaint();
 
@@ -386,7 +668,17 @@ namespace
         }
 
         Session& session;
-        std::function<void()> openNotes;
+        PluginWindows& windows;
+        std::function<void()> openNotes, searchPlugins;
+        KeyButton addButton { "Legg til kanal", KeyButton::Style::flat };
+        std::optional<std::vector<song::Note>> clipboard;
+        size_t shownRows = 0;
+        int hoveredRow = -1, dropRow = -1, dropLine = -1, namePressed = -1;
+
+    public:
+        std::function<void()> onHeightChange;
+
+    private:
         std::vector<std::unique_ptr<Knob>> pans, volumes;
         juce::Rectangle<int> steps;
         float stepWidth = 24.0f;
@@ -397,8 +689,10 @@ namespace
     class ChannelPanel : public Panel
     {
     public:
-        ChannelPanel (Session& s, std::function<void()> openNotes) : rows (s, std::move (openNotes)), chooser (s)
+        ChannelPanel (Session& s, PluginWindows& w, std::function<void()> openNotes, std::function<void()> search)
+            : rows (s, w, std::move (openNotes), std::move (search)), chooser (s)
         {
+            rows.onHeightChange = [this] { resized(); };
             view.setViewedComponent (&rows, false);
             view.setScrollBarsShown (true, false);
             addAndMakeVisible (view);
@@ -414,7 +708,8 @@ namespace
             };
         }
 
-        juce::Component* getToolbar() override      { return &toolbar; }
+        juce::Component* getToolbar() override                  { return &toolbar; }
+        bool handleKey (const juce::KeyPress& k) override       { return rows.handleKey (k); }
 
         void resized() override
         {
@@ -447,8 +742,8 @@ namespace
     };
 }
 
-std::unique_ptr<Panel> createChannelPanel (Session& s, std::function<void()> openNotes)
+std::unique_ptr<Panel> createChannelPanel (Session& s, PluginWindows& w, std::function<void()> openNotes, std::function<void()> search)
 {
-    return std::make_unique<ChannelPanel> (s, std::move (openNotes));
+    return std::make_unique<ChannelPanel> (s, w, std::move (openNotes), std::move (search));
 }
 }

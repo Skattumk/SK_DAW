@@ -1,0 +1,608 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "MainComponent.h"
+#include "Actions.h"
+#include "Dialogs.h"
+#include "EditTools.h"
+
+namespace ui
+{
+namespace
+{
+    const std::pair<const char*, const char*> presets[] {
+        { "Standard", "(row 0.145 (tabs 0 browser) 0.855 (column 0.55 (tabs 0 playlist) 0.45 (row 0.54 (tabs 0 channels notes) 0.46 (tabs 0 mixer))))" },
+        { "Komponere", "(row 0.145 (tabs 0 browser) 0.855 (column 0.36 (tabs 0 playlist) 0.64 (row 0.46 (tabs 0 channels) 0.54 (tabs 0 notes))))" },
+        { "Mikse", "(column 0.38 (tabs 0 playlist notes) 0.62 (row 0.46 (tabs 0 channels) 0.54 (tabs 0 mixer)))" },
+        { "Bare playlist", "(tabs 0 playlist channels notes mixer)" } };
+
+    const std::pair<const char*, juce::uint32> accents[] { { "Oransje", 0xffff8a3c }, { "Blå", 0xff4f8dff }, { "Grønn", 0xff2fc6a0 }, { "Hvit", 0xffefece4 } };
+
+    const char* const projectFiles = "*.skdaw";
+
+    juce::File getDefaultFolder()
+    {
+        return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("SK_DAW");
+    }
+}
+
+MainComponent::MainComponent (te::Engine& e, juce::PropertiesFile& f)
+    : engine (e), settings (f), library (e, f), session (e, library),
+      project (session, f, f.getFile().getParentDirectory()), windows (session, f, *this), transport (session), dock (makePanels())
+{
+    setWantsKeyboardFocus (true);
+    addAndMakeVisible (transport);
+    addAndMakeVisible (dock.getMainArea());
+
+    transport.addMenu ("Fil", [this] { return makeFileMenu(); });
+    transport.addMenu ("Rediger", [this] { return makeEditMenu(); });
+    transport.addMenu ("Legg til", [this] { return makeAddMenu(); });
+    transport.addMenu ("Vis", [this] { return makeViewMenu(); });
+    transport.addMenu ("Oppsett", [this] { return makeLayoutMenu(); });
+    transport.addMenu ("Valg", [this] { return makeOptionsMenu(); });
+    transport.addMenu ("Hjelp", [this] { return makeHelpMenu(); });
+
+    dock.onKey = [this] (const juce::KeyPress& k) { return handleKey (k); };
+    windows.onKey = dock.onKey;
+    dock.setLocked (settings.getBoolValue ("layoutLocked"));
+    applyStoredLayout();
+    dock.activate ("playlist");
+    dock.onLayoutChange = [this]
+    {
+        settings.setValue ("layout", juce::String (dock.getLayout().toText()));
+        settings.setValue ("layoutLocked", dock.isLocked());
+    };
+}
+
+MainComponent::~MainComponent()
+{
+    dialogs::closeAll();
+    windows.closeAll();
+
+    // A message box that is still fading out must be gone before JUCE closes its connection to the screen.
+    juce::Desktop::getInstance().getAnimator().cancelAllAnimations (false);
+}
+
+void MainComponent::paint (juce::Graphics& g)       { g.fillAll (theme::gap); }
+
+void MainComponent::resized()
+{
+    auto r = getLocalBounds();
+    transport.setBounds (r.removeFromTop (60));
+    r.removeFromTop (1);
+    dock.getMainArea().setBounds (r);
+}
+
+std::vector<PanelType> MainComponent::makePanels()
+{
+    using dock::Zone;
+    const auto search = [this] { dialogs::searchForPlugins (this, session); };
+    return {
+        { "playlist", "Playlist", "F5", { {}, Zone::top, 0.55 }, { 1000, 520 }, [this] { return createPlaylistPanel (session, [this] { openPattern(); }); } },
+        { "channels", "Kanaler", "F6", { "playlist", Zone::bottom, 0.45 }, { 720, 540 },
+          [this, search] { return createChannelPanel (session, windows, [this] { dock.show ("notes"); }, search); } },
+        { "notes", "Noter", "F7", { "channels", Zone::centre, 0.5 }, { 900, 560 }, [this] { return createNotesPanel (session); } },
+        { "mixer", "Mixer", "F9", { "channels", Zone::right, 0.46 }, { 640, 560 }, [this, search] { return createMixerPanel (session, windows, search); } },
+        { "browser", "Bibliotek", "Alt+F8", { {}, Zone::left, 0.15 }, { 300, 620 }, [this, search] { return createBrowserPanel (session, windows, settings, search); } } };
+}
+
+/** Steps are shown in the channel rack, and everything else in the notes. */
+void MainComponent::openPattern()
+{
+    const auto& notes = session.getSong().patterns[(size_t) session.getPattern()].notesByChannel;
+    const bool onlySteps = std::all_of (notes.begin(), notes.end(), [] (auto& entry)
+    {
+        return std::all_of (entry.second.begin(), entry.second.end(), [] (auto& n) { return n.pitch == 60 && n.lengthBeats < 0.26; });
+    });
+    dock.show (onlySteps ? "channels" : "notes");
+}
+
+//==============================================================================
+void MainComponent::start (const juce::File& file)
+{
+    project.onChange = [this] { triggerAsyncUpdate(); };
+
+    if (const auto recovery = project.findRecovery())
+    {
+        const auto name = recovery->original == juce::File() ? theme::utf8 ("et prosjekt som ikke var lagret") : recovery->original.getFileNameWithoutExtension();
+        project.startNew();
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle (theme::utf8 ("SK_DAW ble ikke lukket som den skulle"))
+                                          .withMessage (theme::utf8 ("Det finnes en kopi av ") + name + " fra "
+                                                         + recovery->time.formatted (theme::utf8 ("%d.%m. kl. %H.%M")) + theme::utf8 (". Vil du hente den?"))
+                                          .withButton ("Hent kopien", 1).withButton ("Kast den", 2).withAssociatedComponent (this),
+                                      [safe = SafePointer<MainComponent> (this), file] (int answer)
+                                      {
+                                          if (safe == nullptr)
+                                              return;
+
+                                          if (answer == 1)
+                                              safe->report (safe->project.recover());
+                                          else if (safe->project.discardRecovery(); file.existsAsFile())
+                                              safe->open (file);
+                                      });
+    }
+    else if (file.existsAsFile())
+    {
+        open (file);
+    }
+    else if (settings.getBoolValue ("hasStarted"))
+    {
+        project.startNew();
+    }
+    else
+    {
+        project.startDemo();        // the first time there should be something to hear
+    }
+
+    settings.setValue ("hasStarted", true);
+    triggerAsyncUpdate();
+}
+
+void MainComponent::handleAsyncUpdate()
+{
+    if (onTitleChange != nullptr)
+        onTitleChange (project.getName() + (project.isModified() ? "*" : "") + " - SK_DAW");
+}
+
+/** Goes on when there is nothing to lose, or when the user has decided. */
+void MainComponent::saveChangesThen (std::function<void()> next)
+{
+    if (! project.isModified())
+        return next();
+
+    dialogs::askToSave (this, project.getName(), [safe = SafePointer<MainComponent> (this), next = std::move (next)] (dialogs::SaveAnswer answer)
+    {
+        if (safe == nullptr || answer == dialogs::SaveAnswer::cancel)
+            return;
+
+        if (answer == dialogs::SaveAnswer::save)
+            return safe->save (next);
+
+        safe->project.discardRecovery();
+        next();
+    });
+}
+
+void MainComponent::quitWhenReady()
+{
+    saveChangesThen ([this]
+    {
+        project.discardRecovery();
+        juce::JUCEApplicationBase::quit();
+    });
+}
+
+void MainComponent::open (const juce::File& file)
+{
+    if (! report (project.open (file)))
+        return;
+
+    if (const auto missing = project.getMissing(); ! missing.isEmpty())
+        dialogs::showMessage (this, "Noe mangler", theme::utf8 ("Prosjektet er åpnet, men dette finnes ikke på maskinen:\n\n") + missing.joinIntoString ("\n", 0, 14)
+                                                     + theme::utf8 ("\n\nIngenting av det går tapt når du lagrer."));
+}
+
+bool MainComponent::report (const juce::Result& result)
+{
+    if (result.failed())
+        dialogs::showMessage (this, "Det gikk ikke", result.getErrorMessage());
+
+    return result.wasOk();
+}
+
+void MainComponent::chooseAndOpen()
+{
+    saveChangesThen ([this]
+    {
+        const auto start = project.getFile() == juce::File() ? getDefaultFolder() : project.getFile().getParentDirectory();
+        chooser = std::make_unique<juce::FileChooser> (theme::utf8 ("Åpne prosjekt"), start, projectFiles);
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe = SafePointer<MainComponent> (this)] (const juce::FileChooser& c)
+        {
+            if (safe != nullptr && c.getResult() != juce::File())
+                safe->open (c.getResult());
+        });
+    });
+}
+
+void MainComponent::save (std::function<void()> next)
+{
+    if (project.getFile() == juce::File())
+        return saveAs (std::move (next));
+
+    if (report (project.save (project.getFile())) && next != nullptr)
+        next();
+}
+
+void MainComponent::saveAs (std::function<void()> next)
+{
+    getDefaultFolder().createDirectory();
+    const auto start = project.getFile() == juce::File() ? getDefaultFolder().getChildFile (theme::utf8 ("Ny låt") + Project::extension) : project.getFile();
+    chooser = std::make_unique<juce::FileChooser> ("Lagre prosjekt", start, projectFiles);
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [safe = SafePointer<MainComponent> (this), next = std::move (next)] (const juce::FileChooser& c)
+    {
+        if (safe == nullptr || c.getResult() == juce::File())
+            return;
+
+        if (safe->report (safe->project.save (c.getResult().withFileExtension (Project::extension))) && next != nullptr)
+            next();
+    });
+}
+
+void MainComponent::saveNewVersion()
+{
+    if (project.getFile() == juce::File())
+        saveAs();
+    else
+        report (project.save (project.getNextVersion()));
+}
+
+bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    return files.size() == 1 && files[0].endsWithIgnoreCase (Project::extension);
+}
+
+void MainComponent::filesDropped (const juce::StringArray& files, int, int)
+{
+    saveChangesThen ([this, file = juce::File (files[0])] { open (file); });
+}
+
+//==============================================================================
+bool MainComponent::applyPreset (const juce::String& name)
+{
+    for (auto& p : presets)
+        if (name == p.first)
+            return applyLayoutText ("skdaw-layout 1\nmain " + std::string (p.second));
+
+    return false;
+}
+
+bool MainComponent::applyLayoutText (const std::string& text)
+{
+    auto layout = dock::Layout::fromText (text, dock.getPanelIds());
+
+    if (layout)
+        dock.setLayout (std::move (*layout));
+
+    return layout.has_value();
+}
+
+void MainComponent::applyStoredLayout()
+{
+    // A damaged settings file must never stop the app from starting.
+    if (! applyLayoutText (settings.getValue ("layout").toStdString()))
+        applyPreset ("Standard");
+}
+
+std::unique_ptr<juce::XmlElement> MainComponent::getSavedLayouts() const
+{
+    auto xml = settings.getXmlValue ("savedLayouts");
+    return xml != nullptr ? std::move (xml) : std::make_unique<juce::XmlElement> ("LAYOUTS");
+}
+
+void MainComponent::saveLayout (const juce::String& name)
+{
+    auto xml = getSavedLayouts();
+
+    if (auto* old = xml->getChildByAttribute ("name", name))
+        xml->removeChildElement (old, true);
+
+    auto* e = xml->createNewChildElement ("LAYOUT");
+    e->setAttribute ("name", name);
+    e->setAttribute ("text", juce::String (dock.getLayout().toText()));
+    settings.setValue ("savedLayouts", xml.get());
+}
+
+//==============================================================================
+namespace
+{
+    void add (juce::PopupMenu& menu, const juce::String& name, const char* key, bool enabled, std::function<void()> f)
+    {
+        juce::PopupMenu::Item item (name);
+        item.shortcutKeyDescription = key;
+        item.isEnabled = enabled;
+        item.action = std::move (f);
+        menu.addItem (std::move (item));
+    }
+}
+
+juce::PopupMenu MainComponent::makeFileMenu()
+{
+    juce::PopupMenu menu, recent;
+    int number = 0;
+
+    for (auto& file : project.getRecentFiles())
+    {
+        ++number;
+        add (recent, file.getFileNameWithoutExtension(), "", file.existsAsFile(), [this, file] { saveChangesThen ([this, file] { open (file); }); });
+    }
+
+    add (menu, "Nytt prosjekt", "", true, [this] { saveChangesThen ([this] { project.startNew(); }); });
+    add (menu, theme::utf8 ("Åpne …"), "Ctrl+O", true, [this] { chooseAndOpen(); });
+    menu.addSubMenu (theme::utf8 ("Åpne nylige"), recent, number > 0);
+    add (menu, theme::utf8 ("Demolåten"), "", true, [this] { saveChangesThen ([this] { project.startDemo(); }); });
+    menu.addSeparator();
+    add (menu, "Lagre", "Ctrl+S", true, [this] { save(); });
+    add (menu, theme::utf8 ("Lagre som …"), "Ctrl+Shift+S", true, [this] { saveAs(); });
+    add (menu, "Lagre ny versjon", "Ctrl+N", true, [this] { saveNewVersion(); });
+    add (menu, "Vis sikkerhetskopier", "", project.getBackupFolder().isDirectory(), [this] { project.getBackupFolder().revealToUser(); });
+    menu.addSeparator();
+    add (menu, theme::utf8 ("Eksporter WAV …"), "Ctrl+R", true, [this] { dialogs::exportWav (this, session, project.getName()); });
+    menu.addSeparator();
+    add (menu, "Avslutt", "Alt+F4", true, [this] { quitWhenReady(); });
+    return menu;
+}
+
+juce::PopupMenu MainComponent::makeEditMenu()
+{
+    juce::PopupMenu menu;
+    using actions::Pattern;
+    add (menu, "Angre", "Ctrl+Z", session.canUndo(), [this] { session.undo(); });
+    add (menu, theme::utf8 ("Gjør om"), "Ctrl+Y", session.canRedo(), [this] { session.redo(); });
+    menu.addSeparator();
+    add (menu, "Nytt pattern", "Ctrl+F4", true, [this] { actions::goToEmptyPattern (session, Pattern::nextEmpty); });
+    add (menu, theme::utf8 ("Gi patternet navn …"), "F2", true, [this] { actions::renamePattern (session, this); });
+    add (menu, "Klon patternet", "Ctrl+Shift+C", true, [this] { actions::clonePattern (session); });
+    add (menu, "Slett patternet", "Ctrl+Shift+Del", true, [this] { actions::removePattern (session); });
+    return menu;
+}
+
+juce::PopupMenu MainComponent::makeAddMenu()
+{
+    const auto search = [this] { dialogs::searchForPlugins (this, session); };
+    auto menu = actions::createSoundMenu (session, [this] (const std::string& sound, const juce::String& name) { actions::addChannel (session, sound, name); },
+                                          [this] (const juce::PluginDescription& d)
+                                          {
+                                              actions::addChannel (session, d);
+
+                                              if (const auto& instrument = session.getSong().channels.back().instrument)
+                                                  windows.show (instrument->id);
+                                          }, search);
+    menu.addSeparator();
+    actions::addPlugins (menu, "VST3-effekter", library.getEffects(), [this] (const juce::PluginDescription& d)
+    {
+        actions::addEffect (session, session.getInsert(), d);
+        windows.show (song::getEffects (session.getSong(), session.getInsert()).back().id);
+    }, search);
+    menu.addItem ("Mixer-spor", [this] { actions::addInsert (session); });
+    return menu;
+}
+
+juce::PopupMenu MainComponent::makeViewMenu()
+{
+    juce::PopupMenu menu, windows, colours, sizes;
+
+    for (auto& type : dock.getPanelTypes())
+    {
+        juce::PopupMenu::Item item (type.name);
+        item.isTicked = dock.isOpen (type.id);
+        item.shortcutKeyDescription = type.shortcut;
+        item.action = [this, id = type.id] { dock.toggle (id); };
+        menu.addItem (std::move (item));
+
+        if (dock.getLayout().getWindowOf (type.id) <= 0)
+            windows.addItem (type.name, [this, id = type.id] { dock.moveToOwnWindow (id); });
+    }
+
+    menu.addSeparator();
+    menu.addSubMenu (theme::utf8 ("Åpne i eget vindu"), windows, windows.getNumItems() > 0);
+    menu.addSeparator();
+
+    for (auto& a : accents)
+    {
+        const juce::Colour c (a.second);
+        juce::PopupMenu::Item item (theme::utf8 (a.first));
+        item.isTicked = c == theme::accent();
+        item.colour = c;
+        item.action = [this, c] { setAccent (c); };
+        colours.addItem (std::move (item));
+    }
+
+    for (auto percent : { 80, 90, 100, 110, 125, 150 })
+        sizes.addItem (juce::String (percent) + " %", true, percent == settings.getIntValue ("uiSize", 100), [this, percent] { setInterfaceSize (percent); });
+
+    menu.addSubMenu ("Aksentfarge", colours);
+    menu.addSubMenu (theme::utf8 ("Størrelse"), sizes);
+    return menu;
+}
+
+juce::PopupMenu MainComponent::makeLayoutMenu()
+{
+    juce::PopupMenu menu, remove;
+
+    for (auto& p : presets)
+        menu.addItem (p.first, [this, name = juce::String (p.first)] { applyPreset (name); });
+
+    menu.addItem ("Mixer i eget vindu", [this]
+    {
+        applyPreset ("Standard");
+        dock.moveToOwnWindow ("mixer");
+    });
+
+    const auto saved = getSavedLayouts();
+
+    if (saved->getNumChildElements() > 0)
+        menu.addSeparator();
+
+    for (auto* e : saved->getChildIterator())
+    {
+        const auto name = e->getStringAttribute ("name");
+        menu.addItem (name, [this, text = e->getStringAttribute ("text").toStdString()] { applyLayoutText (text); });
+        remove.addItem (name, [this, name]
+        {
+            auto xml = getSavedLayouts();
+            xml->removeChildElement (xml->getChildByAttribute ("name", name), true);
+            settings.setValue ("savedLayouts", xml.get());
+        });
+    }
+
+    menu.addSeparator();
+    menu.addItem (theme::utf8 ("Lagre oppsettet som …"), [this]
+    {
+        actions::askForName (this, "Lagre oppsett", "Mitt oppsett", [this] (juce::String name) { saveLayout (name.substring (0, 60)); });
+    });
+    menu.addSubMenu ("Slett et oppsett", remove, remove.getNumItems() > 0);
+    menu.addSeparator();
+    menu.addItem (theme::utf8 ("Lås oppsettet"), true, dock.isLocked(), [this] { dock.setLocked (! dock.isLocked()); });
+    return menu;
+}
+
+juce::PopupMenu MainComponent::makeOptionsMenu()
+{
+    juce::PopupMenu menu;
+    add (menu, theme::utf8 ("Lydenhet …"), "F10", true, [this] { showAudioSettings(); });
+    menu.addSeparator();
+    add (menu, theme::utf8 ("Søk etter VST3-plugins …"), "", true, [this] { dialogs::searchForPlugins (this, session); });
+    add (menu, theme::utf8 ("Mapper med plugins …"), "", true, [this] { dialogs::showPluginFolders (this, library); });
+    return menu;
+}
+
+juce::PopupMenu MainComponent::makeHelpMenu()
+{
+    juce::PopupMenu menu;
+    add (menu, "Hurtigtaster", "F1", true, [this] { dialogs::showShortcuts (this); });
+    add (menu, "Om SK_DAW", "", true, [this] { dialogs::showAbout (this); });
+    return menu;
+}
+
+void MainComponent::showAudioSettings()
+{
+    if (audioDialog != nullptr)
+        return audioDialog->toFront (true);
+
+    auto selector = std::make_unique<juce::AudioDeviceSelectorComponent> (engine.getDeviceManager().deviceManager, 0, 2, 2, 2, false, false, true, false);
+    selector->setSize (480, 340);
+    juce::DialogWindow::LaunchOptions options;
+    options.content.setOwned (selector.release());
+    options.dialogTitle = "Lydenhet";
+    options.dialogBackgroundColour = theme::satinBottom;
+    options.useNativeTitleBar = true;
+    options.resizable = false;
+    audioDialog = options.launchAsync();
+}
+
+//==============================================================================
+void MainComponent::setAccent (juce::Colour c)
+{
+    theme::setAccent (c);
+    settings.setValue ("accent", c.toString());
+
+    if (auto* look = dynamic_cast<theme::Look*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
+        look->refresh();
+
+    transport.repaint();
+    dock.repaintEverything();
+}
+
+void MainComponent::setInterfaceSize (int percent)
+{
+    settings.setValue ("uiSize", percent);
+    juce::Desktop::getInstance().setGlobalScaleFactor ((float) percent / 100.0f);
+}
+
+/** The keys are those of FL Studio wherever the same thing exists here. The panel that was used last is asked first,
+    because a key can mean something else there. Dialogs::showShortcuts lists them for the user. */
+bool MainComponent::handleKey (const juce::KeyPress& k)
+{
+    using juce::KeyPress;
+    using actions::Pattern;
+
+    if (auto* panel = dock.getActivePanel(); panel != nullptr && panel->handleKey (k))
+        return true;
+
+    const std::pair<int, const char*> panelKeys[] { { KeyPress::F5Key, "playlist" }, { KeyPress::F6Key, "channels" }, { KeyPress::F7Key, "notes" }, { KeyPress::F9Key, "mixer" } };
+
+    for (auto& p : panelKeys)
+        if (isKey (k, p.first))
+            return dock.toggle (p.second), true;
+
+    if (isKey (k, KeyPress::F8Key, alt))                                    return dock.toggle ("browser"), true;
+    if (isKey (k, KeyPress::F8Key))                                         return makeAddMenu().showMenuAsync (juce::PopupMenu::Options().withMousePosition()), true;
+    if (isKey (k, KeyPress::F1Key))                                         return dialogs::showShortcuts (this), true;
+    if (isKey (k, KeyPress::F10Key))                                        return showAudioSettings(), true;
+    if (isKey (k, KeyPress::F12Key))                                        return toggleAllWindows(), true;
+    if (isKey (k, KeyPress::tabKey))                                        return dock.activateNext(), true;
+    if (isKey (k, KeyPress::returnKey))                                     return dock.isOpen ("playlist") && dock.getMaximised() == "playlist" ? (dock.toggleMaximised ("playlist"), true)
+                                                                                                                                              : (dock.show ("playlist"), dock.toggleMaximised ("playlist"), true);
+    if (isKey (k, 'h', ctrl | shift))                                       return applyPreset ("Standard"), true;
+    if (isKey (k, KeyPress::spaceKey, shift))                               return dock.maximiseUnderMouse(), true;
+
+    if (isKey (k, KeyPress::escapeKey))
+    {
+        if (dock.getActivePanel() != nullptr)
+            dock.close (dock.getActiveId());
+
+        return true;
+    }
+
+    // Files
+    if (isKey (k, 'o', ctrl))                                               return chooseAndOpen(), true;
+    if (isKey (k, 's', ctrl))                                               return save(), true;
+    if (isKey (k, 's', ctrl | shift))                                       return saveAs(), true;
+    if (isKey (k, 'n', ctrl))                                               return saveNewVersion(), true;
+    if (isKey (k, 'r', ctrl))                                               return dialogs::exportWav (this, session, project.getName()), true;
+
+    for (int i = 0; i < 10; ++i)
+        if (isKey (k, '0' + (i + 1) % 10, alt))
+        {
+            if (const auto recent = project.getRecentFiles(); i < (int) recent.size())
+                saveChangesThen ([this, file = recent[(size_t) i]] { open (file); });
+
+            return true;
+        }
+
+    // Playback
+    if (isKey (k, KeyPress::spaceKey))                                      return session.isPlaying() ? session.stop() : session.play(), true;
+    if (isKey (k, KeyPress::spaceKey, ctrl))                                return session.togglePlay(), true;
+    if (isKey (k, 'l'))                                                     return session.setSongMode (! session.isSongMode()), true;
+    if (isKey (k, KeyPress::numberPadMultiply))                             return moveBars (1), true;
+    if (isKey (k, KeyPress::numberPadDivide))                               return moveBars (-1), true;
+
+    // Undo. In FL Studio the plain key only goes one step back and forward again. Here it goes on, as in other programs.
+    if (isKey (k, 'z', ctrl) || isKey (k, 'z', ctrl | alt))                 return session.undo(), true;
+    if (isKey (k, 'y', ctrl) || isKey (k, 'z', ctrl | shift))               return session.redo(), true;
+
+    // Patterns
+    const auto numPatterns = (int) session.getSong().patterns.size();
+
+    if (isKey (k, KeyPress::F4Key, ctrl))                                   return actions::goToEmptyPattern (session, Pattern::nextEmpty), true;
+    if (isKey (k, KeyPress::F4Key, shift))                                  return actions::goToEmptyPattern (session, Pattern::firstEmpty), true;
+    if (isKey (k, KeyPress::F4Key))                                         return actions::goToEmptyPattern (session, Pattern::nextEmpty), actions::renamePattern (session, this), true;
+    if (isKey (k, KeyPress::F2Key))                                         return actions::renamePattern (session, this), true;
+    if (isKey (k, 'c', ctrl | shift))                                       return actions::clonePattern (session), true;
+    if (isKey (k, KeyPress::deleteKey, ctrl | shift))                       return actions::removePattern (session), true;
+    if (k.getTextCharacter() == '+' || isKey (k, KeyPress::numberPadAdd))   return session.selectPattern ((session.getPattern() + 1) % numPatterns), true;
+    if (k.getTextCharacter() == '-' || isKey (k, KeyPress::numberPadSubtract))
+        return session.selectPattern ((session.getPattern() + numPatterns - 1) % numPatterns), true;
+
+    for (int i = 0; i < 9; ++i)
+        if (isKey (k, '1' + i) || isKey (k, KeyPress::numberPad1 + i))
+            return session.selectPattern (i), true;
+
+    return false;
+}
+
+void MainComponent::moveBars (int bars)
+{
+    const auto bar = std::floor (session.getPosition() / song::beatsPerBar + 0.01);
+    session.setPosition ((bar + bars) * song::beatsPerBar);
+}
+
+/** Closes every window, and opens the same ones again the next time. */
+void MainComponent::toggleAllWindows()
+{
+    const auto text = dock.getLayout().toText();
+    windows.closeAll();
+
+    if (std::any_of (dock.getPanelTypes().begin(), dock.getPanelTypes().end(), [this] (auto& t) { return dock.isOpen (t.id); }))
+    {
+        layoutBeforeClosing = text;
+
+        for (auto& type : dock.getPanelTypes())
+            if (dock.isOpen (type.id))
+                dock.close (type.id);
+    }
+    else if (! applyLayoutText (layoutBeforeClosing))
+    {
+        applyPreset ("Standard");
+    }
+}
+}

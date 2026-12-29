@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#include "ui/Actions.h"
+#include "ui/EditTools.h"
+#include "ui/Effects.h"
 #include "ui/Panels.h"
 
 namespace ui
@@ -72,6 +75,7 @@ namespace
                 solo.setToggleState (in.solo, juce::dontSendNotification);
             }
 
+            pan.getProperties().set ("lit", index == session.getInsert());
             repaint();
         }
 
@@ -114,6 +118,15 @@ namespace
             g.setColour (chip);
             g.fillRect (r.withHeight (3));
 
+            // One dot for each effect, so that it shows where they are.
+            const auto numEffects = juce::jmin (6, (int) song::getEffects (session.getSong(), index).size());
+
+            for (int i = 0; i < numEffects && showsPan (getHeight()); ++i)
+            {
+                g.setColour (theme::textDim);
+                g.fillEllipse (juce::Rectangle<float> (3.0f, 3.0f).withCentre ({ (float) r.getCentreX() + ((float) i - (float) (numEffects - 1) / 2.0f) * 6.0f, 44.5f }));
+            }
+
             g.setColour (selected ? theme::textSoft : theme::textDim);
             g.setFont (theme::font (12.0f));
             g.drawText (isMaster ? juce::String ("Ut") : juce::String (index + 1), r.withY (8).withHeight (16), juce::Justification::centred, false);
@@ -138,7 +151,27 @@ namespace
             g.drawText (theme::describeDb (fader.getValue()), r.withY (r.getBottom() - 54).withHeight (18), juce::Justification::centred, false);
         }
 
-        void mouseDown (const juce::MouseEvent&) override       { session.selectInsert (index); }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            session.selectInsert (index);
+
+            if (! e.mods.isPopupMenu())
+                return;
+
+            juce::PopupMenu menu;
+
+            if (! isMaster)
+                menu.addItem (theme::utf8 ("Gi nytt navn …"), [this] { actions::renameInsert (session, index, this); });
+
+            menu.addItem ("Nytt mixer-spor", [this] { actions::addInsert (session); });
+            menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
+        }
+
+        void mouseDoubleClick (const juce::MouseEvent& e) override
+        {
+            if (e.y < 44)
+                actions::renameInsert (session, index, this);
+        }
 
     private:
         const song::Insert& getInsert() const       { return session.getSong().inserts[(size_t) index]; }
@@ -158,23 +191,212 @@ namespace
         std::array<float, 2> shown { -100.0f, -100.0f };
     };
 
+    /** The effects of the selected insert, from the top down. */
+    class EffectList : public juce::Component,
+                       public juce::DragAndDropTarget,
+                       private Session::Listener
+    {
+    public:
+        EffectList (Session& s, PluginWindows& w, std::function<void()> search) : session (s), windows (w), searchPlugins (std::move (search))
+        {
+            session.addListener (this);
+        }
+
+        ~EffectList() override      { session.removeListener (this); }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto insert = session.getInsert();
+            const auto& list = getList();
+            g.setColour (theme::textDim);
+            g.setFont (theme::font (12.0f, true));
+            g.drawText ("Effekter - " + (insert < session.getMasterIndex() ? juce::String::fromUTF8 (session.getSong().inserts[(size_t) insert].name.c_str()) : juce::String ("Master")),
+                        getLocalBounds().withHeight (top - 4).withTrimmedLeft (4), juce::Justification::centredLeft);
+
+            theme::drawWell (g, getLocalBounds().withTrimmedTop (top).toFloat().reduced (1.0f), 4.0f);
+
+            for (int i = 0; i <= (int) list.size() && getRow (i).getBottom() <= getHeight(); ++i)
+            {
+                const auto row = getRow (i);
+
+                if (i == (int) list.size())
+                {
+                    theme::drawIcon (g, theme::Icon::plus, row.withWidth (row.getHeight()).reduced (6).toFloat(), hovered == i ? theme::text : theme::textDim);
+                    g.setColour (hovered == i || isDropping ? theme::text : theme::textDim);
+                    g.setFont (theme::font (13.0f));
+                    g.drawText ("Legg til effekt", row.withTrimmedLeft (row.getHeight() + 2), juce::Justification::centredLeft);
+                    break;
+                }
+
+                const auto& p = list[(size_t) i];
+                const bool runs = session.getPlugin (p.id) != nullptr;
+                theme::drawKey (g, row.toFloat().reduced (1.0f), 3.0f, windows.isOpen (p.id) ? theme::KeyLook::sunk : hovered == i ? theme::KeyLook::hover : theme::KeyLook::up);
+
+                const auto led = juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ (float) row.getX() + 15.0f, (float) row.getCentreY() });
+                g.setColour (juce::Colour (0xff111214));
+                g.fillEllipse (led.expanded (1.5f));
+                g.setColour (p.on && runs ? theme::accent() : theme::ledOff);
+                g.fillEllipse (led);
+
+                g.setColour (! runs ? theme::recordRed.brighter (0.4f) : p.on ? theme::text : theme::textDim);
+                g.setFont (theme::font (13.0f, true));
+                g.drawText (getName (p) + (runs ? juce::String() : juce::String (" (mangler)")), row.withTrimmedLeft (28).withTrimmedRight (26), juce::Justification::centredLeft);
+                theme::drawIcon (g, theme::Icon::more, row.withLeft (row.getRight() - 26).reduced (5).toFloat(), theme::textDim);
+            }
+
+            if (isDropping)
+            {
+                g.setColour (theme::accent());
+                g.drawRect (getLocalBounds().withTrimmedTop (top), 1);
+            }
+        }
+
+        void mouseMove (const juce::MouseEvent& e) override     { setHovered (getRowAt (e.y)); }
+        void mouseExit (const juce::MouseEvent&) override       { setHovered (-1); }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            const auto i = getRowAt (e.y);
+            const auto& list = getList();
+
+            if (i < 0)
+                return;
+
+            if (i == (int) list.size())
+                return showAddMenu();
+
+            const auto id = list[(size_t) i].id;
+
+            if (e.mods.isPopupMenu() || e.x > getWidth() - 28)
+                return showItemMenu (i);
+
+            if (e.x < 26)
+                return session.change ([id] (song::Song& s) { if (auto* p = song::findPlugin (s, id)) p->on = ! p->on; });
+
+            windows.toggle (id);
+            repaint();
+        }
+
+        bool isInterestedInDragSource (const SourceDetails& d) override       { return d.description.toString().startsWith ("effect:") || d.description.toString().startsWith ("own:"); }
+        void itemDragEnter (const SourceDetails&) override                  { isDropping = true; repaint(); }
+        void itemDragExit (const SourceDetails&) override                   { isDropping = false; repaint(); }
+
+        void itemDropped (const SourceDetails& d) override
+        {
+            isDropping = false;
+            const auto text = d.description.toString(), value = text.fromFirstOccurrenceOf (":", false, false);
+
+            if (text.startsWith ("own:"))
+                return add (value.toRawUTF8());
+
+            for (auto& plugin : session.getPluginLibrary().getEffects())
+                if (plugin.createIdentifierString() == value)
+                    return add (plugin);
+        }
+
+    private:
+        static constexpr int top = 26, rowHeight = 28;
+
+        const std::vector<song::Plugin>& getList() const        { return song::getEffects (session.getSong(), session.getInsert()); }
+        juce::Rectangle<int> getRow (int i) const               { return { 4, top + 4 + i * rowHeight, getWidth() - 8, rowHeight - 2 }; }
+
+        int getRowAt (int y) const
+        {
+            const auto i = (y - top - 4) / rowHeight;
+            return y >= top + 4 && i <= (int) getList().size() ? i : -1;
+        }
+
+        static juce::String getName (const song::Plugin& p)
+        {
+            const auto* own = effects::find (p.type);
+            return own != nullptr ? theme::utf8 (own->name) : juce::String::fromUTF8 ((p.name.empty() ? p.type : p.name).c_str());
+        }
+
+        template <typename What>
+        void add (const What& what)
+        {
+            actions::addEffect (session, session.getInsert(), what);
+            windows.show (getList().back().id);
+            repaint();
+        }
+
+        void showAddMenu()
+        {
+            juce::PopupMenu menu;
+
+            for (auto& e : effects::getAll())
+                menu.addItem (theme::utf8 (e.name), [this, type = e.type] { add (type); });
+
+            menu.addSeparator();
+            actions::addPlugins (menu, "VST3-effekter", session.getPluginLibrary().getEffects(), [this] (const juce::PluginDescription& d) { add (d); }, searchPlugins);
+            menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
+        }
+
+        void showItemMenu (int i)
+        {
+            const auto& list = getList();
+            const auto id = list[(size_t) i].id;
+            juce::PopupMenu menu;
+            menu.addItem (theme::utf8 ("Åpne"), [this, id] { windows.show (id); });
+            menu.addSeparator();
+            menu.addItem ("Flytt opp", i > 0, false, [this, id] { actions::moveEffect (session, id, -1); });
+            menu.addItem ("Flytt ned", i + 1 < (int) list.size(), false, [this, id] { actions::moveEffect (session, id, 1); });
+            menu.addSeparator();
+            menu.addItem ("Slett", [this, id] { actions::removeEffect (session, id); });
+            menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
+        }
+
+        void setHovered (int i)
+        {
+            if (std::exchange (hovered, i) != i)
+                repaint();
+        }
+
+        void songChanged() override             { repaint(); }
+        void selectionChanged() override        { repaint(); }
+
+        Session& session;
+        PluginWindows& windows;
+        std::function<void()> searchPlugins;
+        int hovered = -1;
+        bool isDropping = false;
+    };
+
     class MixerPanel : public Panel,
                        private Session::Listener
     {
     public:
-        explicit MixerPanel (Session& s) : session (s)
+        MixerPanel (Session& s, PluginWindows& w, std::function<void()> search) : session (s), effectList (s, w, std::move (search))
         {
+            addAndMakeVisible (effectList);
             view.setViewedComponent (&content, false);
             view.setScrollBarsShown (false, true);
             addAndMakeVisible (view);
 
-            for (int i = 0; i <= session.getMasterIndex(); ++i)
-            {
-                strips.push_back (std::make_unique<Strip> (session, i));
-                (i < session.getMasterIndex() ? (juce::Component&) content : *this).addAndMakeVisible (*strips.back());
-            }
-
+            createStrips();
             session.addListener (this);
+        }
+
+        bool handleKey (const juce::KeyPress& k) override
+        {
+            const auto insert = session.getInsert();
+
+            if (isKey (k, juce::KeyPress::leftKey))     return session.selectInsert (insert - 1), true;
+            if (isKey (k, juce::KeyPress::rightKey))    return session.selectInsert (insert + 1), true;
+            if (isKey (k, juce::KeyPress::F2Key))       return actions::renameInsert (session, insert, this), true;
+
+            if (insert < session.getMasterIndex() && (isKey (k, 's') || isKey (k, 'm')))
+                return session.change ([&] (song::Song& s)
+                {
+                    auto& i = s.inserts[(size_t) insert];
+                    (isKey (k, 's') ? i.solo : i.mute) ^= true;
+                }), true;
+
+            // Links the selected channel to the selected track.
+            if (isKey (k, 'l', ctrl) && insert < session.getMasterIndex())
+                return session.change ([&] (song::Song& s) { s.channels[(size_t) session.getChannel()].insert = insert; }), true;
+
+            return false;
         }
 
         ~MixerPanel() override      { session.removeListener (this); }
@@ -183,6 +405,13 @@ namespace
         {
             // The master keeps its place on the right while the others scroll.
             auto r = getLocalBounds().withTrimmedLeft (8 + scaleWidth).withTrimmedRight (8);
+
+            // The effects get what the strips do not need. When there is too little room, the strips scroll instead.
+            const auto listWidth = juce::jlimit (170, 260, r.getWidth() - session.getMasterIndex() * stripWidth - stripWidth - 24);
+            effectList.setVisible (r.getWidth() > listWidth + 4 * stripWidth && getHeight() > 90);
+
+            if (effectList.isVisible())
+                effectList.setBounds (r.removeFromRight (listWidth).withTrimmedTop (2).withTrimmedBottom (8));
             const auto count = session.getMasterIndex();
             const auto needed = count * stripWidth;
             const bool scrolls = needed > r.getWidth() - stripWidth - 9;
@@ -214,16 +443,61 @@ namespace
         }
 
     private:
-        void songChanged() override         { for (auto& s : strips) s->update(); }
-        void selectionChanged() override    { for (auto& s : strips) s->repaint(); }
+        void createStrips()
+        {
+            strips.clear();
+
+            for (int i = 0; i <= session.getMasterIndex(); ++i)
+            {
+                strips.push_back (std::make_unique<Strip> (session, i));
+                (i < session.getMasterIndex() ? (juce::Component&) content : *this).addAndMakeVisible (*strips.back());
+            }
+        }
+
+        void songChanged() override
+        {
+            if ((int) strips.size() == session.getMasterIndex() + 1)
+            {
+                for (auto& s : strips)
+                    s->update();
+
+                return;
+            }
+
+            createStrips();
+            resized();
+            repaint();
+        }
+
+        void selectionChanged() override
+        {
+            for (auto& s : strips)
+                s->update();
+
+            // Keep the selected strip in view.
+            if (const auto i = session.getInsert(); i < session.getMasterIndex())
+            {
+                const auto area = view.getViewArea();
+
+                if (i * stripWidth < area.getX())
+                    view.setViewPosition (i * stripWidth, 0);
+                else if ((i + 1) * stripWidth > area.getRight())
+                    view.setViewPosition ((i + 1) * stripWidth - area.getWidth(), 0);
+            }
+        }
+
         void playheadMoved() override       { if (isShowing()) for (auto& s : strips) s->updateMeter(); }
 
         Session& session;
+        EffectList effectList;
         juce::Component content;
         juce::Viewport view;
         std::vector<std::unique_ptr<Strip>> strips;
     };
 }
 
-std::unique_ptr<Panel> createMixerPanel (Session& s)    { return std::make_unique<MixerPanel> (s); }
+std::unique_ptr<Panel> createMixerPanel (Session& s, PluginWindows& w, std::function<void()> searchPlugins)
+{
+    return std::make_unique<MixerPanel> (s, w, std::move (searchPlugins));
+}
 }

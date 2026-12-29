@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /*  Windows, tabs and dragging, with real windows and simulated mouse events. */
-#include "TestUtils.h"
-#include "ui/DockManager.h"
-#include "ui/Panels.h"
+#include "SessionRig.h"
+#include "song/SongEdits.h"
+#include "song/SongFile.h"
+#include "ui/MainComponent.h"
 
 using namespace test;
 using juce::Point;
 
 namespace
 {
-    void pump (int ms = 40)       { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
-
     struct DummyPanel : ui::Panel
     {
         juce::Component* getToolbar() override      { return nullptr; }
@@ -282,10 +281,121 @@ namespace
         check ("... and the drags among them reached the windows", rig.numDragMoves > 1000, juce::String (rig.numDragMoves) + " movements");
     }
 
+    /** The whole window, with the panels, the menus and all shortcuts that open no file dialog. */
+    void testMainWindow (te::Engine& engine)
+    {
+        std::cout << "\nMain window" << std::endl;
+        TemporaryFolder data;
+        juce::PropertiesFile settings (data.getChildFile ("test.settings"), SessionRig::getOptions());
+        juce::DocumentWindow window ("SK_DAW", juce::Colours::black, juce::DocumentWindow::allButtons);
+        ui::MainComponent main (engine, settings);
+        main.setSize (900, 640);
+        window.setUsingNativeTitleBar (true);
+        window.setContentNonOwned (&main, true);
+        window.setTopLeftPosition (30, 60);
+        window.setVisible (true);
+        main.start ({});
+        pump (100);
+        auto& session = main.getSession();
+        check ("The demo song is there the first time", song::getLength (session.getSong()) > 0.0 && ! main.getProject().isModified());
+
+        // Straight to the window, so that neither the real mouse nor other windows matter.
+        auto time = juce::Time::currentTimeMillis();
+        const auto mouse = [&] (Point<int> p, juce::ModifierKeys mods)
+        {
+            juce::ModifierKeys::currentModifiers = mods;
+            window.getPeer()->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, window.getLocalPoint (&main, p).toFloat(), mods,
+                                                juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation, time += 15);
+        };
+        const auto closeMenus = []
+        {
+            juce::PopupMenu::dismissAllActiveMenus();
+            juce::ModalComponentManager::getInstance()->cancelAllModalComponents();
+        };
+
+        using K = juce::KeyPress;
+        constexpr int ctrl = juce::ModifierKeys::ctrlModifier, shift = juce::ModifierKeys::shiftModifier, alt = juce::ModifierKeys::altModifier;
+        const std::pair<int, int> keys[] {
+            { K::F5Key, 0 }, { K::F6Key, 0 }, { K::F7Key, 0 }, { K::F8Key, alt }, { K::F9Key, 0 }, { K::F12Key, 0 }, { K::tabKey, 0 }, { K::returnKey, 0 }, { 'h', ctrl | shift },
+            { K::spaceKey, shift }, { K::escapeKey, 0 }, { 'l', 0 }, { K::numberPadMultiply, 0 }, { K::numberPadDivide, 0 }, { 'z', ctrl }, { 'z', ctrl }, { 'y', ctrl },
+            { K::F4Key, ctrl }, { K::F4Key, shift }, { K::F4Key, 0 }, { K::F2Key, 0 }, { 'c', ctrl | shift }, { K::deleteKey, ctrl | shift }, { '1', 0 }, { '2', 0 }, { '5', 0 }, { '9', 0 }, { '0', 0 },
+            { '1', ctrl }, { '4', ctrl }, { K::upKey, 0 }, { K::downKey, 0 }, { K::upKey, alt }, { K::downKey, alt }, { K::leftKey, 0 }, { K::rightKey, 0 }, { K::leftKey, ctrl | shift },
+            { K::rightKey, ctrl | shift }, { 'c', alt }, { K::deleteKey, alt }, { 'p', 0 }, { 'b', 0 }, { 'd', 0 }, { 't', 0 }, { 'c', 0 }, { 'e', 0 }, { 'a', ctrl }, { 'a', ctrl }, { 'd', ctrl },
+            { 'c', ctrl }, { 'x', ctrl }, { 'v', ctrl }, { 'v', ctrl }, { 'b', ctrl }, { K::deleteKey, 0 }, { K::leftKey, shift }, { K::rightKey, shift }, { K::upKey, shift }, { K::downKey, shift },
+            { K::leftKey, alt }, { K::rightKey, alt }, { K::upKey, ctrl }, { K::downKey, ctrl }, { 'q', shift }, { 'g', ctrl }, { 'm', alt }, { 'm', alt | shift }, { K::pageUpKey, 0 }, { K::pageDownKey, 0 },
+            { '1', shift }, { '4', shift }, { '5', shift }, { 's', 0 }, { 'm', 0 }, { 'l', ctrl }, { 'f', ctrl } };
+
+        juce::Random random (11);
+        juce::String problem;
+        std::set<std::pair<int, int>> used;
+        size_t largest = 0;
+
+        for (int i = 0; i < 6000 && problem.isEmpty(); ++i)
+        {
+            const auto anywhere = [&] { return Point<int> (random.nextInt (main.getWidth()), random.nextInt (main.getHeight())); };
+
+            if (random.nextInt (5) < 2)
+            {
+                const auto key = keys[random.nextInt ((int) std::size (keys))];
+
+                if (main.handleKey (K (key.first, key.second, key.second == 0 && key.first < 128 ? (juce::juce_wchar) key.first : 0)))
+                    used.insert (key);
+            }
+            else
+            {
+                const int buttons[] { juce::ModifierKeys::leftButtonModifier, juce::ModifierKeys::leftButtonModifier, juce::ModifierKeys::leftButtonModifier,
+                                      juce::ModifierKeys::rightButtonModifier, juce::ModifierKeys::middleButtonModifier };
+                const int modifiers[] { 0, 0, 0, ctrl, shift, alt };
+                const auto mods = juce::ModifierKeys (buttons[random.nextInt (5)] | modifiers[random.nextInt (6)]);
+                const auto from = anywhere(), to = random.nextInt (3) == 0 ? from : from + Point<int> (random.nextInt (300) - 150, random.nextInt (200) - 100);
+                time += random.nextInt (4) == 0 ? 20 : 2000;            // sometimes a double click
+                mouse (from, {});
+
+                for (int step = 0; step <= 4; ++step)
+                    mouse (from + (to - from) * step / 4, mods);
+
+                // The song can be replaced in the middle of a drag, for example by a key.
+                if (random.nextInt (12) == 0)
+                    main.handleKey (K ('z', ctrl, 0));
+
+                mouse (to, {});
+            }
+
+            closeMenus();
+
+            if (i % 8 == 0)
+                pump (1);
+
+            largest = std::max (largest, session.getSong().playlist.size());
+
+            if (std::string why; ! song::isValid (session.getSong(), &why))
+                problem = "step " + juce::String (i) + ": " + why;
+            else if (session.getPattern() >= (int) session.getSong().patterns.size() || session.getChannel() >= (int) session.getSong().channels.size()
+                      || session.getInsert() > session.getMasterIndex())
+                problem = "step " + juce::String (i) + ": something is selected that does not exist";
+            else if (! main.getDock().getLayout().isValid())
+                problem = "step " + juce::String (i) + ": the layout is not valid";
+        }
+
+        check ("6000 random clicks, drags and keys leave a valid song", problem.isEmpty(), problem);
+        check ("... and most keys did something", used.size() > std::size (keys) * 2 / 3, juce::String ((int) used.size()) + " of " + juce::String ((int) std::size (keys)));
+        check ("... and the playlist was used", largest > 10, juce::String ((int) largest) + " clips");
+
+        // What was made can be stored and read again.
+        const auto file = data.getChildFile ("random.skdaw");
+        const auto song = session.getSong();
+        const auto saved = main.getProject().save (file), opened = main.getProject().open (file);
+        check ("The result can be saved and opened", saved.wasOk() && opened.wasOk() && song::toText (session.getSong()) == song::toText (song),
+               saved.getErrorMessage() + opened.getErrorMessage());
+        juce::ModifierKeys::currentModifiers = {};
+        window.clearContentComponent();
+    }
+
     void testPiano (te::Engine& engine)
     {
         std::cout << "\nPiano" << std::endl;
-        ui::Session session (engine);
+        SessionRig sessionRig (engine);
+        auto& session = sessionRig.session;
         auto panel = ui::createNotesPanel (session);
         panel->setSize (600, 400);
 
@@ -314,7 +424,8 @@ namespace
     /** There is no sound card in this test. Waiting for one would freeze the window. */
     void testPreviewWithoutDevice (te::Engine& engine)
     {
-        ui::Session session (engine);
+        SessionRig sessionRig (engine);
+        auto& session = sessionRig.session;
         const auto start = juce::Time::getMillisecondCounterHiRes();
 
         for (int i = 0; i < 5; ++i)
@@ -327,10 +438,11 @@ namespace
     void testTransport (te::Engine& engine)
     {
         std::cout << "\nTransport" << std::endl;
-        ui::Session session (engine);
+        SessionRig sessionRig (engine);
+        auto& session = sessionRig.session;
         ui::TransportBar bar (session);
 
-        for (auto* name : { "Rediger", "Vis", "Oppsett", "Lyd" })
+        for (auto* name : { "Fil", "Rediger", "Legg til", "Vis", "Oppsett", "Valg", "Hjelp" })
             bar.addMenu (name, [] { return juce::PopupMenu(); });
 
         juce::String overlap;
@@ -341,7 +453,7 @@ namespace
 
             for (auto* a : bar.getChildren())
                 for (auto* b : bar.getChildren())
-                    if (a != b && a->getBounds().intersects (b->getBounds()))
+                    if (a != b && a->isVisible() && b->isVisible() && a->getBounds().intersects (b->getBounds()))
                         overlap = "at " + juce::String (width);
         }
 
@@ -367,9 +479,13 @@ namespace
     }
 }
 
-int main()
+int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI init;
+
+    if (isPluginSearch (juce::StringArray (argv + 1, argc - 1)))
+        return 0;
+
     theme::Look look;
     juce::LookAndFeel::setDefaultLookAndFeel (&look);
 
@@ -381,10 +497,11 @@ int main()
     }
 
     {
-        te::Engine engine ("SkDawUiTest", nullptr, std::make_unique<Behaviour>());
+        te::Engine engine ("SkDawUiTest", nullptr, std::make_unique<ScanningBehaviour>());
         testTransport (engine);
         testPiano (engine);
         testPreviewWithoutDevice (engine);
+        testMainWindow (engine);
     }
 
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);

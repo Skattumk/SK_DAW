@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#include "ui/Actions.h"
+#include "ui/EditTools.h"
+#include "ui/Effects.h"
 #include "ui/Panels.h"
 
 namespace ui
@@ -8,18 +11,20 @@ namespace
     constexpr auto foldersKey = "soundFolders";
     constexpr auto extensions = "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3";
 
-    /** Sounds: the built-in ones, and folders the user adds. One click plays a sound, two put it on the selected channel. */
+    /** Sounds, plugins and effects. One click plays a sound, two use it. Everything can be dragged to where it should go. */
     class BrowserPanel : public Panel,
                          private juce::ListBoxModel,
                          private juce::ChangeListener
     {
     public:
-        BrowserPanel (Session& s, juce::PropertiesFile& f) : session (s), settings (f)
+        BrowserPanel (Session& s, PluginWindows& w, juce::PropertiesFile& f, std::function<void()> searchForPlugins)
+            : session (s), windows (w), settings (f), searchPlugins (std::move (searchForPlugins))
         {
+            session.getPluginLibrary().addChangeListener (this);
             formats.registerBasicFormats();
             thumbnail.addChangeListener (this);
 
-            search.setTextToShowWhenEmpty (theme::utf8 ("Søk i lyder"), theme::textDim);
+            search.setTextToShowWhenEmpty (theme::utf8 ("Søk"), theme::textDim);
             search.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
             search.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
             search.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
@@ -30,29 +35,60 @@ namespace
             addAndMakeVisible (search);
 
             list.setModel (this);
-            list.setRowHeight (29);
+            list.setRowHeight (26);
             list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
             addAndMakeVisible (list);
 
             addFolder.onClick = [this] { chooseFolder(); };
             toolbar.addAndMakeVisible (addFolder);
 
-            roots.push_back ({ theme::utf8 ("Innebygde lyder"), {}, true, 0 });
+            roots.push_back ({ theme::utf8 ("Innebygde lyder"), {}, true, Kind::builtIn });
+            roots.push_back ({ "Effekter", {}, false, Kind::effects });
+            roots.push_back ({ "VST3-instrumenter", {}, false, Kind::instruments });
+            roots.push_back ({ "VST3-effekter", {}, false, Kind::pluginEffects });
 
             for (auto& path : juce::StringArray::fromLines (settings.getValue (foldersKey)))
                 if (juce::File::isAbsolutePath (path))
-                    roots.push_back ({ juce::File (path).getFileName(), juce::File (path), false, 0 });
+                    roots.push_back ({ juce::File (path).getFileName(), juce::File (path), false, Kind::folder });
 
             rebuild();
         }
 
         ~BrowserPanel() override
         {
+            session.getPluginLibrary().removeChangeListener (this);
             thumbnail.removeChangeListener (this);
             list.setModel (nullptr);
         }
 
         juce::Component* getToolbar() override      { return &toolbar; }
+
+        bool handleKey (const juce::KeyPress& k) override
+        {
+            const auto selected = list.getSelectedRow();
+
+            if (isKey (k, 'f', ctrl))
+                return search.grabKeyboardFocus(), true;
+
+            if (isKey (k, juce::KeyPress::returnKey) && selected >= 0 && selected < (int) rows.size() && ! rows[(size_t) selected].isFolder)
+                return use (rows[(size_t) selected]), true;
+
+            // Through the sounds, and play each one.
+            for (auto step : { -1, 1 })
+                if (isKey (k, step < 0 ? juce::KeyPress::upKey : juce::KeyPress::downKey, shift))
+                {
+                    for (int i = selected + step; i >= 0 && i < (int) rows.size(); i += step)
+                        if (! rows[(size_t) i].sound.empty())
+                        {
+                            list.selectRow (i);
+                            return listen (rows[(size_t) i]), true;
+                        }
+
+                    return true;
+                }
+
+            return false;
+        }
 
         void resized() override
         {
@@ -82,13 +118,6 @@ namespace
             g.setFont (theme::font (12.0f));
             g.setColour (theme::textDim);
 
-            if (selectedName.isEmpty())
-            {
-                g.drawFittedText (theme::utf8 ("Klikk på en lyd for å høre den. Dobbeltklikk bruker den i kanalen du har valgt."),
-                                  area, juce::Justification::topLeft, 4, 1.0f);
-                return;
-            }
-
             auto line = area.removeFromTop (18);
 
             if (thumbnail.getTotalLength() > 0.0)
@@ -104,12 +133,14 @@ namespace
         }
 
     private:
+        enum class Kind { builtIn, effects, instruments, pluginEffects, folder };
+
         struct Root
         {
             juce::String name;
-            juce::File folder;      ///< empty for the built-in sounds
+            juce::File folder;      ///< empty unless it is a folder
             bool open = false;
-            int depth = 0;
+            Kind kind = Kind::folder;
         };
 
         struct Row
@@ -119,15 +150,18 @@ namespace
             juce::File folder;
             bool isFolder = false, isOpen = false, isRoot = false;
             int depth = 0;
+            Kind kind = Kind::folder;
+            std::string effect;                             ///< one of our own
+            std::optional<juce::PluginDescription> plugin = {};
         };
 
         juce::Rectangle<int> getWell() const            { return getLocalBounds().reduced (6, 0).withTrimmedBottom (6); }
 
         juce::Rectangle<int> getPreviewArea() const
         {
-            // Small windows keep the list instead.
+            // Only when there is a sound to show. Small windows keep the list instead.
             const auto well = getWell();
-            return well.getHeight() < 260 ? juce::Rectangle<int>() : well.withTop (well.getBottom() - 92);
+            return selectedName.isEmpty() || well.getHeight() < 260 ? juce::Rectangle<int>() : well.withTop (well.getBottom() - 92);
         }
 
         void rebuild()
@@ -142,25 +176,59 @@ namespace
 
             lastSearch = text;
 
+            const auto matches = [&] (const juce::String& name) { return text.isEmpty() || name.containsIgnoreCase (text); };
+
             for (auto& root : roots)
             {
-                const bool builtIn = root.folder == juce::File();
                 const bool open = root.open || text.isNotEmpty();
-                rows.push_back ({ root.name, {}, root.folder, true, open, true, 0 });
+                const auto header = rows.size();
+                rows.push_back ({ root.name, {}, root.folder, true, open, true, 0, root.kind, {}, {} });
 
                 if (! open)
                     continue;
 
-                if (builtIn)
+                switch (root.kind)
                 {
-                    for (auto& s : Session::getBuiltInSounds())
-                        if (text.isEmpty() || s.second.containsIgnoreCase (text))
-                            rows.push_back ({ s.second, s.first, {}, false, false, false, 1 });
+                    case Kind::builtIn:
+                        for (auto* sounds : { &Session::getBuiltInSounds(), &Session::getSynths() })
+                            for (auto& s : *sounds)
+                                if (matches (s.second))
+                                    rows.push_back ({ s.second, s.first, {}, false, false, false, 1, root.kind, {}, {} });
+
+                        break;
+
+                    case Kind::effects:
+                        for (auto& e : effects::getAll())
+                            if (matches (theme::utf8 (e.name)))
+                                rows.push_back ({ theme::utf8 (e.name), {}, {}, false, false, false, 1, root.kind, e.type, {} });
+
+                        break;
+
+                    case Kind::instruments:
+                    case Kind::pluginEffects:
+                    {
+                        const auto& library = session.getPluginLibrary();
+                        const auto plugins = root.kind == Kind::instruments ? library.getInstruments() : library.getEffects();
+
+                        for (auto& d : plugins)
+                            if (matches (d.name) || matches (d.manufacturerName))
+                                rows.push_back ({ d.name, {}, {}, false, false, false, 1, root.kind, {}, d });
+
+                        // Nothing is looked for before the user asks.
+                        if (plugins.empty() && text.isEmpty())
+                            rows.push_back ({ library.isSearching() ? theme::utf8 ("Søker …") : theme::utf8 ("Søk etter plugins …"), {}, {}, false, false, false, 1, root.kind, {}, {} });
+
+                        break;
+                    }
+
+                    case Kind::folder:
+                        addContents (root.folder, 1, text);
+                        break;
                 }
-                else
-                {
-                    addContents (root.folder, 1, text);
-                }
+
+                // Headings without a hit only get in the way.
+                if (text.isNotEmpty() && rows.size() == header + 1)
+                    rows.pop_back();
             }
 
             list.updateContent();
@@ -195,7 +263,7 @@ namespace
 
                 // While searching, only the hits are listed.
                 if (text.isEmpty())
-                    rows.push_back ({ f.getFileName(), {}, f, true, open, false, depth });
+                    rows.push_back ({ f.getFileName(), {}, f, true, open, false, depth, Kind::folder, {}, {} });
 
                 if (open)
                     addContents (f, depth + 1, text);
@@ -203,9 +271,10 @@ namespace
 
             for (auto& f : files)
                 if ((int) rows.size() < maxRows && (text.isEmpty() || f.getFileName().containsIgnoreCase (text)))
-                    rows.push_back ({ f.getFileNameWithoutExtension(), f.getFullPathName().toStdString(), {}, false, false, false, text.isEmpty() ? depth : 1 });
+                    rows.push_back ({ f.getFileNameWithoutExtension(), f.getFullPathName().toStdString(), {}, false, false, false, text.isEmpty() ? depth : 1, Kind::folder, {}, {} });
         }
 
+        juce::String getNameForRow (int i) override     { return i >= 0 && i < (int) rows.size() ? rows[(size_t) i].name : juce::String(); }
         int getNumRows() override       { return (int) rows.size(); }
 
         void paintListBoxItem (int index, juce::Graphics& g, int w, int h, bool selected) override
@@ -228,14 +297,17 @@ namespace
             if (row.isFolder)
                 theme::drawIcon (g, row.isOpen ? theme::Icon::down : theme::Icon::right, { (float) x, (float) h / 2.0f - 8.0f, 16.0f, 16.0f }, theme::textDim);
 
-            g.setColour (row.isRoot || selected ? theme::text : theme::textSoft);
-            g.setFont (theme::font (13.0f, row.isRoot));
+            g.setColour (row.isRoot ? theme::textDim : selected ? juce::Colours::white : theme::text);
+            g.setFont (theme::font (row.isRoot ? 12.0f : 13.0f, row.isRoot));
             g.drawText (row.name, x + 20, 0, w - x - 26, h, juce::Justification::centredLeft);
         }
 
         void listBoxItemClicked (int index, const juce::MouseEvent& e) override
         {
             const auto row = rows[(size_t) index];
+
+            if (e.mods.isPopupMenu() && ! row.isFolder)
+                return showItemMenu (row);
 
             if (e.mods.isPopupMenu() && row.isRoot && row.folder != juce::File())
             {
@@ -255,7 +327,7 @@ namespace
                 if (row.isRoot)
                 {
                     for (auto& r : roots)
-                        if (r.folder == row.folder)
+                        if (r.folder == row.folder && r.kind == row.kind)
                             r.open = ! r.open;
                 }
                 else if (openFolders.contains (row.folder.getFullPathName()))
@@ -266,27 +338,104 @@ namespace
                 return rebuild();
             }
 
-            selectedName = row.name;
-            session.preview (row.sound);
-            thumbnail.setSource (new juce::FileInputSource (session.getSoundFile (row.sound)));
-            repaint();
+            if (isSearchRow (row))
+                return searchPlugins();
+
+            listen (row);
         }
 
         void listBoxItemDoubleClicked (int index, const juce::MouseEvent&) override
         {
-            const auto& row = rows[(size_t) index];
-
-            if (row.isFolder)
-                return;
-
-            session.change ([&, channel = session.getChannel()] (song::Song& s)
-            {
-                s.channels[(size_t) channel].sound = row.sound;
-                s.channels[(size_t) channel].name = row.name.toStdString();
-            });
+            if (const auto row = rows[(size_t) index]; ! row.isFolder && ! isSearchRow (row))
+                use (row);
         }
 
-        void changeListenerCallback (juce::ChangeBroadcaster*) override     { repaint(); }
+        juce::var getDragSourceDescription (const juce::SparseSet<int>& selected) override
+        {
+            const auto& row = rows[(size_t) selected[0]];
+
+            if (row.plugin)
+                return juce::String (row.kind == Kind::instruments ? "instrument:" : "effect:") + row.plugin->createIdentifierString();
+
+            if (! row.effect.empty())
+                return "own:" + juce::String (row.effect);
+
+            return row.sound.empty() ? juce::var() : juce::var ("sound:" + juce::String::fromUTF8 (row.sound.c_str()) + "\n" + row.name);
+        }
+
+        static bool isSearchRow (const Row& row)        { return ! row.isFolder && row.sound.empty() && row.effect.empty() && ! row.plugin; }
+
+        void listen (const Row& row)
+        {
+            const bool hadPreview = selectedName.isNotEmpty();
+            selectedName = row.sound.empty() || Session::isSynth (row.sound) ? juce::String() : row.name;
+
+            if (selectedName.isNotEmpty())
+            {
+                session.preview (row.sound);
+                thumbnail.setSource (new juce::FileInputSource (session.getSoundFile (row.sound)));
+            }
+
+            if (hadPreview != selectedName.isNotEmpty())
+                resized();
+
+            repaint();
+        }
+
+        /** Puts it where it belongs: a sound on the selected channel, an instrument on a new one, an effect on the selected insert. */
+        void use (const Row& row)
+        {
+            if (row.plugin && row.kind == Kind::instruments)
+            {
+                actions::addChannel (session, *row.plugin);
+
+                if (const auto& instrument = session.getSong().channels.back().instrument)
+                    windows.show (instrument->id);
+            }
+            else if (row.plugin || ! row.effect.empty())
+            {
+                if (row.plugin)
+                    actions::addEffect (session, session.getInsert(), *row.plugin);
+                else
+                    actions::addEffect (session, session.getInsert(), row.effect.c_str());
+
+                windows.show (song::getEffects (session.getSong(), session.getInsert()).back().id);
+            }
+            else if (! row.sound.empty())
+            {
+                actions::replaceSound (session, session.getChannel(), row.sound, row.name);
+            }
+        }
+
+        void showItemMenu (const Row& row)
+        {
+            juce::PopupMenu menu;
+
+            if (! row.sound.empty())
+            {
+                menu.addItem ("Bruk i valgt kanal", [this, row] { use (row); });
+                menu.addItem ("Legg til som ny kanal", [this, row] { actions::addChannel (session, row.sound, row.name); });
+            }
+            else if (row.kind == Kind::instruments && row.plugin)
+            {
+                menu.addItem ("Legg til som ny kanal", [this, row] { use (row); });
+            }
+            else if (! isSearchRow (row))
+            {
+                menu.addItem ("Legg til i valgt mixer-spor", [this, row] { use (row); });
+            }
+
+            if (menu.getNumItems() > 0)
+                menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
+        }
+
+        void changeListenerCallback (juce::ChangeBroadcaster* source) override
+        {
+            if (source == &thumbnail)
+                repaint();
+            else
+                rebuild();
+        }
 
         void chooseFolder()
         {
@@ -301,7 +450,7 @@ namespace
                     if (r.folder == c.getResult())
                         return;
 
-                safe->roots.push_back ({ c.getResult().getFileName(), c.getResult(), true, 0 });
+                safe->roots.push_back ({ c.getResult().getFileName(), c.getResult(), true, Kind::folder });
                 safe->storeFolders();
                 safe->rebuild();
             });
@@ -326,9 +475,35 @@ namespace
         };
 
         Session& session;
+        PluginWindows& windows;
         juce::PropertiesFile& settings;
+        std::function<void()> searchPlugins;
         juce::TextEditor search;
-        juce::ListBox list;
+        /** What is dragged looks like a small key with the name. */
+        struct List : juce::ListBox
+        {
+            juce::ScaledImage createSnapshotOfRows (const juce::SparseSet<int>& selected, int& x, int& y) override
+            {
+                const auto name = selected.isEmpty() ? juce::String() : getListBoxModel()->getNameForRow (selected[0]);
+                const auto font = theme::font (13.0f, true);
+                const int w = juce::jmin (260, theme::textWidth (font, name) + 28), h = 28;
+                juce::Image image (juce::Image::ARGB, w * 2, h * 2, true);
+                juce::Graphics g (image);
+                g.addTransform (juce::AffineTransform::scale (2.0f));
+                theme::drawKey (g, juce::Rectangle<int> (w, h).toFloat(), 4.0f, theme::KeyLook::hover);
+                g.setColour (theme::text);
+                g.setFont (font);
+                g.drawText (name, juce::Rectangle<int> (w, h), juce::Justification::centred);
+
+                // Below and to the right of the mouse, so that it does not hide where it lands.
+                const auto mouse = getMouseXYRelative();
+                x = mouse.x + 12;
+                y = mouse.y + 8;
+                return { image, 2.0 };
+            }
+        };
+
+        List list;
         KeyButton addFolder { theme::Icon::plus, "Legg til en mappe med lyder" };
         Toolbar toolbar { addFolder };
         std::vector<Root> roots;
@@ -345,5 +520,8 @@ namespace
     };
 }
 
-std::unique_ptr<Panel> createBrowserPanel (Session& s, juce::PropertiesFile& f)     { return std::make_unique<BrowserPanel> (s, f); }
+std::unique_ptr<Panel> createBrowserPanel (Session& s, PluginWindows& w, juce::PropertiesFile& f, std::function<void()> searchPlugins)
+{
+    return std::make_unique<BrowserPanel> (s, w, f, std::move (searchPlugins));
+}
 }

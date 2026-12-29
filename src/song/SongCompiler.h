@@ -15,6 +15,7 @@ namespace te = tracktion::engine;
     Channel -> audio track with an instrument, routed to its insert's track.
     Volume, pan and mute -> the track's own volume plugin and mute. Solo becomes mute on the others.
     Placement x channel -> one MIDI clip.
+    Effects -> plugins on the insert's track, before its fader. A VST3 instrument replaces the channel's sound.
 
     It holds references to clips in the edit, so destroy it before the edit.
     This is the only class that translates between the two models.
@@ -24,13 +25,28 @@ class SongCompiler
 public:
     using InstrumentFactory = std::function<te::Plugin::Ptr (te::Edit&, int channel)>;
 
-    SongCompiler (te::Edit&, InstrumentFactory);
+    struct PluginFactory
+    {
+        /** Makes an effect or a VST3, which then has everything it remembered. May return nullptr if it is not installed. */
+        std::function<te::Plugin::Ptr (te::Edit&, const song::Plugin&)> create;
+
+        /** Writes the settings of one of our own effects. A VST3 keeps its own. */
+        std::function<void (te::Plugin&, const song::Plugin&)> apply;
+    };
+
+    SongCompiler (te::Edit&, InstrumentFactory, PluginFactory = {});
 
     /** Applies all differences between the song and the edit. Call on the message thread. */
     void sync (const song::Song&);
 
     te::AudioTrack* getInsertTrack (int index) const    { return insertTracks[(size_t) index]; }
     te::AudioTrack* getChannelTrack (int index) const   { return channelTracks[(size_t) index]; }
+
+    /** The running plugin with this id, or nullptr if it could not be made. */
+    te::Plugin* getPlugin (int id) const;
+
+    /** Tries again at the next sync() to make the plugins that were missing, for example after a scan. */
+    void retryMissingPlugins();
 
     /** Number of clips rewritten by the last sync(). */
     int getNumClipsTouched() const                      { return clipsTouched; }
@@ -53,9 +69,19 @@ private:
     te::AudioTrack* addTrack (const std::string& name);
     static void apply (te::AudioTrack&, Strip& current, const Strip& wanted);
     void syncInstrument (const song::Song&, size_t channel);
+    void syncChain (te::PluginList&, const std::vector<song::Plugin>&);
+    te::Plugin* updatePlugin (const song::Plugin&);
+
+    struct RunningPlugin
+    {
+        te::Plugin::Ptr plugin;             ///< nullptr if it could not be made
+        song::Plugin settings;              ///< as they were last written. The state is not kept here.
+    };
 
     te::Edit& edit;
     InstrumentFactory createInstrument;
+    PluginFactory factory;
+    std::map<int, RunningPlugin> plugins;   ///< by the id in the song
     std::vector<te::AudioTrack*> insertTracks, channelTracks;
     std::vector<Strip> insertStrips, channelStrips;
     std::optional<double> masterDb;         ///< empty until the first sync, because the engine has a default of its own

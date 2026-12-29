@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /*  The open song as the panels see it: playback on a simulated sound card, undo, and selection. */
-#include "TestUtils.h"
-#include "ui/Session.h"
+#include "SessionRig.h"
 
 using namespace test;
 
@@ -134,12 +133,13 @@ namespace
         session.play();
         const auto loud = player.run (1.5);
         check ("... and does not repeat when that is off", session.getPosition() > 8.5, juce::String (session.getPosition(), 2) + " beats");
+        const auto beforeVolume = session.getSong();
         session.change ([] (song::Song& s) { s.masterDb = -40.0; });
         player.run (0.5);
         const auto quiet = player.run (1.0);
         check ("The master volume is heard", quiet < loud * 0.05f && quiet > 0.0f, juce::String (loud, 3) + " to " + juce::String (quiet, 3));
         session.undo();
-        check ("... and can be undone", session.getSong().masterDb == -3.0);
+        check ("... and can be undone", session.getSong() == beforeVolume);
         session.stop();
         session.setLooping (true);
 
@@ -235,12 +235,12 @@ int main()
     Player player (engine);
 
     {
-        ui::Session session (engine);
-        testUndo (session);
+        SessionRig rig (engine);
+        testUndo (rig.session);
     }
 
-    ui::Session session (engine);
-    testSelection (session);
-    testPlayback (engine, session, player);
+    SessionRig rig (engine);
+    testSelection (rig.session);
+    testPlayback (engine, rig.session, player);
     return finish();
 }

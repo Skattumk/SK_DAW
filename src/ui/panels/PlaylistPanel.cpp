@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "ui/Panels.h"
+#include "ui/EditTools.h"
 #include "ui/PatternChooser.h"
 
 namespace ui
@@ -37,7 +38,7 @@ namespace
                           private juce::ScrollBar::Listener
     {
     public:
-        explicit PlaylistPanel (Session& s) : session (s)
+        PlaylistPanel (Session& s, std::function<void()> open) : session (s), openPattern (std::move (open))
         {
             for (auto* bar : { &horizontal, &vertical })
             {
@@ -50,15 +51,11 @@ namespace
             addAndMakeVisible (lanes);
             lanes.addAndMakeVisible (playhead);
 
-            for (juce::Component* c : { (juce::Component*) &chooser, (juce::Component*) &snapButton, (juce::Component*) &zoomOut, (juce::Component*) &zoomIn })
+            for (juce::Component* c : { (juce::Component*) &chooser, (juce::Component*) &tools, (juce::Component*) &snapButton, (juce::Component*) &zoomOut, (juce::Component*) &zoomIn })
                 toolbar.addAndMakeVisible (c);
 
-            snapButton.hasMenuArrow = true;
-            snapButton.icon = theme::Icon::magnet;
-            snapButton.onClick = [this] { showSnapMenu(); };
             zoomIn.onClick = [this] { zoom (1.25, (double) (getWidth() - headerWidth) / 2.0); };
             zoomOut.onClick = [this] { zoom (0.8, (double) (getWidth() - headerWidth) / 2.0); };
-            updateSnapText();
 
             session.addListener (this);
             songChanged();
@@ -111,7 +108,7 @@ namespace
         void mouseMove (const juce::MouseEvent& e) override
         {
             const auto* p = findPlacement (e.getPosition());
-            setMouseCursor (p != nullptr ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+            setMouseCursor (p != nullptr && tools.get() != Tool::remove ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
         }
 
         void mouseDown (const juce::MouseEvent& e) override
@@ -136,56 +133,74 @@ namespace
                 if (e.y < 18)
                 {
                     action = Action::loop;
-                    loopFrom = snapped (beat);
+                    loopFrom = snapped (beat, e.mods);
                     session.beginGesture();
                     session.change ([] (song::Song& s) { s.loopStart = s.loopEnd = 0.0; });
                 }
                 else
                 {
                     action = Action::seek;
-                    session.setPosition (snapped (beat));
+                    session.setPosition (snapped (beat, e.mods));
                 }
 
                 return;
             }
 
             const auto lane = getLaneAt (e.y);
+            const auto* clip = findPlacement (e.getPosition());
+            marquee.isActive = false;
+
+            if (e.mods.isPopupMenu() || (tools.get() == Tool::remove && ! e.mods.isCtrlDown()))
+                return startErasing (e);
+
+            if (e.mods.isCtrlDown() || (tools.get() == Tool::select && clip == nullptr))
+            {
+                // A frame. A click without moving selects or releases one clip.
+                action = Action::select;
+                marquee = { e.getPosition(), e.getPosition(), false };
+                selectedBefore = e.mods.isShiftDown() ? selected : song::Ids();
+                return;
+            }
 
             if (lane < 0)
                 return;
 
             session.beginGesture();
 
-            if (e.mods.isPopupMenu())
+            if (tools.get() == Tool::mute)
             {
-                action = Action::erase;
-                return eraseAt (e.getPosition());
+                action = Action::mute;
+                muteTo = clip == nullptr || ! clip->mute;
+                return muteAt (e.getPosition());
             }
 
-            action = Action::move;
-
-            if (const auto* p = findPlacement (e.getPosition()))
+            if (clip != nullptr)
             {
-                auto held = *p;
-                session.selectPattern (held.pattern);
+                session.selectPattern (clip->pattern);
+                heldId = clip->id;
 
-                // Shift leaves a copy behind.
+                if (selected.count (heldId) == 0)
+                    selected = tools.get() == Tool::select ? song::Ids { heldId } : song::Ids();
+
+                moving = selected.empty() ? song::Ids { heldId } : selected;
+
                 if (e.mods.isShiftDown())
-                {
-                    held.id = getNextId();
-                    session.change ([&] (song::Song& s) { s.playlist.push_back (held); });
-                }
+                    leaveCopies();
 
-                heldId = held.id;
-                grabBeat = beat - held.startBeat;
+                return startMoving (beat, lane);
+            }
+
+            selected.clear();
+            place (snapButton.floor (beat, e.mods), lane);
+
+            if (tools.get() == Tool::paint)
+            {
+                action = Action::paint;
                 return;
             }
 
-            const auto length = session.getSong().patterns[(size_t) session.getPattern()].lengthBeats;
-            const auto start = std::floor (beat / getSnap()) * getSnap();
-            heldId = getNextId();
-            grabBeat = juce::jmin (beat - start, length);
-            session.change ([&, this] (song::Song& s) { s.playlist.push_back ({ heldId, session.getPattern(), start, lane }); });
+            moving = { heldId };
+            startMoving (beat, lane);
         }
 
         void mouseDrag (const juce::MouseEvent& e) override
@@ -200,25 +215,52 @@ namespace
                     updateScrollBars();
                     break;
 
-                case Action::seek:      session.setPosition (snapped (beat)); break;
+                case Action::seek:      session.setPosition (snapped (beat, e.mods)); break;
                 case Action::erase:     eraseAt (e.getPosition()); break;
+                case Action::mute:      muteAt (e.getPosition()); break;
+
+                case Action::select:
+                    marquee.end = e.getPosition();
+                    marquee.isActive = marquee.isActive || e.getDistanceFromDragStart() > 3;
+                    selectInFrame();
+                    break;
 
                 case Action::loop:
                 {
-                    const auto to = snapped (beat);
+                    const auto to = snapped (beat, e.mods);
                     session.change ([&, this] (song::Song& s) { s.loopStart = juce::jmin (loopFrom, to); s.loopEnd = juce::jmax (loopFrom, to); });
+                    break;
+                }
+
+                case Action::paint:
+                {
+                    // One after the other, as far as the mouse goes.
+                    const auto* last = findId (heldId);
+
+                    if (last != nullptr)
+                    {
+                        const auto next = last->startBeat + session.getSong().patterns[(size_t) last->pattern].lengthBeats;
+
+                        if (beat >= next && next < song::maxSongBeats)
+                            place (next, last->track);
+                    }
+
                     break;
                 }
 
                 case Action::move:
                 {
-                    const auto start = juce::jmax (0.0, std::round ((beat - grabBeat) / getSnap()) * getSnap());
                     const auto lane = juce::jlimit (0, (int) session.getSong().tracks.size() - 1, (e.y - rulerHeight + (int) scrollY) / laneHeight);
+                    const auto held = std::find_if (original.begin(), original.end(), [this] (auto& p) { return p.id == heldId; });
+
+                    if (held == original.end())
+                        break;
+
+                    const auto distance = snapped (held->startBeat + beat - grabBeat, e.mods) - held->startBeat;
                     session.change ([&, this] (song::Song& s)
                     {
-                        for (auto& p : s.playlist)
-                            if (p.id == heldId)
-                                p.startBeat = start, p.track = lane;
+                        s.playlist = original;
+                        song::moveClips (s.playlist, moving, distance, lane - grabLane, (int) s.tracks.size());
                     });
                     break;
                 }
@@ -227,12 +269,87 @@ namespace
             }
         }
 
-        void mouseUp (const juce::MouseEvent&) override
+        void mouseUp (const juce::MouseEvent& e) override
         {
-            if (action == Action::move || action == Action::erase || action == Action::loop)
+            if (action == Action::move || action == Action::erase || action == Action::loop || action == Action::mute || action == Action::paint)
                 session.endGesture();
 
+            if (action == Action::select && ! marquee.isActive)
+            {
+                if (const auto* clip = findPlacement (e.getPosition()))
+                {
+                    if (selected.erase (clip->id) == 0)
+                        selected.insert (clip->id);
+                }
+                else
+                {
+                    selected.clear();
+                }
+            }
+
             action = Action::none;
+            marquee.isActive = false;
+            repaint();
+        }
+
+        void mouseDoubleClick (const juce::MouseEvent& e) override
+        {
+            if (const auto* clip = findPlacement (e.getPosition()); clip != nullptr && ! e.mods.isPopupMenu() && tools.get() != Tool::remove)
+            {
+                session.selectPattern (clip->pattern);
+                openPattern();
+            }
+        }
+
+        bool handleKey (const juce::KeyPress& k) override
+        {
+            using juce::KeyPress;
+            const auto edit = [this] (const std::function<void (song::Song&)>& f) { session.change (f); return true; };
+            const auto move = [&] (double beats, int lanesDown)
+            {
+                return edit ([&] (song::Song& s) { song::moveClips (s.playlist, selected, beats, lanesDown, (int) s.tracks.size()); });
+            };
+
+            if (tools.handleKey (k))                            return true;
+            if (isKey (k, KeyPress::pageUpKey))                 return zoomCentre (1.25), true;
+            if (isKey (k, KeyPress::pageDownKey))               return zoomCentre (0.8), true;
+            if (isKey (k, '1', shift))                          return setZoom (70.0), true;
+            if (isKey (k, '2', shift))                          return setZoom (17.5), true;
+            if (isKey (k, '3', shift))                          return setZoom (6.0), true;
+            if (isKey (k, '4', shift))                          return showRange (0.0, juce::jmax (4.0, song::getLength (session.getSong()))), true;
+            if (isKey (k, '5', shift))                          return showSelection(), true;
+            if (isKey (k, 'v', ctrl))                           return paste(), true;
+
+            if (isKey (k, 'a', ctrl))
+            {
+                for (auto& p : session.getSong().playlist)
+                    selected.insert (p.id);
+
+                return repaint(), true;
+            }
+
+            // The rest needs a selection. Without one the key may mean something else.
+            if (selected.empty())
+                return false;
+
+            const auto step = snapButton.getStep();
+
+            if (isKey (k, 'd', ctrl))                           return selected.clear(), repaint(), true;
+            if (isKey (k, 'c', ctrl))                           return copy(), true;
+            if (isKey (k, 'x', ctrl))                           return copy(), edit ([this] (song::Song& s) { song::removeClips (s.playlist, selected); });
+            if (isKey (k, KeyPress::deleteKey))                 return edit ([this] (song::Song& s) { song::removeClips (s.playlist, selected); });
+            if (isKey (k, 'b', ctrl))                           return copy(), paste(), true;
+            if (isKey (k, 'q', shift))                          return edit ([&] (song::Song& s) { song::quantiseClips (s.playlist, selected, step); });
+            if (isKey (k, 'm', alt))                            return edit ([this] (song::Song& s) { setMuted (s, true); });
+            if (isKey (k, 'm', alt | shift))                    return edit ([this] (song::Song& s) { setMuted (s, false); });
+            if (isKey (k, KeyPress::leftKey, shift))            return move (-step, 0);
+            if (isKey (k, KeyPress::rightKey, shift))           return move (step, 0);
+            if (isKey (k, KeyPress::upKey, shift))              return move (0.0, -1);
+            if (isKey (k, KeyPress::downKey, shift))            return move (0.0, 1);
+            if (isKey (k, KeyPress::leftKey, alt))              return move (-1.0 / 16.0, 0);
+            if (isKey (k, KeyPress::rightKey, alt))             return move (1.0 / 16.0, 0);
+
+            return false;
         }
 
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
@@ -247,14 +364,13 @@ namespace
         }
 
     private:
-        enum class Action { none, move, erase, loop, seek, pan };
+        enum class Action { none, move, erase, loop, seek, pan, select, mute, paint };
 
         double beatToX (double beat) const          { return headerWidth + leftGap + beat * beatWidth - scrollX; }
         double xToBeat (int x) const                { return juce::jmax (0.0, ((double) x - headerWidth - leftGap + scrollX) / beatWidth); }
         int getLaneY (int lane) const               { return rulerHeight + lane * laneHeight - (int) scrollY; }
         int getFirstLane() const                    { return juce::jmax (0, (int) scrollY / laneHeight); }
-        double getSnap() const                      { return snap; }
-        double snapped (double beat) const          { return juce::jmax (0.0, std::round (beat / snap) * snap); }
+        double snapped (double beat, const juce::ModifierKeys& mods) const      { return juce::jlimit (0.0, song::maxSongBeats, snapButton.round (beat, mods)); }
 
         int getLaneAt (int y) const
         {
@@ -262,14 +378,103 @@ namespace
             return y >= rulerHeight && lane < (int) session.getSong().tracks.size() ? lane : -1;
         }
 
-        int getNextId() const
+        const song::Placement* findId (int id) const
         {
-            int id = 0;
-
             for (auto& p : session.getSong().playlist)
-                id = juce::jmax (id, p.id);
+                if (p.id == id)
+                    return &p;
 
-            return id + 1;
+            return nullptr;
+        }
+
+        void place (double beat, int lane)
+        {
+            session.change ([&, this] (song::Song& s)
+            {
+                heldId = song::getFreeId (s.playlist);
+                s.playlist.push_back ({ heldId, session.getPattern(), juce::jmin (beat, song::maxSongBeats), lane });
+            });
+        }
+
+        void startMoving (double beat, int lane)
+        {
+            action = Action::move;
+            original = session.getSong().playlist;
+            grabBeat = beat;
+            grabLane = lane;
+        }
+
+        /** The copies are dragged, and the originals stay. */
+        void leaveCopies()
+        {
+            song::Ids copies;
+            session.change ([&, this] (song::Song& s)
+            {
+                auto id = song::getFreeId (s.playlist);
+
+                for (auto p : song::copyClips (s.playlist, moving))
+                {
+                    heldId = p.id == heldId ? id : heldId;
+                    p.id = id++;
+                    copies.insert (p.id);
+                    s.playlist.push_back (p);
+                }
+            });
+
+            if (! selected.empty())
+                selected = copies;
+
+            moving = copies;
+        }
+
+        void startErasing (const juce::MouseEvent& e)
+        {
+            session.beginGesture();
+            action = Action::erase;
+
+            // One of several selected clips takes the others with it.
+            if (const auto* clip = findPlacement (e.getPosition()); clip != nullptr && selected.count (clip->id) > 0)
+                session.change ([this] (song::Song& s) { song::removeClips (s.playlist, selected); });
+            else
+                eraseAt (e.getPosition());
+        }
+
+        void muteAt (juce::Point<int> at)
+        {
+            if (const auto* p = findPlacement (at); p != nullptr && p->mute != muteTo)
+                session.change ([id = p->id, this] (song::Song& s)
+                {
+                    for (auto& q : s.playlist)
+                        if (q.id == id || (selected.count (id) > 0 && selected.count (q.id) > 0))
+                            q.mute = muteTo;
+                });
+        }
+
+        void setMuted (song::Song& s, bool on) const
+        {
+            for (auto& p : s.playlist)
+                if (selected.count (p.id) > 0)
+                    p.mute = on;
+        }
+
+        void selectInFrame()
+        {
+            selected = selectedBefore;
+
+            if (marquee.isActive)
+                for (auto& p : session.getSong().playlist)
+                    if (getBounds (p).getSmallestIntegerContainer().intersects (marquee.get()))
+                        selected.insert (p.id);
+
+            repaint();
+        }
+
+        void copy()         { clipboard = song::copyClips (session.getSong().playlist, selected); }
+
+        void paste()
+        {
+            if (! clipboard.empty())
+                session.change ([this] (song::Song& s) { selected = song::pasteClips (s, clipboard); });
         }
 
         juce::Rectangle<float> getBounds (const song::Placement& p) const
@@ -302,6 +507,31 @@ namespace
         }
 
         double getEndBeat() const       { return juce::jmax (64.0, std::ceil (song::getLength (session.getSong()) / 4.0) * 4.0 + 32.0); }
+
+        void zoomCentre (double factor)     { zoom (factor, (double) lanes.getWidth() / 2.0); }
+        void setZoom (double width)         { zoomCentre (width / beatWidth); }
+
+        void showRange (double from, double to)
+        {
+            beatWidth = juce::jlimit (3.0, 160.0, (lanes.getWidth() - leftGap - 12) / juce::jmax (1.0, to - from));
+            scrollX = from * beatWidth;
+            updateScrollBars();
+        }
+
+        void showSelection()
+        {
+            double from = song::maxSongBeats, to = 0.0;
+
+            for (auto& p : session.getSong().playlist)
+                if (selected.count (p.id) > 0)
+                {
+                    from = juce::jmin (from, p.startBeat);
+                    to = juce::jmax (to, p.startBeat + session.getSong().patterns[(size_t) p.pattern].lengthBeats);
+                }
+
+            if (to > from)
+                showRange (from, to);
+        }
 
         void zoom (double factor, double around)
         {
@@ -394,6 +624,8 @@ namespace
                 if (const auto b = getBounds (p); b.getSmallestIntegerContainer().intersects (clip))
                     drawClip (g, p, b);
 
+            marquee.draw (g);
+
             drawRuler (g, area, firstBar);
         }
 
@@ -444,7 +676,7 @@ namespace
             const auto& song = session.getSong();
             const auto& pattern = song.patterns[(size_t) p.pattern];
             const auto& tone = theme::tone (pattern.colour);
-            const auto alpha = song::isHeard (song.tracks, p.track) ? 1.0f : 0.45f;
+            const auto alpha = p.mute ? 0.3f : song::isHeard (song.tracks, p.track) ? 1.0f : 0.45f;
 
             g.setColour (juce::Colours::black.withAlpha (0.45f * alpha));
             g.fillRoundedRectangle (b.translated (0.0f, 1.5f), 3.0f);
@@ -467,7 +699,13 @@ namespace
                 g.drawText (juce::String::fromUTF8 (pattern.name.c_str()), b.withHeight (15.0f).reduced (6.0f, 0.0f), juce::Justification::centredLeft, false);
             }
 
-            drawNotes (g, pattern, b.withTrimmedTop (18.0f).withTrimmedBottom (4.0f).reduced (2.0f, 0.0f), tone.ink.withMultipliedAlpha (alpha));
+            drawNotes (g, pattern, b.withTrimmedTop (18.0f).withTrimmedBottom (4.0f).reduced (2.0f, 0.0f), tone.ink.withMultipliedAlpha (0.82f * alpha));
+
+            if (selected.count (p.id) > 0)
+            {
+                g.setColour (theme::accent());
+                g.drawRoundedRectangle (b.reduced (0.75f), 3.0f, 1.5f);
+            }
         }
 
         /** The same pattern right before this one, on the same lane, already shows the name. */
@@ -510,34 +748,10 @@ namespace
                 }
         }
 
-        void showSnapMenu()
-        {
-            juce::PopupMenu menu;
-
-            for (auto& [name, beats] : getSnaps())
-                menu.addItem (name, true, beats == snap, [this, b = beats] { snap = b; updateSnapText(); });
-
-            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (snapButton).withDeletionCheck (*this));
-        }
-
-        static const std::vector<std::pair<juce::String, double>>& getSnaps()
-        {
-            static const std::vector<std::pair<juce::String, double>> all { { "1 takt", 4.0 }, { "1/2 takt", 2.0 }, { "1 slag", 1.0 }, { "1/2 slag", 0.5 }, { "1/4 slag", 0.25 } };
-            return all;
-        }
-
-        void updateSnapText()
-        {
-            for (auto& [name, beats] : getSnaps())
-                if (beats == snap)
-                    snapButton.setButtonText (name);
-
-            toolbar.resized();
-        }
-
         void songChanged() override
         {
             const auto& tracks = session.getSong().tracks;
+            std::erase_if (selected, [this] (int id) { return findId (id) == nullptr; });
 
             while (mutes.size() < tracks.size())
             {
@@ -549,6 +763,9 @@ namespace
                 addAndMakeVisible (*mutes[i]);
                 addAndMakeVisible (*solos[i]);
             }
+
+            mutes.resize (tracks.size());
+            solos.resize (tracks.size());
 
             for (size_t i = 0; i < tracks.size(); ++i)
             {
@@ -576,8 +793,12 @@ namespace
                 auto r = getLocalBounds().withSizeKeepingCentre (getWidth(), 28);
                 owner.chooser.setBounds (r.removeFromLeft (juce::jlimit (0, 180, r.getWidth())));
 
-                const auto snapWidth = owner.snapButton.getIdealWidth();
+                const auto snapWidth = owner.snapButton.getIdealWidth(), toolsWidth = owner.tools.getIdealWidth();
                 const bool all = r.getWidth() > snapWidth + 76, some = r.getWidth() > 72;
+                owner.tools.setVisible (r.getWidth() > snapWidth + 76 + toolsWidth + 16);
+
+                if (owner.tools.isVisible())
+                    owner.tools.setBounds (r.withTrimmedLeft (10).withWidth (toolsWidth));
 
                 for (auto* b : { &owner.zoomIn, &owner.zoomOut })
                 {
@@ -596,22 +817,31 @@ namespace
         };
 
         Session& session;
+        std::function<void()> openPattern;
         juce::Component lanes;
         Playhead playhead;
         juce::ScrollBar horizontal { false }, vertical { true };
         std::vector<std::unique_ptr<SmallKey>> mutes, solos;
         PatternChooser chooser { session };
-        KeyButton snapButton { "1 takt", KeyButton::Style::flat };
+        ToolButtons tools { Tool::draw, Tool::paint, Tool::remove, Tool::mute, Tool::select };
+        SnapButton snapButton { 4.0 };
         KeyButton zoomOut { theme::Icon::zoomOut, "Zoom ut (Ctrl + hjul)" }, zoomIn { theme::Icon::zoomIn, "Zoom inn (Ctrl + hjul)" };
         Toolbar toolbar { *this };
 
-        double beatWidth = 17.5, scrollX = 0.0, scrollY = 0.0, snap = 4.0;
+        double beatWidth = 17.5, scrollX = 0.0, scrollY = 0.0;
         Action action = Action::none;
-        int heldId = 0;
+        int heldId = 0, grabLane = 0;
+        bool muteTo = true;
+        Marquee marquee;
+        song::Ids selected, selectedBefore, moving;
+        std::vector<song::Placement> original, clipboard;
         double grabBeat = 0.0, loopFrom = 0.0;
         juce::Point<double> panStart;
     };
 }
 
-std::unique_ptr<Panel> createPlaylistPanel (Session& s)     { return std::make_unique<PlaylistPanel> (s); }
+std::unique_ptr<Panel> createPlaylistPanel (Session& s, std::function<void()> openPattern)
+{
+    return std::make_unique<PlaylistPanel> (s, std::move (openPattern));
+}
 }

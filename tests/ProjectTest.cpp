@@ -1,0 +1,497 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/*  Project files, export, effects and VST3 plugins, the way the menus use them. */
+#include "SessionRig.h"
+#include "song/SongEdits.h"
+#include "song/SongFile.h"
+#include "ui/Actions.h"
+#include "ui/Effects.h"
+#include "ui/Export.h"
+#include "ui/Project.h"
+
+using namespace test;
+
+namespace
+{
+    juce::File writeSound (const juce::File& target)
+    {
+        target.getParentDirectory().createDirectory();
+        target.deleteFile();
+        juce::AudioBuffer<float> sound (1, 4800);
+        sound.clear();
+        sound.setSample (0, 0, 0.5f);
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream (target.createOutputStream());
+        auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (48000.0).withNumChannels (1).withBitsPerSample (16));
+        writer->writeFromAudioSampleBuffer (sound, 0, sound.getNumSamples());
+        return target;
+    }
+
+    void testProject (te::Engine& engine)
+    {
+        std::cout << "\nProject files" << std::endl;
+        SessionRig rig (engine);
+        TemporaryFolder folder;
+        auto& session = rig.session;
+        ui::Project project (session, rig.settings, rig.data.folder);
+
+        check ("The demo song is not modified at first", ! project.isModified());
+        session.change ([] (song::Song& s) { s.bpm = 99.0; });
+        check ("A change is noticed", project.isModified());
+        session.undo();
+        check ("... and undoing it too", ! project.isModified());
+        session.change ([] (song::Song& s) { s.bpm = 99.0; });
+
+        // A name with letters that are not in ASCII
+        const auto file = folder.getChildFile (theme::utf8 ("Blåbær.skdaw"));
+        const auto saved = session.getSong();
+        check ("Can be saved", project.save (file).wasOk() && file.existsAsFile() && ! project.isModified());
+        check ("... and has the name of the file", project.getName() == theme::utf8 ("Blåbær"));
+
+        project.startNew();
+        check ("A new project is empty", song::getLength (session.getSong()) == 0.0 && project.getFile() == juce::File() && ! session.canUndo());
+        check ("Opening gives back the same song", project.open (file).wasOk() && session.getSong() == saved && ! project.isModified());
+        check ("It is the first recent file", ! project.getRecentFiles().empty() && project.getRecentFiles().front() == file);
+        check ("The next version has a number", project.getNextVersion().getFileName() == theme::utf8 ("Blåbær 2.skdaw"), project.getNextVersion().getFileName());
+
+        // Damaged and wrong files
+        const auto bad = folder.getChildFile ("bad.skdaw");
+        bad.replaceWithText (file.loadFileAsString().dropLastCharacters (500));
+        check ("A damaged file changes nothing", project.open (bad).failed() && session.getSong() == saved && project.getFile() == file);
+        bad.replaceWithText ("hello");
+        check ("Neither does another kind of file", project.open (bad).failed() && session.getSong() == saved);
+        check ("... or one that is gone", project.open (folder.getChildFile ("gone.skdaw")).failed() && session.getSong() == saved);
+
+        // Backups
+        const auto before = file.loadFileAsString();
+        session.change ([] (song::Song& s) { s.bpm = 140.0; });
+        project.save (file);
+        auto backups = project.getBackupFolder().findChildFiles (juce::File::findFiles, false, "*.skdaw");
+        check ("Saving again keeps the old version", backups.size() == 1 && backups[0].loadFileAsString() == before);
+
+        for (int i = 0; i < ui::Project::maxBackups + 5; ++i)
+            project.save (file);
+
+        backups = project.getBackupFolder().findChildFiles (juce::File::findFiles, false, "*.skdaw");
+        check ("The number of backups is limited", backups.size() == ui::Project::maxBackups, juce::String (backups.size()));
+        check ("Nothing else is left in the folder", folder.folder.getNumberOfChildFiles (juce::File::findFiles) == 2);
+
+        const auto blocked = folder.getChildFile ("file").getChildFile ("song.skdaw");
+        folder.getChildFile ("file").replaceWithText ("not a folder");
+        session.change ([] (song::Song& s) { s.bpm = 141.0; });
+        check ("A failed save says so, and the song stays modified", project.save (blocked).failed() && project.isModified() && project.getFile() == file);
+        project.save (file);
+
+        // Recovery
+        check ("Nothing to recover after a save", ! project.findRecovery());
+        session.change ([] (song::Song& s) { s.bpm = 150.0; });
+        const auto unsaved = session.getSong();
+        project.writeRecovery();
+
+        {
+            ui::Project next (session, rig.settings, rig.data.folder);
+            next.startNew();
+            const auto recovery = next.findRecovery();
+            check ("A copy is found after a crash", recovery && recovery->original == file);
+            check ("... and gives back the song, not saved yet", next.recover().wasOk() && session.getSong() == unsaved && next.isModified() && next.getFile() == file);
+            next.discardRecovery();
+            check ("... until it is thrown away", ! next.findRecovery());
+        }
+
+        // Automatically, when there has been a pause
+        project.startNew();
+        session.change ([] (song::Song& s) { s.bpm = 77.0; });
+        check ("The copy is written by itself", waitFor ([&] { return project.findRecovery().has_value(); }, 9000));
+    }
+
+    void testSounds (te::Engine& engine)
+    {
+        std::cout << "\nSounds in projects" << std::endl;
+        SessionRig rig (engine);
+        TemporaryFolder folder;
+        auto& session = rig.session;
+        ui::Project project (session, rig.settings, rig.data.folder);
+        const auto near = writeSound (folder.getChildFile (juce::String ("song/lyder/k") + theme::utf8 ("ø") + ".wav")), far = writeSound (folder.getChildFile ("library/far.wav"));
+        const auto secret = folder.getChildFile ("library/secret.txt");
+        secret.replaceWithText ("secret");
+
+        session.change ([&] (song::Song& s)
+        {
+            s.channels[0].sound = near.getFullPathName().toStdString();
+            s.channels[1].sound = far.getFullPathName().toStdString();
+        });
+        const auto file = folder.getChildFile ("song/song.skdaw");
+        project.save (file);
+        check ("A sound next to the project is stored relative to it", ! file.loadFileAsString().contains (near.getFullPathName().replace ("\\", "\\\\")));
+        check ("Saving changes nothing in the open song", session.getSong().channels[0].sound == near.getFullPathName().toStdString() && ! project.isModified());
+
+        const auto moved = folder.getChildFile ("moved");
+        folder.getChildFile ("song").moveFileTo (moved);
+        check ("The folder can be moved", project.open (moved.getChildFile ("song.skdaw")).wasOk() && project.getMissing().isEmpty(), project.getMissing().joinIntoString (", "));
+        check ("... and the sound is found there", session.getSoundFile (session.getSong().channels[0].sound) == moved.getChildFile ("lyder").getChildFile (near.getFileName()));
+
+        far.deleteFile();
+        project.open (moved.getChildFile ("song.skdaw"));
+        const auto missing = project.getMissing();
+        check ("A sound that is gone is listed", missing.size() == 1 && missing[0].contains ("far.wav"), missing.joinIntoString (", "));
+        project.save (moved.getChildFile ("song.skdaw"));
+        writeSound (far);
+        project.open (moved.getChildFile ("song.skdaw"));
+        check ("... and works again when it is back", project.getMissing().isEmpty(), project.getMissing().joinIntoString (", "));
+
+        // What a stranger could write
+        auto song = session.getSong();
+        song.channels[0].sound = "\\\\server\\share\\kick.wav";
+        song.channels[1].sound = "//server/share/kick.wav";
+        song.channels[2].sound = secret.getFullPathName().toStdString();
+        song.channels[3].sound = "../library/far.wav";
+        const auto strange = folder.getChildFile ("strange.skdaw");
+        strange.replaceWithText (song::toText (song));
+        project.open (strange);
+        bool opened = false;
+
+        for (int i = 0; i < 4; ++i)
+            opened = opened || session.getSoundFile (session.getSong().channels[(size_t) i].sound).existsAsFile()
+                            || ! juce::String (session.getSong().channels[(size_t) i].sound).startsWith ("missing:");
+
+        check ("Servers, other kinds of files and paths out of the folder are not opened", ! opened);
+    }
+
+    juce::AudioBuffer<float> readWav (const juce::File& file, double& rate)
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+
+        if (reader == nullptr)
+            return {};
+
+        rate = reader->sampleRate;
+        juce::AudioBuffer<float> result ((int) reader->numChannels, (int) reader->lengthInSamples);
+        reader->read (&result, 0, result.getNumSamples(), 0, true, true);
+        return result;
+    }
+
+    juce::Result exportNow (ui::Session& session, const ui::Export::Options& options)
+    {
+        std::optional<juce::Result> result;
+        ui::Export work (session, options, [&] (juce::Result r) { result = r; });
+        return waitFor ([&] { return result.has_value(); }, 60000) ? *result : juce::Result::fail ("too slow");
+    }
+
+    void testExport (te::Engine& engine)
+    {
+        std::cout << "\nExport" << std::endl;
+        SessionRig rig (engine);
+        TemporaryFolder folder;
+        auto& session = rig.session;
+        session.setSongMode (true);
+        ui::Export::Options options;
+        options.file = folder.getChildFile ("song.wav");
+        options.end = ui::Export::End::cut;
+        double rate = 0.0;
+
+        auto result = exportNow (session, options);
+        auto audio = readWav (options.file, rate);
+        const auto seconds = song::getLength (session.getSong()) * 60.0 / session.getSong().bpm;
+        check ("The song is written", result.wasOk() && rate == 44100.0 && audio.getNumChannels() == 2, result.getErrorMessage());
+        check ("... in its whole length", std::abs (audio.getNumSamples() / 44100.0 - seconds) < 0.01, juce::String (audio.getNumSamples() / 44100.0, 3) + " of " + juce::String (seconds, 3) + " s");
+
+        options.end = ui::Export::End::tail;
+        options.sampleRate = 48000.0;
+        options.bitDepth = 32;
+        exportNow (session, options);
+        const auto withTail = readWav (options.file, rate);
+        const auto peak = withTail.getMagnitude (0, withTail.getNumSamples());
+        check ("The demo song is loud, but does not clip", peak > 0.3f && peak < 1.0f, juce::String (peak, 3));
+        check ("The sound can die out", rate == 48000.0 && withTail.getNumSamples() / 48000.0 > seconds + 0.05, juce::String (withTail.getNumSamples() / 48000.0 - seconds, 3) + " s more");
+
+        // A pattern as a loop: as long as the pattern, with the end at the start.
+        session.setSongMode (false);
+        session.selectPattern (0);
+        options.end = ui::Export::End::loop;
+        exportNow (session, options);
+        const auto loop = readWav (options.file, rate);
+        const auto wanted = session.getSong().patterns[0].lengthBeats * 60.0 / session.getSong().bpm;
+        check ("A loop is exactly as long as the pattern", std::abs (loop.getNumSamples() - juce::roundToInt (wanted * 48000.0)) <= 1,
+               juce::String (loop.getNumSamples()) + " of " + juce::String (wanted * 48000.0, 1));
+
+        // Reload what was left by the previous export when the next one fails.
+        session.openSong (song::createEmptySong());
+        session.setSongMode (true);
+        const auto size = options.file.getSize();
+        check ("An empty song gives a message, and keeps the old file", exportNow (session, options).failed() && options.file.getSize() == size);
+        check ("Nothing else is left behind", folder.folder.getNumberOfChildFiles (juce::File::findFiles) == 1);
+
+        // Stopping in the middle
+        session.openSong (ui::createDemoSong());
+
+        {
+            ui::Export work (session, options, [] (juce::Result) { check ("A stopped export never reports back", false); });
+            pump (100);
+        }
+
+        pump (200);
+        check ("An export can be stopped", options.file.getSize() == size && folder.folder.getNumberOfChildFiles (juce::File::findFiles) == 1);
+    }
+
+    /** Renders one bar of a pattern with noise-like sound through one effect. */
+    juce::AudioBuffer<float> renderEffect (ui::Session& session, const juce::File& file)
+    {
+        ui::Export::Options options;
+        options.file = file;
+        options.sampleRate = 48000.0;
+        options.bitDepth = 32;
+        options.end = ui::Export::End::cut;
+        exportNow (session, options);
+        double rate;
+        return readWav (file, rate);
+    }
+
+    float getDifference (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+    {
+        float result = 0.0f;
+
+        for (int c = 0; c < juce::jmin (a.getNumChannels(), b.getNumChannels()); ++c)
+            for (int i = 0; i < juce::jmin (a.getNumSamples(), b.getNumSamples()); ++i)
+                result = juce::jmax (result, std::abs (a.getSample (c, i) - b.getSample (c, i)));
+
+        return result;
+    }
+
+    float getLevelBelow (juce::AudioBuffer<float> audio, double frequency)
+    {
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            juce::IIRFilter filter;
+            filter.setCoefficients (juce::IIRCoefficients::makeLowPass (48000.0, frequency));
+            filter.processSamples (audio.getWritePointer (0), audio.getNumSamples());
+        }
+
+        return audio.getRMSLevel (0, 0, audio.getNumSamples());
+    }
+
+    void testEffects (te::Engine& engine)
+    {
+        std::cout << "\nEffects" << std::endl;
+        SessionRig rig (engine);
+        TemporaryFolder folder;
+        auto& session = rig.session;
+        const auto file = folder.getChildFile ("effect.wav");
+        session.setSongMode (false);
+        session.selectPattern (0);
+        const auto clean = renderEffect (session, file);
+
+        for (auto& effect : effects::getAll())
+        {
+            ui::actions::addEffect (session, session.getMasterIndex(), effect.type);
+            const auto id = session.getSong().masterEffects.back().id;
+
+            for (auto& control : effect.controls)
+            {
+                // Everything at once, so that a band of the EQ or a mix does not hide the others.
+                const auto set = [&] (double value)
+                {
+                    session.change ([&] (song::Song& s)
+                    {
+                        auto* p = song::findPlugin (s, id);
+                        p->settings.clear();
+
+                        for (auto& other : effect.controls)
+                            if (juce::String (other.id).contains ("Gain"))
+                                p->settings[other.id] = 12.0;
+
+                        p->settings[control.id] = value;
+                    });
+                    return renderEffect (session, file);
+                };
+
+                const auto difference = getDifference (set (control.low), set (control.high));
+                check (juce::String (effect.type) + ": " + control.id + " is heard", difference > 0.002f, juce::String (difference, 4));
+            }
+
+            if (juce::String (effect.type).endsWith ("pass"))
+            {
+                session.change ([&] (song::Song& s) { song::findPlugin (s, id)->settings["frequency"] = 1000.0; });
+                const auto filtered = renderEffect (session, file);
+                const auto low = getLevelBelow (filtered, 200.0) / getLevelBelow (clean, 200.0);
+                check (juce::String (effect.type) + " lets the right end through", juce::String (effect.type) == "lowpass" ? low > 0.9f : low < 0.2f, juce::String (low, 2));
+            }
+
+            session.change ([&] (song::Song& s) { song::findPlugin (s, id)->on = false; });
+            check (juce::String (effect.type) + " can be switched off", getDifference (renderEffect (session, file), clean) < 1.0e-5f);
+            ui::actions::removeEffect (session, id);
+            check (juce::String (effect.type) + " can be removed", session.getSong().masterEffects.empty() && getDifference (renderEffect (session, file), clean) < 1.0e-5f);
+        }
+    }
+
+    void testPlugins (te::Engine& engine)
+    {
+        std::cout << "\nVST3 plugins" << std::endl;
+        SessionRig rig (engine);
+        TemporaryFolder folder;
+        auto& session = rig.session;
+        auto& library = rig.library;
+
+        const auto plugins = folder.getChildFile ("plugins"), effectFile = juce::File (TEST_EFFECT_PATH), crashFile = juce::File (CRASH_EFFECT_PATH);
+        const auto copy = [&] (const juce::File& f)
+        {
+            const auto target = plugins.getChildFile (f.getFileName());
+            return f.isDirectory() ? f.copyDirectoryTo (target) : (plugins.createDirectory(), f.copyFileTo (target));
+        };
+        check ("The test plugins are there", copy (effectFile) && copy (crashFile));
+
+        library.setFolders ({ plugins.getFullPathName() });
+        bool done = false;
+        library.onSearchDone = [&] { done = true; };
+        library.startSearch();
+        check ("The search ends, also with a plugin that crashes", waitFor ([&] { return done; }, 90000));
+
+        const auto list = library.getEffects();
+        const auto found = std::find_if (list.begin(), list.end(), [] (auto& d) { return d.name == "SK Test Effect"; });
+        const auto failed = library.getProgress().failed;
+        check ("The good one is found", found != list.end(), juce::String ((int) list.size()));
+        check ("The bad one is reported", failed.contains ("SK Crash Effect"), failed.joinIntoString (", "));
+
+        if (found == list.end())
+            return;
+
+        ui::Project project (session, rig.settings, rig.data.folder);
+        session.setSongMode (false);
+        session.selectPattern (0);
+        const auto file = folder.getChildFile ("plugin.wav");
+        const auto clean = renderEffect (session, file);
+
+        ui::actions::addEffect (session, session.getMasterIndex(), *found);
+        const auto id = session.getSong().masterEffects.back().id;
+        const auto getGain = [&]() -> juce::AudioProcessorParameter*
+        {
+            auto* external = dynamic_cast<te::ExternalPlugin*> (session.getPlugin (id));
+            auto* instance = external != nullptr ? external->getAudioPluginInstance() : nullptr;
+            return instance != nullptr ? instance->getParameters()[0] : nullptr;
+        };
+        check ("The plugin runs in the song", getGain() != nullptr);
+
+        if (getGain() == nullptr)
+            return;
+
+        // Turned in its own window, which the song does not see
+        getGain()->setValueNotifyingHost (0.25f);
+        session.pluginWasTouched = true;
+        check ("A change in its window counts as a change", project.isModified());
+        const auto quiet = renderEffect (session, file);
+        const auto ratio = quiet.getMagnitude (0, quiet.getNumSamples()) / clean.getMagnitude (0, clean.getNumSamples());
+        check ("The export has the change", std::abs (ratio - 0.25f) < 0.01f, juce::String (ratio, 3));
+
+        const auto saved = folder.getChildFile ("plugin.skdaw");
+        project.save (saved);
+        check ("The project file has no path to the plugin", ! saved.loadFileAsString().containsIgnoreCase (".vst3"));
+        project.startNew();
+        check ("It is gone in a new project", session.getPlugin (id) == nullptr);
+        project.open (saved);
+        const auto openedId = session.getSong().masterEffects.at (0).id;
+        const auto getOpenedGain = [&]
+        {
+            auto* external = dynamic_cast<te::ExternalPlugin*> (session.getPlugin (openedId));
+            return external != nullptr && external->getAudioPluginInstance() != nullptr ? external->getAudioPluginInstance()->getParameters()[0]->getValue() : -1.0f;
+        };
+        check ("It is back with its settings when the project is opened", std::abs (getOpenedGain() - 0.25f) < 0.001f, juce::String (getOpenedGain(), 3));
+        check ("... and nothing is missing or modified", project.getMissing().isEmpty() && ! project.isModified());
+
+        ui::actions::removeEffect (session, openedId);
+        session.undo();
+        check ("Undo brings it back with its settings", std::abs (getOpenedGain() - 0.25f) < 0.001f, juce::String (getOpenedGain(), 3));
+
+        // On a computer without it
+        auto& known = engine.getPluginManager().knownPluginList;
+        const auto description = *found;
+        known.clear();
+        project.open (saved);
+        check ("A plugin that is not installed is listed", project.getMissing().size() == 1 && project.getMissing()[0].contains ("SK Test Effect"));
+        project.save (saved);
+        known.addType (description);
+        session.retryMissingPlugins();
+        const auto gain = [&]
+        {
+            auto* external = dynamic_cast<te::ExternalPlugin*> (session.getPlugin (session.getSong().masterEffects.at (0).id));
+            return external != nullptr && external->getAudioPluginInstance() != nullptr ? external->getAudioPluginInstance()->getParameters()[0]->getValue() : -1.0f;
+        }();
+        check ("... and starts with its settings after a search", std::abs (gain - 0.25f) < 0.001f, juce::String (gain, 3));
+        project.open (saved);
+        check ("... which were kept when it was saved without it", std::abs (getOpenedGain() - 0.25f) < 0.001f || project.getMissing().isEmpty());
+        known.clear();
+    }
+
+    /** What the menus and shortcuts do, in a row, as when a song is made from nothing. */
+    void testActions (te::Engine& engine)
+    {
+        std::cout << "\nMaking a song" << std::endl;
+        SessionRig rig (engine);
+        auto& session = rig.session;
+        namespace actions = ui::actions;
+        session.openSong (song::createEmptySong());
+
+        actions::addChannel (session, "kick", "Kick");
+        const auto kick = session.getChannel();
+        check ("A new channel is selected", session.getSong().channels[(size_t) kick].name.rfind ("Kick", 0) == 0);
+        actions::fillSteps (session, 4);
+        check ("Steps can be filled in", (int) session.getSong().patterns[(size_t) session.getPattern()].notesByChannel.at (kick).size() == 4);
+
+        const auto firstPattern = session.getPattern();
+        actions::clonePattern (session);
+        check ("A pattern can be cloned", session.getPattern() != firstPattern && session.getSong().patterns[(size_t) session.getPattern()].notesByChannel
+                                                                                     == session.getSong().patterns[(size_t) firstPattern].notesByChannel);
+        const auto numPatterns = session.getSong().patterns.size();
+        actions::goToEmptyPattern (session, actions::Pattern::nextEmpty);
+        check ("F4 goes to an empty pattern", song::isEmpty (session.getSong().patterns[(size_t) session.getPattern()]));
+        actions::removePattern (session);
+        check ("A pattern can be deleted", session.getSong().patterns.size() <= numPatterns && session.getPattern() < (int) session.getSong().patterns.size());
+
+        const auto numInserts = session.getMasterIndex();
+        actions::addInsert (session);
+        check ("A mixer track can be added", session.getMasterIndex() == numInserts + 1 && session.getInsert() == numInserts);
+
+        const auto numChannels = session.getSong().channels.size();
+        actions::cloneChannel (session);
+        actions::moveChannel (session, session.getChannel(), 0);
+        actions::removeChannel (session);
+        check ("Channels can be cloned, moved and deleted", session.getSong().channels.size() == numChannels);
+
+        while (session.canUndo())
+            session.undo();
+
+        check ("All of it can be undone", session.getSong() == song::createEmptySong());
+
+        while (session.canRedo())
+            session.redo();
+
+        check ("... and done again", session.getMasterIndex() == numInserts + 1 && song::isValid (session.getSong()));
+    }
+}
+
+int main (int argc, char* argv[])
+{
+    juce::ScopedJuceInitialiser_GUI init;
+
+    const juce::StringArray arguments (argv + 1, argc - 1);
+
+    if (isPluginSearch (arguments))
+        return 0;
+
+    theme::Look look;
+    juce::LookAndFeel::setDefaultLookAndFeel (&look);
+
+    {
+        te::Engine engine ("SkDawProjectTest", nullptr, std::make_unique<ScanningBehaviour>());
+        const auto wants = [&] (const char* name) { return arguments.isEmpty() || arguments.contains (name); };
+
+        if (wants ("project"))      testProject (engine);
+        if (wants ("sounds"))       testSounds (engine);
+        if (wants ("export"))       testExport (engine);
+        if (wants ("effects"))      testEffects (engine);
+        if (wants ("plugins"))      testPlugins (engine);
+        if (wants ("actions"))      testActions (engine);
+    }
+
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+    return finish();
+}

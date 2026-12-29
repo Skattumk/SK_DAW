@@ -12,6 +12,9 @@ namespace ui
     public:
         /** Controls that sit in the header, to the right of the name. */
         virtual juce::Component* getToolbar()       { return nullptr; }
+
+        /** Shortcuts for the panel that was used last. Return true if the key was used. */
+        virtual bool handleKey (const juce::KeyPress&)      { return false; }
     };
 
     struct PanelType
@@ -33,7 +36,8 @@ namespace ui
         dragged, closed or put in another window.
     */
     class DockManager : public juce::KeyListener,
-                        private juce::AsyncUpdater
+                        private juce::AsyncUpdater,
+                        private juce::MouseListener
     {
     public:
         explicit DockManager (std::vector<PanelType>);
@@ -70,6 +74,14 @@ namespace ui
 
         void repaintEverything();
 
+        /** The panel that was clicked or opened last. It gets the shortcuts first. nullptr if it is closed. */
+        Panel* getActivePanel();
+        const std::string& getActiveId() const                      { return activePanel; }
+        void activate (const std::string& id);
+
+        /** Brings the next panel to the front. */
+        void activateNext();
+
         bool keyPressed (const juce::KeyPress&, juce::Component*) override;
 
     private:
@@ -83,6 +95,7 @@ namespace ui
         Panel& getPanel (const std::string& id);
         void changed();
         void handleAsyncUpdate() override;
+        void mouseDown (const juce::MouseEvent&) override;
         void windowMoved (int windowId, juce::Rectangle<int>);
         void closeWindow (int windowId);
 
@@ -97,7 +110,7 @@ namespace ui
         std::unique_ptr<DockArea> mainArea;
         std::map<int, std::unique_ptr<FloatingWindow>> floating;
         std::unique_ptr<Drag> drag;
-        std::string maximised;
+        std::string maximised, activePanel;
         bool locked = false;
         bool dragCancelled = false;     ///< until the mouse button is let go
 

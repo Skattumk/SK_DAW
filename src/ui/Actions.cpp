@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "Actions.h"
+#include "Effects.h"
+
+namespace ui::actions
+{
+namespace
+{
+    std::string toName (const juce::String& s)      { return s.trim().substring (0, 80).toStdString(); }
+
+    song::Plugin createPlugin (Session& session, const juce::PluginDescription& d)
+    {
+        auto p = PluginLibrary::describe (d);
+        p.id = session.makePluginId();
+        return p;
+    }
+}
+
+//==============================================================================
+void addChannel (Session& session, const std::string& sound, const juce::String& name)
+{
+    session.change ([&] (song::Song& s) { song::addChannel (s, toName (name), sound, session.getInsertForNewChannel()); });
+    session.selectChannel ((int) session.getSong().channels.size() - 1);
+}
+
+void addChannel (Session& session, const juce::PluginDescription& d)
+{
+    session.change ([&] (song::Song& s)
+    {
+        const auto i = song::addChannel (s, toName (d.name), {}, session.getInsertForNewChannel());
+        s.channels[(size_t) i].instrument = createPlugin (session, d);
+    });
+    session.selectChannel ((int) session.getSong().channels.size() - 1);
+}
+
+void replaceSound (Session& session, int channel, const std::string& sound, const juce::String& name)
+{
+    session.change ([&] (song::Song& s)
+    {
+        auto& c = s.channels[(size_t) channel];
+        c.sound = sound;
+        c.name = toName (name);
+        c.instrument.reset();
+    });
+}
+
+void replaceSound (Session& session, int channel, const juce::PluginDescription& d)
+{
+    session.change ([&] (song::Song& s)
+    {
+        auto& c = s.channels[(size_t) channel];
+        c.name = toName (d.name);
+        c.instrument = createPlugin (session, d);
+    });
+}
+
+void cloneChannel (Session& session)
+{
+    // The copy of a plugin starts with the settings it has now.
+    session.updatePluginStates();
+    session.change ([&] (song::Song& s) { song::cloneChannel (s, session.getChannel(), session.makePluginId()); });
+    session.selectChannel (session.getChannel() + 1);
+}
+
+void removeChannel (Session& session)
+{
+    session.change ([&] (song::Song& s) { song::removeChannel (s, session.getChannel()); });
+}
+
+void moveChannel (Session& session, int from, int to)
+{
+    to = juce::jlimit (0, (int) session.getSong().channels.size() - 1, to);
+    session.change ([=] (song::Song& s) { song::moveChannel (s, from, to); });
+    session.selectChannel (to);
+}
+
+void fillSteps (Session& session, int every)
+{
+    session.change ([&] (song::Song& s) { song::fillSteps (s.patterns[(size_t) session.getPattern()], session.getChannel(), every); });
+}
+
+//==============================================================================
+void goToEmptyPattern (Session& session, Pattern which)
+{
+    int found = 0;
+    session.change ([&] (song::Song& s) { found = song::findEmptyPattern (s, which == Pattern::firstEmpty ? -1 : session.getPattern()); });
+    session.selectPattern (found);
+}
+
+void clonePattern (Session& session)
+{
+    session.change ([&] (song::Song& s) { song::clonePattern (s, session.getPattern()); });
+    session.selectPattern (session.getPattern() + 1);
+}
+
+void removePattern (Session& session)
+{
+    session.change ([&] (song::Song& s) { song::removePattern (s, session.getPattern()); });
+}
+
+//==============================================================================
+void addEffect (Session& session, int insert, const char* type)
+{
+    song::Plugin p;
+    p.id = session.makePluginId();
+    p.type = type;
+    session.change ([&] (song::Song& s) { song::getEffects (s, insert).push_back (p); });
+}
+
+void addEffect (Session& session, int insert, const juce::PluginDescription& d)
+{
+    const auto p = createPlugin (session, d);
+    session.change ([&] (song::Song& s) { song::getEffects (s, insert).push_back (p); });
+}
+
+void removeEffect (Session& session, int id)
+{
+    session.change ([id] (song::Song& s)
+    {
+        for (int i = 0; i <= (int) s.inserts.size(); ++i)
+            std::erase_if (song::getEffects (s, i), [id] (auto& p) { return p.id == id; });
+    });
+}
+
+void moveEffect (Session& session, int id, int steps)
+{
+    session.change ([=] (song::Song& s)
+    {
+        for (int i = 0; i <= (int) s.inserts.size(); ++i)
+        {
+            auto& list = song::getEffects (s, i);
+
+            for (int k = 0; k < (int) list.size(); ++k)
+                if (list[(size_t) k].id == id)
+                {
+                    const auto to = juce::jlimit (0, (int) list.size() - 1, k + steps);
+                    auto moved = list[(size_t) k];
+                    list.erase (list.begin() + k);
+                    list.insert (list.begin() + to, std::move (moved));
+                    return;
+                }
+        }
+    });
+}
+
+void addInsert (Session& session)
+{
+    session.change ([] (song::Song& s) { s.inserts.push_back ({ "Spor " + std::to_string (s.inserts.size() + 1) }); });
+    session.selectInsert ((int) session.getSong().inserts.size() - 1);
+}
+
+//==============================================================================
+void addPlugins (juce::PopupMenu& menu, const juce::String& title, const std::vector<juce::PluginDescription>& plugins, ChoosePlugin choose, std::function<void()> search)
+{
+    juce::PopupMenu sub;
+
+    if (plugins.size() <= 24)
+    {
+        for (auto& d : plugins)
+            sub.addItem (d.name, [choose, d] { choose (d); });
+    }
+    else
+    {
+        std::map<juce::String, juce::PopupMenu> byMaker;
+
+        for (auto& d : plugins)
+            byMaker[d.manufacturerName.isEmpty() ? juce::String ("Andre") : d.manufacturerName].addItem (d.name, [choose, d] { choose (d); });
+
+        for (auto& [maker, items] : byMaker)
+            sub.addSubMenu (maker, items);
+    }
+
+    if (plugins.empty())
+        sub.addItem (juce::PopupMenu::Item ("Ingen funnet").setEnabled (false));
+
+    sub.addSeparator();
+    sub.addItem (theme::utf8 ("Søk etter VST3-plugins …"), std::move (search));
+    menu.addSubMenu (title, sub);
+}
+
+juce::PopupMenu createSoundMenu (Session& session, ChooseSound chooseSound, ChoosePlugin choosePlugin, std::function<void()> search)
+{
+    juce::PopupMenu menu, sounds;
+
+    for (auto& [id, name] : Session::getBuiltInSounds())
+        sounds.addItem (name, [chooseSound, id = id, name = name] { chooseSound (id, name); });
+
+    menu.addSubMenu ("Trommer", sounds);
+
+    for (auto& [id, name] : Session::getSynths())
+        menu.addItem (name, [chooseSound, id = id, name = name] { chooseSound (id, name); });
+
+    menu.addSeparator();
+    addPlugins (menu, "VST3-instrumenter", session.getPluginLibrary().getInstruments(), std::move (choosePlugin), std::move (search));
+    menu.addSeparator();
+    menu.addItem (theme::utf8 ("Lydfil …"), [chooseSound]
+    {
+        auto chooser = std::make_shared<juce::FileChooser> ("Velg en lyd", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [chooseSound, chooser] (const juce::FileChooser& c)
+        {
+            if (const auto f = c.getResult(); f.existsAsFile())
+                chooseSound (f.getFullPathName().toStdString(), f.getFileNameWithoutExtension());
+        });
+    });
+    return menu;
+}
+
+//==============================================================================
+void askForName (juce::Component* owner, const juce::String& title, const juce::String& old, std::function<void (juce::String)> use)
+{
+    auto* window = new juce::AlertWindow (title, {}, juce::MessageBoxIconType::NoIcon, owner);
+    window->addTextEditor ("name", old);
+    window->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Avbryt", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([window, use = std::move (use)] (int result)
+    {
+        if (const auto name = window->getTextEditorContents ("name").trim(); result == 1 && name.isNotEmpty())
+            use (name);
+    }), true);
+
+    if (auto* editor = window->getTextEditor ("name"))
+    {
+        editor->grabKeyboardFocus();
+        editor->selectAll();
+    }
+}
+
+void renamePattern (Session& session, juce::Component* owner)
+{
+    const auto pattern = session.getPattern();
+    askForName (owner, theme::utf8 ("Navn på pattern"), juce::String::fromUTF8 (session.getSong().patterns[(size_t) pattern].name.c_str()), [&session, pattern] (juce::String name)
+    {
+        session.change ([&] (song::Song& s)
+        {
+            if (pattern < (int) s.patterns.size())
+                s.patterns[(size_t) pattern].name = toName (name);
+        });
+    });
+}
+
+void renameInsert (Session& session, int insert, juce::Component* owner)
+{
+    if (insert >= (int) session.getSong().inserts.size())
+        return;
+
+    askForName (owner, theme::utf8 ("Navn på mixer-spor"), juce::String::fromUTF8 (session.getSong().inserts[(size_t) insert].name.c_str()), [&session, insert] (juce::String name)
+    {
+        session.change ([&] (song::Song& s)
+        {
+            if (insert < (int) s.inserts.size())
+                s.inserts[(size_t) insert].name = toName (name);
+        });
+    });
+}
+
+void renameChannel (Session& session, int channel, juce::Component* owner)
+{
+    askForName (owner, theme::utf8 ("Navn på kanal"), juce::String::fromUTF8 (session.getSong().channels[(size_t) channel].name.c_str()), [&session, channel] (juce::String name)
+    {
+        session.change ([&] (song::Song& s)
+        {
+            if (channel < (int) s.channels.size())
+                s.channels[(size_t) channel].name = toName (name);
+        });
+    });
+}
+}

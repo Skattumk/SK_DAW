@@ -39,9 +39,16 @@ FetchContent_Declare(tracktion
     SOURCE_SUBDIR modules)
 FetchContent_MakeAvailable(juce tracktion)
 
+# The song itself, changes to it and the file format. Without JUCE and the engine, so it is quick to test.
+add_library(daw_song STATIC src/song/SongEdits.cpp src/song/SongFile.cpp)
+target_include_directories(daw_song PUBLIC src)
+add_executable(SongTest tests/SongTest.cpp)
+target_link_libraries(SongTest PRIVATE daw_song)
+
 # JUCE modules are compiled as part of whatever links them. Collecting them in one
 # static library means the app and the tests share a single, slow engine build.
 add_library(daw_engine STATIC src/song/SongCompiler.cpp)
+target_link_libraries(daw_engine PUBLIC daw_song)
 target_include_directories(daw_engine PUBLIC src)
 target_link_libraries(daw_engine
     PRIVATE
@@ -93,6 +100,19 @@ target_sources(TestEffect PRIVATE tests/TestEffect.cpp)
 target_link_libraries(TestEffect PRIVATE juce::juce_audio_utils)
 target_compile_definitions(TestEffect PUBLIC JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
 
+# Another one that ends its process when it is opened. Loading it to describe it would stop the build.
+juce_add_plugin(CrashEffect
+    PRODUCT_NAME "SK Crash Effect"
+    COMPANY_NAME "SK_DAW"
+    PLUGIN_MANUFACTURER_CODE Skdw
+    PLUGIN_CODE Skt2
+    FORMATS VST3
+    VST3_AUTO_MANIFEST FALSE
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+target_sources(CrashEffect PRIVATE tests/CrashEffect.cpp)
+target_link_libraries(CrashEffect PRIVATE juce::juce_audio_utils)
+target_compile_definitions(CrashEffect PUBLIC JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+
 juce_add_console_app(EngineTest PRODUCT_NAME "EngineTest")
 target_sources(EngineTest PRIVATE tests/EngineTest.cpp)
 target_link_libraries(EngineTest PRIVATE daw_engine)
@@ -108,8 +128,18 @@ target_sources(DawPrototype PRIVATE
 target_link_libraries(DawPrototype PRIVATE daw_engine)
 
 # The real app. The prototype above stays until this one has recording and plugins too.
+juce_add_binary_data(daw_fonts SOURCES assets/fonts/Geist-Regular.ttf assets/fonts/Geist-SemiBold.ttf)
+
 add_library(daw_ui STATIC
+    src/ui/Actions.cpp
+    src/ui/Dialogs.cpp
     src/ui/DockManager.cpp
+    src/ui/Effects.cpp
+    src/ui/Export.cpp
+    src/ui/MainComponent.cpp
+    src/ui/PluginLibrary.cpp
+    src/ui/PluginWindows.cpp
+    src/ui/Project.cpp
     src/ui/Session.cpp
     src/ui/Sounds.cpp
     src/ui/Theme.cpp
@@ -119,12 +149,12 @@ add_library(daw_ui STATIC
     src/ui/panels/MixerPanel.cpp
     src/ui/panels/NotesPanel.cpp
     src/ui/panels/PlaylistPanel.cpp)
-target_link_libraries(daw_ui PUBLIC daw_engine daw_dock)
+target_link_libraries(daw_ui PUBLIC daw_engine daw_dock PRIVATE daw_fonts)
+target_compile_definitions(daw_ui PUBLIC SKDAW_VERSION="0.1.0")
 
 juce_add_gui_app(SkDaw PRODUCT_NAME "SK_DAW" COMPANY_NAME "SK_DAW" VERSION 0.1.0)
 target_sources(SkDaw PRIVATE src/ui/App.cpp)
 target_link_libraries(SkDaw PRIVATE daw_ui)
-target_compile_definitions(SkDaw PRIVATE SKDAW_VERSION="0.1.0")
 
 juce_add_console_app(SessionTest PRODUCT_NAME "SessionTest")
 target_sources(SessionTest PRIVATE tests/SessionTest.cpp)
@@ -134,10 +164,18 @@ juce_add_console_app(UiTest PRODUCT_NAME "UiTest")
 target_sources(UiTest PRIVATE tests/UiTest.cpp)
 target_link_libraries(UiTest PRIVATE daw_ui)
 
+juce_add_console_app(ProjectTest PRODUCT_NAME "ProjectTest")
+target_sources(ProjectTest PRIVATE tests/ProjectTest.cpp)
+target_link_libraries(ProjectTest PRIVATE daw_ui)
+target_compile_definitions(ProjectTest PRIVATE
+    TEST_EFFECT_PATH="$<GENEX_EVAL:$<TARGET_PROPERTY:TestEffect_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
+    CRASH_EFFECT_PATH="$<GENEX_EVAL:$<TARGET_PROPERTY:CrashEffect_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
+add_dependencies(ProjectTest TestEffect_VST3 CrashEffect_VST3)
+
 # Finds memory errors in our own code (gcc and clang). The engine is left out, because it needs too much memory to compile.
 option(SKDAW_SANITIZE "Build the UI and its tests with the address and undefined behaviour sanitizers" OFF)
 if(SKDAW_SANITIZE)
-    foreach(t daw_dock daw_ui SkDaw SessionTest UiTest DockTest)
+    foreach(t daw_song daw_dock daw_ui SkDaw SongTest SessionTest UiTest ProjectTest DockTest)
         target_compile_options(${t} PRIVATE -fsanitize=address,undefined -fno-sanitize=vptr -g1)
         target_link_options(${t} PUBLIC -fsanitize=address,undefined)
     endforeach()
@@ -146,14 +184,16 @@ endif()
 if(MSVC)
     target_compile_options(daw_engine PRIVATE /bigobj /MP /utf-8)
     target_compile_options(daw_ui PRIVATE /W4 /bigobj /MP /utf-8)
-    foreach(t PatternTest EngineTest DawPrototype SkDaw DockTest SessionTest UiTest)
+    foreach(t daw_song daw_dock SongTest PatternTest EngineTest DawPrototype SkDaw DockTest SessionTest UiTest ProjectTest)
         target_compile_options(${t} PRIVATE /W4 /bigobj /utf-8)
     endforeach()
 endif()
 
 enable_testing()
 add_test(NAME DockTest COMMAND DockTest)
+add_test(NAME SongTest COMMAND SongTest)
 add_test(NAME PatternTest COMMAND PatternTest)
 add_test(NAME EngineTest COMMAND EngineTest)
 add_test(NAME SessionTest COMMAND SessionTest)
 add_test(NAME UiTest COMMAND UiTest)
+add_test(NAME ProjectTest COMMAND ProjectTest)

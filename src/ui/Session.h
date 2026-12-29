@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
-#include "song/SongCompiler.h"
+#include "PluginLibrary.h"
+#include "song/SongEdits.h"
 
 namespace ui
 {
@@ -18,18 +19,24 @@ namespace ui
             virtual ~Listener() = default;
             virtual void songChanged() {}
             virtual void selectionChanged() {}
+            virtual void engineWillStop() {}        ///< the last chance to let go of plugins
             virtual void playheadMoved() {}         ///< also called when the meters have new values
         };
 
-        explicit Session (te::Engine&);
+        Session (te::Engine&, PluginLibrary&);
         ~Session() override;
 
         const song::Song& getSong() const                   { return song; }
+
+        /** Puts another song in, for example from a file, and forgets the undo history. The song must be valid. */
+        void openSong (song::Song);
+
         void change (const std::function<void (song::Song&)>&);
 
         /** Everything between these two becomes one step in the undo history. */
         void beginGesture();
         void endGesture();
+        bool isInGesture() const                            { return inGesture; }
 
         bool canUndo() const                                { return ! undoSteps.empty(); }
         bool canRedo() const                                { return ! redoSteps.empty(); }
@@ -42,6 +49,38 @@ namespace ui
         void selectPattern (int);
         void selectChannel (int);
         void selectInsert (int);
+
+        //==============================================================================
+        /** New channels go to the insert that is selected in the mixer, or to the first if that is the master. */
+        int getInsertForNewChannel() const                  { return insert < (int) song.inserts.size() ? insert : 0; }
+
+        /** For a new plugin. A number is never used twice, so that undo cannot mix two of them up. */
+        int makePluginId()                                  { return ++lastPluginId; }
+
+        /** The running plugin, or nullptr if it is not installed or could not start. */
+        te::Plugin* getPlugin (int id) const                { return compiler->getPlugin (id); }
+
+        /** A VST3 changes inside its own window, where the song does not see it. This copies what the plugins remember
+            into the song. It is not a step to undo. */
+        void updatePluginStates();
+
+        /** The song as it is now, with what the plugins remember, for a file. */
+        song::Song getSongForFile() const;
+
+        /** Plugins that the song uses, but that cannot run here. */
+        juce::StringArray getMissingPlugins() const;
+
+        /** Files with sounds that are not there. */
+        juce::StringArray getMissingSounds() const;
+
+        /** After a search for plugins. */
+        void retryMissingPlugins();
+
+        /** Set by the windows of plugins when something is turned in them. Any thread. */
+        std::atomic<bool> pluginWasTouched { false };
+
+        PluginLibrary& getPluginLibrary()                   { return library; }
+        SongCompiler::PluginFactory getPluginFactory() const;
 
         void play();
         void stop();
@@ -61,7 +100,7 @@ namespace ui
         double getPositionInPattern() const;
 
         /** A level in dB that falls slowly, so that it can be read. The last insert is followed by the master. */
-        float getLevel (int insert, int side) const         { return levels[(size_t) insert][(size_t) side]; }
+        float getLevel (int insert, int side) const         { return insert < (int) levels.size() ? levels[(size_t) insert][(size_t) side] : -100.0f; }
         int getMasterIndex() const                          { return (int) song.inserts.size(); }
         float getCpuUsage() const;
 
@@ -77,6 +116,12 @@ namespace ui
         static const std::vector<std::pair<std::string, juce::String>>& getBuiltInSounds();
         juce::File getSoundFile (const std::string& sound) const;       ///< does not exist for synths
 
+        static bool isSynth (const std::string& sound)      { return sound.rfind ("synth:", 0) == 0; }
+        static const std::vector<std::pair<std::string, juce::String>>& getSynths();
+
+        /** An instrument that plays a sound, for any edit. */
+        te::Plugin::Ptr createInstrument (te::Edit&, const std::string& sound) const;
+
         te::Engine& getEngine()                             { return engine; }
 
         void addListener (Listener* l)                      { listeners.add (l); }
@@ -87,12 +132,16 @@ namespace ui
         void step (std::vector<song::Song>& from, std::vector<song::Song>& to);
         void addUndoStep (song::Song);
         void songWasChanged();
+        void keepStates (song::Song& leaving, const song::Song& entering) const;
         void syncEngine();
         void updateLoop();
-        te::Plugin::Ptr createInstrument (te::Edit&, int channelIndex);
+        void startEngine();
+        void stopEngine();
 
         te::Engine& engine;
+        PluginLibrary& library;
         song::Song song, beforeGesture;
+        int lastPluginId = 0;
         bool inGesture = false;
         std::vector<song::Song> undoSteps, redoSteps;
         int pattern = 0, channel = 0, insert = 0;

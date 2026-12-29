@@ -3,8 +3,8 @@
 
 #include <set>
 
-SongCompiler::SongCompiler (te::Edit& e, InstrumentFactory f)
-    : edit (e), createInstrument (std::move (f))
+SongCompiler::SongCompiler (te::Edit& e, InstrumentFactory f, PluginFactory p)
+    : edit (e), createInstrument (std::move (f)), factory (std::move (p))
 {
     for (auto* track : te::getAudioTracks (edit))
         edit.deleteTrack (track);
@@ -37,22 +37,109 @@ void SongCompiler::apply (te::AudioTrack& track, Strip& current, const Strip& wa
 
 void SongCompiler::syncInstrument (const song::Song& s, size_t channel)
 {
-    if (instruments[channel] != nullptr && sounds[channel] == s.channels[channel].sound)
+    // A VST3 is known by its id, and one of our own sounds by its name.
+    const auto& c = s.channels[channel];
+    auto* plugin = c.instrument ? updatePlugin (*c.instrument) : nullptr;
+    const auto wanted = c.instrument ? "plugin " + std::to_string (c.instrument->id) : c.sound;
+
+    if (sounds[channel] == wanted && instruments[channel] == (c.instrument ? te::Plugin::Ptr (plugin) : instruments[channel])
+         && (c.instrument || instruments[channel] != nullptr))
         return;
 
     if (instruments[channel] != nullptr)
         instruments[channel]->removeFromParent();
 
-    instruments[channel] = createInstrument (edit, (int) channel);
-    sounds[channel] = s.channels[channel].sound;
+    instruments[channel] = c.instrument ? te::Plugin::Ptr (plugin) : createInstrument (edit, (int) channel);
+    sounds[channel] = wanted;
 
     if (instruments[channel] != nullptr)
         channelTracks[channel]->pluginList.insertPlugin (instruments[channel], 0, nullptr);
 }
 
+te::Plugin* SongCompiler::getPlugin (int id) const
+{
+    const auto it = plugins.find (id);
+    return it != plugins.end() ? it->second.plugin.get() : nullptr;
+}
+
+void SongCompiler::retryMissingPlugins()
+{
+    std::erase_if (plugins, [] (auto& entry) { return entry.second.plugin == nullptr; });
+}
+
+te::Plugin* SongCompiler::updatePlugin (const song::Plugin& wanted)
+{
+    auto [it, isNew] = plugins.try_emplace (wanted.id);
+    auto& running = it->second;
+
+    if (isNew)
+    {
+        running.plugin = factory.create != nullptr ? factory.create (edit, wanted) : nullptr;
+        running.settings.on = true;
+    }
+
+    if (auto* plugin = running.plugin.get())
+    {
+        if (running.settings.on != wanted.on)
+            plugin->setEnabled (wanted.on);
+
+        if (! wanted.isVst3() && factory.apply != nullptr && (isNew || running.settings.settings != wanted.settings))
+            factory.apply (*plugin, wanted);
+    }
+
+    running.settings.on = wanted.on;
+    running.settings.settings = wanted.settings;
+    return running.plugin.get();
+}
+
+void SongCompiler::syncChain (te::PluginList& list, const std::vector<song::Plugin>& effects)
+{
+    int index = 0;
+
+    for (auto& effect : effects)
+    {
+        auto* plugin = updatePlugin (effect);
+
+        if (plugin == nullptr)
+            continue;
+
+        // Moving a plugin rebuilds the sound for a moment, so it only happens when the order is wrong.
+        if (index >= list.size() || list[index] != plugin)
+        {
+            const te::Plugin::Ptr keep (plugin);
+            plugin->removeFromParent();
+            list.insertPlugin (keep, index, nullptr);
+        }
+
+        ++index;
+    }
+}
+
 void SongCompiler::sync (const song::Song& s)
 {
     clipsTouched = 0;
+
+    // First what is gone, so that nothing is played twice.
+    std::set<int> wantedPlugins;
+    song::forEachPlugin (s, [&] (auto& p) { wantedPlugins.insert (p.id); });
+
+    std::erase_if (plugins, [&] (auto& entry)
+    {
+        if (wantedPlugins.count (entry.first) > 0)
+            return false;
+
+        for (size_t i = 0; i < instruments.size(); ++i)
+            if (entry.second.plugin != nullptr && instruments[i] == entry.second.plugin)
+            {
+                instruments[i] = nullptr;
+                sounds[i].clear();
+            }
+
+        if (entry.second.plugin != nullptr)
+            entry.second.plugin->removeFromParent();
+
+        return true;
+    });
 
     auto* tempo = edit.tempoSequence.getTempo (0);
 
@@ -86,13 +173,18 @@ void SongCompiler::sync (const song::Song& s)
     for (size_t i = 0; i < s.channels.size(); ++i)
     {
         syncInstrument (s, i);
-        apply (*channelTracks[i], channelStrips[i], { s.channels[i].volumeDb, s.channels[i].pan, s.channels[i].mute });
+        apply (*channelTracks[i], channelStrips[i], { s.channels[i].volumeDb, s.channels[i].pan, ! song::isHeard (s.channels, (int) i) });
 
         auto* destination = insertTracks[(size_t) s.channels[i].insert];
 
         if (channelTracks[i]->getOutput().getDestinationTrack() != destination)
             channelTracks[i]->getOutput().setOutputToTrack (destination);
     }
+
+    for (size_t i = 0; i < s.inserts.size(); ++i)
+        syncChain (insertTracks[i]->pluginList, s.inserts[i].effects);
+
+    syncChain (edit.getMasterPluginList(), s.masterEffects);
 
     std::set<std::pair<int, int>> wanted;
 
@@ -133,8 +225,9 @@ void SongCompiler::sync (const song::Song& s)
             sequence.clear (nullptr);
 
             for (const auto& n : notes)
-                sequence.addNote (n.pitch, tracktion::BeatPosition::fromBeats (n.startBeat),
-                                  tracktion::BeatDuration::fromBeats (n.lengthBeats), n.velocity, 0, nullptr);
+                if (! n.mute)
+                    sequence.addNote (n.pitch, tracktion::BeatPosition::fromBeats (n.startBeat),
+                                      tracktion::BeatDuration::fromBeats (n.lengthBeats), n.velocity, 0, nullptr);
 
             compiled.notes = notes;
             compiled.startBeat = placement.startBeat;

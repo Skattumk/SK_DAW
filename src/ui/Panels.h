@@ -3,14 +3,15 @@
 
 #include "Controls.h"
 #include "DockManager.h"
+#include "PluginWindows.h"
 
 namespace ui
 {
-    std::unique_ptr<Panel> createPlaylistPanel (Session&);
-    std::unique_ptr<Panel> createChannelPanel (Session&, std::function<void()> openNotes);
+    std::unique_ptr<Panel> createPlaylistPanel (Session&, std::function<void()> openPattern);
+    std::unique_ptr<Panel> createChannelPanel (Session&, PluginWindows&, std::function<void()> openNotes, std::function<void()> searchPlugins);
     std::unique_ptr<Panel> createNotesPanel (Session&);
-    std::unique_ptr<Panel> createMixerPanel (Session&);
-    std::unique_ptr<Panel> createBrowserPanel (Session&, juce::PropertiesFile&);
+    std::unique_ptr<Panel> createMixerPanel (Session&, PluginWindows&, std::function<void()> searchPlugins);
+    std::unique_ptr<Panel> createBrowserPanel (Session&, PluginWindows&, juce::PropertiesFile&, std::function<void()> searchPlugins);
 
     /** The bar at the top of the main window. */
     class TransportBar : public juce::Component,
@@ -37,6 +38,8 @@ namespace ui
 
         Session& session;
         std::vector<std::unique_ptr<KeyButton>> menus;
+        std::vector<std::pair<juce::String, std::function<juce::PopupMenu()>>> builders;
+        KeyButton allMenus { "Meny", KeyButton::Style::flat };
         std::unique_ptr<KeyButton> stopButton, playButton, loopButton;
         KeyButton patternMode { "Pattern", KeyButton::Style::flat }, songMode { theme::utf8 ("Låt"), KeyButton::Style::flat };
         Knob master { session, "Hovedvolum", -60.0, 6.0, 0.0, false };

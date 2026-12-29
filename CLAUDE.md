@@ -2,7 +2,7 @@
 
 A free, open source, pattern-based DAW for Windows: C++20, JUCE 9 and Tracktion Engine. Version 1 needs patterns, piano roll, playlist, mixer, built-in effects, VST3 hosting, recording and automation. Budget: 0 NOK.
 
-**Status: phase 1, the real app has started.** `SkDaw` (`src/ui`) is the product. `DawPrototype` (`src/app`) is the throwaway prototype from phase 0. Keep it until `SkDaw` has recording and VST3 hosting too, then delete it. Update this line when the phase changes.
+**Status: phase 1, the real app has started.** `SkDaw` (`src/ui`) is the product. `DawPrototype` (`src/app`) is the throwaway prototype from phase 0. Keep it until `SkDaw` has recording and automation too, then delete it. Update this line when the phase changes.
 
 ## Working with Kevin
 
@@ -21,9 +21,11 @@ ctest --test-dir build -C Release --output-on-failure
 On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 
 - All tests must pass before every push:
+  - `SongTest` checks edits to the song and the file format, with thousands of damaged files. It needs neither JUCE nor a screen.
   - `PatternTest` checks every note, sample by sample.
   - `EngineTest` checks automation, VST3 hosting and recording against a simulated sound card.
   - `SessionTest` checks playback, undo and selection the way the panels use them.
+  - `ProjectTest` checks project files, backups, recovery, export, every knob of every effect, and VST3 plugins, one of which crashes. Give it a name to run one part, for example `ProjectTest effects`.
   - `DockTest` checks the window layout, with random moves and damaged files.
   - `UiTest` drags tabs and moves real windows with simulated mouse events.
 - `cmake -DSKDAW_SANITIZE=ON` on Linux finds memory errors in our own code. Use it after changes to `src/dock` or `src/ui`.
@@ -36,8 +38,13 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 ## Architecture
 
 - `src/song/Song.h` is our own model. It must not include JUCE or Tracktion.
+- `src/song/SongEdits` holds the changes to a song that are more than one assignment, and `SongFile` the file format. Both without JUCE. Raise the version in `SongFile` when an older app would misread the file.
 - `SongCompiler` is the only place that translates the model to Tracktion, so that the engine can be replaced.
 - `ui::Session` owns the open song. Panels change it only through `Session::change()`, which makes it undoable and calls `sync()`. Panels never talk to the engine. Wrap a drag in `beginGesture()` and `endGesture()`, so that it is one step to undo.
+- `ui::MainComponent` has the menus and the shortcuts. The panel that was used last gets a key first, in `Panel::handleKey()`. A new shortcut also goes in the list in `Dialogs.cpp`. The keys follow FL Studio's manual.
+- `ui::actions` holds what menus, keys and dragging have in common. `ui::Project` is the file behind the song, and `ui::PluginLibrary` the VST3 plugins on the computer.
+- A plugin id is never used twice in a session, so that undo cannot mix up two plugins. Get one from `Session::makePluginId()`.
+- A plugin changes inside its own window, where the song does not see it. `Session::updatePluginStates()` copies its state into the song before saving, and `pluginWasTouched` says that there is something to save.
 - `src/dock` is the window layout model, without JUCE. `ui::DockManager` shows it. `docs/DESIGN.md` has the rules for looks and windows; read it before changing the UI.
 - A placement refers to a pattern and never copies its notes.
 - `SongCompiler` holds clips owned by the `Edit`. Destroy it before the `Edit`.
@@ -47,7 +54,8 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 ## Known problems
 
 - Tracktion stops playback and throws away a running recording when an audio or MIDI device appears or disappears. `Session` starts playback again. The prototype only tells the user about the recording. Solve this properly before recording ships.
-- `SongCompiler::sync()` trusts the indices in `Song`. Validate them before loading project files, and handle removed channels.
+- `SongCompiler::sync()` trusts the indices in `Song`. `song::fromText()` validates a file, and `SongEdits` keeps them right when something is removed. Use those.
+- A VST3 runs in our process, so a crash in one closes the app. The recovery copy is at most a minute old.
 - Very dense automation points split the audio into very small blocks. The CPU cost is not measured.
 
 ## Audio thread
@@ -70,5 +78,5 @@ Prepare memory in `initialise`. Pass data between threads with atomics or a lock
 
 ## Security
 
-- Treat project files, presets, samples and MIDI as untrusted input: validate lengths and never load a DLL path from a project file.
+- Treat project files, presets, samples and MIDI as untrusted input: validate lengths and never load a DLL path from a project file. A project names a plugin by its id, and only plugins from the user's own search are loaded. Sounds on a server are not opened, because that would send the user's Windows login to it.
 - Never commit secrets. No telemetry.

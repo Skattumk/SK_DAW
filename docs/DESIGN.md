@@ -6,7 +6,7 @@ How SK_DAW looks, and why. `src/ui/Theme.*` holds the values. Change them there,
 
 | Material | Used for | Look |
 |---|---|---|
-| Panel | Everything that holds something else | Flat satin grey, edge to edge, one dark pixel between panels |
+| Panel | Everything that holds something else | Flat satin grey, edge to edge, a dark line between panels |
 | Display | Things you read: playlist, notes, meters, position, lists | Sunk dark glass |
 | Raised | Things you grab: keys, knobs, faders, steps, clips, notes | A little light on top, a small shadow below |
 
@@ -14,15 +14,21 @@ If it cannot be grabbed, it is not raised. Light always comes from above. No gra
 
 ## Colour
 
-- One accent. It means "on, chosen or playing now", and nothing else. The user picks it, so never write a fixed orange.
+- One accent. It means "on, chosen or playing now", and nothing else. The user picks it, so never write a fixed orange. The arc of a knob is grey until the knob is touched, or belongs to the selected channel or track. Among tabs, only the panel that gets the shortcuts has an accent line.
 - Red is only for recording and clipping. Meters turn amber above −6 dB.
 - Clip and pattern colours come from `theme::tone()`: a dark body with light contents, all equally strong.
+- Clip contents are quieter than clip names.
 - Text needs a contrast of at least 4.5:1, and is never smaller than 12 px (11 px on piano keys).
+
+## Type
+
+Geist, regular and semibold, comes with the app. Digits have the same width, so that a number stands still while it changes.
 
 ## Shapes
 
 - Panels have square corners. Controls have a radius of 3 to 5 px.
 - Icons are our own: one colour, a 20 px grid, 1.5 px round strokes. Do not copy icons from other programs.
+- What looks raised can be clicked, and what can be clicked looks raised or lights up under the mouse.
 - A step is on or off. Its velocity is shown only while the Velocity button is on.
 
 ## Windows

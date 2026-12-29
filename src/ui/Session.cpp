@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "Session.h"
+#include "Effects.h"
 #include "Sounds.h"
+#include "song/SongFile.h"
 
 namespace ui
 {
@@ -35,7 +37,13 @@ const std::vector<std::pair<std::string, juce::String>>& Session::getBuiltInSoun
     return all;
 }
 
-Session::Session (te::Engine& e) : engine (e), song (createDemoSong())
+const std::vector<std::pair<std::string, juce::String>>& Session::getSynths()
+{
+    static const std::vector<std::pair<std::string, juce::String>> all { { "synth:bass", "Bass" }, { "synth:keys", "Keys" }, { "synth:lead", "Lead" } };
+    return all;
+}
+
+Session::Session (te::Engine& e, PluginLibrary& l) : engine (e), library (l), song (createDemoSong())
 {
     soundFolder = juce::File::createTempFile ("skdaw");
     soundFolder.createDirectory();
@@ -43,28 +51,32 @@ Session::Session (te::Engine& e) : engine (e), song (createDemoSong())
     for (auto& s : getBuiltInSounds())
         writeSound (soundFolder, s.first);
 
-    edit = te::Edit::createSingleTrackEdit (engine);
-    compiler = std::make_unique<SongCompiler> (*edit, [this] (te::Edit& ed, int c) { return createInstrument (ed, c); });
-
     formats.registerBasicFormats();
     previewThread.startThread();
     previewPlayer.setSource (&previewSource);
     engine.getDeviceManager().deviceManager.addAudioCallback (&previewPlayer);
 
-    levels.resize (song.inserts.size() + 1, { silence, silence });
+    startEngine();
+    startTimerHz (60);
+}
+
+void Session::startEngine()
+{
+    edit = te::Edit::createSingleTrackEdit (engine);
+    compiler = std::make_unique<SongCompiler> (*edit, [this] (te::Edit& e, int c) { return createInstrument (e, song.channels[(size_t) c].sound); }, getPluginFactory());
+    lastPluginId = juce::jmax (lastPluginId, song::getFreePluginId (song) - 1);
+    levels.assign (song.inserts.size() + 1, { silence, silence });
     syncEngine();
 
     // Ready to sound at once, also for a single note before the first playback.
     edit->getTransport().ensureContextAllocated();
-    startTimerHz (60);
 }
 
-Session::~Session()
+void Session::stopEngine()
 {
-    stopTimer();
-    engine.getDeviceManager().deviceManager.removeAudioCallback (&previewPlayer);
-    previewPlayer.setSource (nullptr);
-    previewSource.setSource (nullptr);
+    listeners.call (&Listener::engineWillStop);
+    shouldPlay = false;
+    stopNote();
     edit->getTransport().stop (false, true);
 
     for (size_t i = 0; i + 1 < meters.size(); ++i)
@@ -74,22 +86,52 @@ Session::~Session()
     if (auto* context = edit->getCurrentPlaybackContext(); context != nullptr && ! meters.empty() && meters.back()->source == &context->masterLevels)
         context->masterLevels.removeClient (meters.back()->client);
 
-    compiler = nullptr;
+    meters.clear();
+    compiler = nullptr;     // before the edit it holds clips in
     edit = nullptr;
+}
+
+void Session::openSong (song::Song s)
+{
+    // A new edit for every song, so that nothing is left over from the one before.
+    stopEngine();
+    song = std::move (s);
+    inGesture = false;
+    undoSteps.clear();
+    redoSteps.clear();
+    pattern = channel = insert = 0;
+    songMode = looping = true;
+    playedPosition = 0.0;
+    startEngine();
+    listeners.call (&Listener::songChanged);
+    listeners.call (&Listener::selectionChanged);
+}
+
+Session::~Session()
+{
+    stopTimer();
+    engine.getDeviceManager().deviceManager.removeAudioCallback (&previewPlayer);
+    previewPlayer.setSource (nullptr);
+    previewSource.setSource (nullptr);
+    stopEngine();
     soundFolder.deleteRecursively();
 }
 
 //==============================================================================
 void Session::change (const std::function<void (song::Song&)>& f)
 {
-    auto before = song;
-    f (song);
+    auto after = song;
+    f (after);
 
-    if (song == before)
+    if (after == song)
         return;
 
+    jassert (song::isValid (after));
+    keepStates (song, after);
+    std::swap (song, after);
+
     if (! inGesture)
-        addUndoStep (std::move (before));
+        addUndoStep (std::move (after));
 
     redoSteps.clear();
     songWasChanged();
@@ -123,10 +165,121 @@ void Session::step (std::vector<song::Song>& from, std::vector<song::Song>& to)
     if (from.empty() || inGesture)
         return;
 
+    keepStates (song, from.back());
     to.push_back (std::move (song));
     song = std::move (from.back());
     from.pop_back();
     songWasChanged();
+}
+
+//==============================================================================
+namespace
+{
+    /** What a VST3 remembers now, or nullptr if it is not running. */
+    std::shared_ptr<const std::string> readState (te::Plugin* plugin)
+    {
+        auto* external = dynamic_cast<te::ExternalPlugin*> (plugin);
+
+        if (external == nullptr || external->getAudioPluginInstance() == nullptr)
+            return nullptr;
+
+        external->flushPluginStateToValueTree();
+        const auto state = external->state.getProperty (te::IDs::state).toString();
+        return state.isEmpty() ? nullptr : std::make_shared<const std::string> (state.toStdString());
+    }
+}
+
+void Session::keepStates (song::Song& leaving, const song::Song& entering) const
+{
+    std::set<int> stays;
+    song::forEachPlugin (entering, [&] (auto& p) { stays.insert (p.id); });
+
+    // A plugin that goes away must come back as it was, if this is undone.
+    song::forEachPlugin (leaving, [&] (song::Plugin& p)
+    {
+        if (p.isVst3() && stays.count (p.id) == 0)
+            if (auto state = readState (getPlugin (p.id)))
+                p.state = std::move (state);
+    });
+}
+
+void Session::updatePluginStates()
+{
+    song::forEachPlugin (song, [&] (song::Plugin& p)
+    {
+        if (p.isVst3())
+            if (auto state = readState (getPlugin (p.id)); state != nullptr && (p.state == nullptr || *p.state != *state))
+                p.state = std::move (state);
+    });
+}
+
+song::Song Session::getSongForFile() const
+{
+    auto copy = song;
+    song::forEachPlugin (copy, [&] (song::Plugin& p)
+    {
+        if (p.isVst3())
+            if (auto state = readState (getPlugin (p.id)))
+                p.state = std::move (state);
+    });
+    return copy;
+}
+
+SongCompiler::PluginFactory Session::getPluginFactory() const
+{
+    return { [this] (te::Edit& e, const song::Plugin& p) -> te::Plugin::Ptr
+             {
+                 if (! p.isVst3())
+                 {
+                     const auto* effect = effects::find (p.type);
+                     return effect != nullptr ? effects::create (e, *effect) : nullptr;
+                 }
+
+                 const auto description = library.find (p);
+
+                 if (! description)
+                     return nullptr;
+
+                 auto tree = te::ExternalPlugin::create (engine, *description);
+
+                 if (p.state != nullptr)
+                     tree.setProperty (te::IDs::state, juce::String (*p.state), nullptr);
+
+                 auto plugin = e.getPluginCache().createNewPlugin (tree);
+                 auto* external = dynamic_cast<te::ExternalPlugin*> (plugin.get());
+                 return external != nullptr && external->getAudioPluginInstance() != nullptr ? plugin : nullptr;
+             },
+             [] (te::Plugin& plugin, const song::Plugin& p) { effects::apply (plugin, p); } };
+}
+
+juce::StringArray Session::getMissingPlugins() const
+{
+    juce::StringArray names;
+    song::forEachPlugin (song, [&] (auto& p)
+    {
+        if (getPlugin (p.id) == nullptr)
+            names.addIfNotAlreadyThere (juce::String::fromUTF8 ((p.name.empty() ? p.type : p.name).c_str())
+                                          + (p.maker.empty() ? juce::String() : " (" + juce::String::fromUTF8 (p.maker.c_str()) + ")"));
+    });
+    return names;
+}
+
+juce::StringArray Session::getMissingSounds() const
+{
+    juce::StringArray names;
+
+    for (auto& c : song.channels)
+        if (! c.instrument && ! isSynth (c.sound) && ! getSoundFile (c.sound).existsAsFile())
+            names.addIfNotAlreadyThere (juce::String::fromUTF8 (c.sound.c_str()));
+
+    return names;
+}
+
+void Session::retryMissingPlugins()
+{
+    compiler->retryMissingPlugins();
+    syncEngine();
+    listeners.call (&Listener::songChanged);
 }
 
 void Session::songWasChanged()
@@ -168,11 +321,9 @@ void Session::updateLoop()
     transport.looping = ! songMode || looping;
 }
 
-te::Plugin::Ptr Session::createInstrument (te::Edit& ed, int index)
+te::Plugin::Ptr Session::createInstrument (te::Edit& ed, const std::string& sound) const
 {
-    const auto& sound = song.channels[(size_t) index].sound;
-
-    if (juce::String (sound).startsWith ("synth:"))
+    if (isSynth (sound))
     {
         auto plugin = ed.getPluginCache().createNewPlugin (te::FourOscPlugin::xmlTypeName, {});
 
@@ -420,7 +571,7 @@ song::Song createDemoSong()
 {
     song::Song s;
     s.bpm = 124.0;
-    s.masterDb = -3.0;
+    s.masterDb = -4.0;
     s.inserts = { { "Trommer", -1.5 }, { "Perc", -8.2, 0.25 }, { "Bass", -4.2 }, { "Keys", -7.1, -0.35 }, { "Lead", -8.6, 0.3 } };
     s.channels = { { "Kick", 0, "kick", 0.0 }, { "Snare", 0, "snare", -1.0 }, { "Hat", 0, "hat", -4.0, 0.25 }, { "Open hat", 0, "openhat", -6.0, -0.3 },
                    { "Clap", 0, "clap", -3.0, 0.1 }, { "Perc", 1, "perc", -2.0, 0.45 }, { "Crash", 0, "crash", -6.0, -0.2 }, { "Shaker", 1, "shaker", 0.0, 0.2 },

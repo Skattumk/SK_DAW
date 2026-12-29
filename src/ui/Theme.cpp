@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "Theme.h"
+#include "BinaryData.h"
 
 namespace theme
 {
@@ -42,19 +43,17 @@ namespace
         return all;
     }
 
-    juce::String findTypeface()
+    /** Geist comes with the app, so that the text is the same on every computer. */
+    const juce::Font& baseFont (bool strong)
     {
-       #if JUCE_WINDOWS
-        return "Segoe UI";
-       #else
-        const auto names = juce::Font::findAllTypefaceNames();
-
-        for (auto* name : { "Inter", "Noto Sans" })
-            if (names.contains (name))
-                return name;
-
-        return juce::Font::getDefaultSansSerifFontName();
-       #endif
+        static const auto load = [] (const char* data, int size)
+        {
+            // Digits of the same width, so that numbers stand still while they change.
+            return juce::Font (juce::FontOptions (juce::Typeface::createSystemTypefaceFor (data, (size_t) size)).withFeatureEnabled ("tnum"));
+        };
+        static const auto regular = load (BinaryData::GeistRegular_ttf, BinaryData::GeistRegular_ttfSize);
+        static const auto semibold = load (BinaryData::GeistSemiBold_ttf, BinaryData::GeistSemiBold_ttfSize);
+        return strong ? semibold : regular;
     }
 
     struct IconShape { const char* stroke; const char* fill; };
@@ -83,6 +82,11 @@ namespace
             case Icon::sound:     return { "M3.5 8.5 V11.5 M6.7 6 V14 M10 3.5 V16.5 M13.3 6.5 V13.5 M16.5 8.5 V11.5", "" };
             case Icon::maximise:  return { "M4.5 8 V4.5 H8 M12 4.5 H15.5 V8 M15.5 12 V15.5 H12 M8 15.5 H4.5 V12", "" };
             case Icon::window:    return { "M8 4.5 H5 A1.5 1.5 0 0 0 3.5 6 V15 A1.5 1.5 0 0 0 5 16.5 H14 A1.5 1.5 0 0 0 15.5 15 V12 M11.5 3.5 H16.5 V8.5 M16.5 3.5 L9.5 10.5", "" };
+            case Icon::brush:     return { "M15.9 4.1 L9.2 10.8 M9.2 10.8 C10.4 11.2 11 12.4 10.6 13.7 C10 15.8 7 16.5 4.1 15.7 C5.5 14.9 5.2 13.6 5.7 12.4 C6.3 11 7.8 10.3 9.2 10.8 Z", "" };
+            case Icon::eraser:    return { "M11.3 4.6 L15.9 9.2 L10.2 14.9 H7 L4.1 12 Z M7.7 8.2 L12.3 12.8 M10.2 14.9 H16", "" };
+            case Icon::mute:      return { "M3.8 8 H6.3 L9.8 5 V15 L6.3 12 H3.8 Z M12.8 8 L16.4 12 M16.4 8 L12.8 12", "" };
+            case Icon::slice:     return { "M4 16 L11.5 8.5 M11.5 8.5 L15.6 3.9 C17 6.4 16.3 9.2 14 11 Z", "" };
+            case Icon::select:    return { "M4 7 V5.2 A1.2 1.2 0 0 1 5.2 4 H7 M9 4 H11 M13 4 H14.8 A1.2 1.2 0 0 1 16 5.2 V7 M16 9 V11 M16 13 V14.8 A1.2 1.2 0 0 1 14.8 16 H13 M11 16 H9 M7 16 H5.2 A1.2 1.2 0 0 1 4 14.8 V13 M4 11 V9", "" };
         }
 
         return { "", "" };
@@ -129,8 +133,7 @@ const Tone& tone (int index)    { return tones()[(size_t) (index < 0 ? 0 : index
 
 juce::Font font (float pixels, bool strong)
 {
-    static const auto name = findTypeface();
-    return juce::Font (juce::FontOptions().withName (name).withStyle (strong ? "Semibold" : "Regular").withPointHeight (pixels));
+    return baseFont (strong).withPointHeight (pixels);
 }
 
 //==============================================================================
@@ -150,8 +153,8 @@ void drawWell (juce::Graphics& g, juce::Rectangle<float> r, float radius)
     g.fillRoundedRectangle (r, radius);
 
     // The housing throws a short shadow on the glass from above.
-    const auto shadow = r.withHeight (juce::jmin (5.0f, r.getHeight()));
-    g.setGradientFill (juce::ColourGradient::vertical (juce::Colours::black.withAlpha (0.45f), shadow.getY(),
+    const auto shadow = r.withHeight (juce::jmin (7.0f, r.getHeight()));
+    g.setGradientFill (juce::ColourGradient::vertical (juce::Colours::black.withAlpha (0.65f), shadow.getY(),
                                                        juce::Colours::transparentBlack, shadow.getBottom()));
     g.fillRoundedRectangle (shadow, radius);
     g.setColour (wellEdge);
@@ -184,8 +187,8 @@ void drawKey (juce::Graphics& g, juce::Rectangle<float> r, float radius, KeyLook
 
 void drawStep (juce::Graphics& g, juce::Rectangle<float> r, float level, bool isPlaying, bool oddBeat)
 {
-    constexpr float radius = 3.5f;
-    r = r.reduced (1.0f);
+    constexpr float radius = 3.0f;
+    r = r.reduced (1.5f);
     drawShadowBelow (g, r, radius);
 
     if (level <= 0.0f)
@@ -213,7 +216,7 @@ void drawStep (juce::Graphics& g, juce::Rectangle<float> r, float level, bool is
     drawTopEdge (g, r, radius, level > 0.9f ? 0.45f : 0.16f);
 }
 
-void drawKnob (juce::Graphics& g, juce::Rectangle<float> area, float value, bool bipolar, bool enabled)
+void drawKnob (juce::Graphics& g, juce::Rectangle<float> area, float value, bool bipolar, bool enabled, bool lit)
 {
     const auto size = juce::jmin (area.getWidth(), area.getHeight());
     const auto r = area.withSizeKeepingCentre (size, size);
@@ -234,7 +237,7 @@ void drawKnob (juce::Graphics& g, juce::Rectangle<float> area, float value, bool
     arc (-limit, limit, Colour (0xff0c0d0e));
 
     if (const auto start = bipolar ? 0.0f : -limit; std::abs (angle - start) > 0.03f)
-        arc (start, angle, enabled ? accent() : accent().withAlpha (0.4f));
+        arc (start, angle, (lit ? accent() : Colour (0xff85868c)).withAlpha (enabled ? 1.0f : 0.4f));
 
     // A soft shadow below, then skirt, a fine bright chamfer, and the satin cap.
     const auto circle = [&] (float radius, float dy = 0.0f) { return juce::Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (c.translated (0.0f, dy)); };
@@ -361,7 +364,8 @@ void Look::refresh()
 
 void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float position, float, float, juce::Slider& s)
 {
-    drawKnob (g, juce::Rectangle<int> (x, y, w, h).toFloat(), position, s.getProperties()["bipolar"], s.isEnabled());
+    drawKnob (g, juce::Rectangle<int> (x, y, w, h).toFloat(), position, s.getProperties()["bipolar"], s.isEnabled(),
+              s.getProperties()["lit"] || s.isMouseOverOrDragging());
 }
 
 void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float position, float, float,
@@ -466,6 +470,15 @@ void Look::drawTooltip (juce::Graphics& g, const juce::String& tip, int w, int h
     g.setColour (text);
     g.setFont (font (12.0f));
     g.drawText (tip, 0, 0, w, h, juce::Justification::centred);
+}
+
+void Look::drawProgressBar (juce::Graphics& g, juce::ProgressBar&, int w, int h, double progress, const juce::String&)
+{
+    const auto r = juce::Rectangle<float> ((float) w, (float) h).withSizeKeepingCentre ((float) w, 8.0f);
+    drawWell (g, r, 4.0f);
+
+    if (progress > 0.0)
+        fillVertical (g, r.reduced (1.5f).withWidth (juce::jmax (5.0f, (r.getWidth() - 3.0f) * (float) juce::jmin (1.0, progress))), 2.5f, light, light.darker (0.2f));
 }
 
 void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down)
