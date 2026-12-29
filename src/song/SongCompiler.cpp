@@ -539,8 +539,8 @@ void SongCompiler::syncAutomation (const song::Song& s)
         if (compiled.knob.parameter != nullptr && compiled.knob.parameter != knob.parameter)
             setPoints (compiled, {});
 
+        compiled.knob = knob;           // before the owner, which can be the last to hold the old plugin
         compiled.owner = owner;
-        compiled.knob = knob;
 
         if (knob.parameter == nullptr)
         {

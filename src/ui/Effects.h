@@ -46,7 +46,7 @@ namespace effects
 
     te::Plugin::Ptr create (te::Edit&, const Effect&);
 
-    /** Something that can be automated in a VST3. */
+    /** Something that can be automated in a VST3. `parameter` must not live longer than the plugin. */
     struct Parameter
     {
         std::string id;                 ///< what the plugin itself calls it

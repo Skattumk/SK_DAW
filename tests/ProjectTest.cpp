@@ -287,6 +287,7 @@ namespace
         options.sampleRate = 48000.0;
         options.bitDepth = 32;
         options.end = ui::Export::End::cut;
+        file.deleteFile();      // or an export that fails would look like the one before it
         exportNow (session, options);
         double rate;
         return readWav (file, rate);
@@ -674,19 +675,24 @@ namespace
         // Automation of the plugin's own level, from silence to full
         {
             const auto synthId = session.getSong().channels[0].instrument->id;
-            const auto parameters = effects::getParameters (*session.getPlugin (synthId));
-            const auto level = std::find_if (parameters.begin(), parameters.end(), [] (auto& p) { return p.name == "Level"; });
-            check ("The parameters of a VST3 are listed", level != parameters.end());
+            std::string levelId;
 
-            if (level != parameters.end())
+            // Only the id is kept. A parameter must not outlive its plugin, and the plugin is replaced below.
+            for (auto& p : effects::getParameters (*session.getPlugin (synthId)))
+                if (p.name == "Level")
+                    levelId = p.id;
+
+            check ("The parameters of a VST3 are listed", ! levelId.empty());
+
+            if (! levelId.empty())
             {
                 session.change ([&] (song::Song& s) { s.playlist = { { 1, session.getPattern(), 0.0, 0 } }; });
                 session.setSongMode (true);
-                const song::Target target { song::Target::Kind::plugin, synthId, level->id };
+                const song::Target target { song::Target::Kind::plugin, synthId, levelId };
                 const auto touches = session.numPluginTouches.load();
                 const auto clip = ui::actions::addAutomation (session, target);
                 const auto flat = session.getSong().automation.back().points[0].value;
-                check ("Automation of a VST3 begins where the knob is", clip != 0 && std::abs (flat - level->parameter->getCurrentBaseValue()) < 0.001 && ui::actions::describe (session, target).contains ("Level"),
+                check ("Automation of a VST3 begins where the knob is", clip != 0 && std::abs (flat - session.getKnob (target).parameter->getCurrentBaseValue()) < 0.001 && ui::actions::describe (session, target).contains ("Level"),
                        juce::String (flat, 3) + " " + ui::actions::describe (session, target));
                 session.change ([] (song::Song& s) { s.automation.back().points = { { 0.0, 0.0 }, { 2.0, 0.0 }, { 2.0, 1.0 } }; });
                 const auto automated = renderEffect (session, file);

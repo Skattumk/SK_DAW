@@ -108,7 +108,7 @@ private:
 
     struct CompiledCurve
     {
-        te::Plugin::Ptr owner;                              ///< keeps the parameter alive
+        te::Plugin::Ptr owner;                              ///< first, because it has to live longer than the parameter in `knob`
         PluginFactory::Knob knob;
         std::vector<std::pair<double, float>> points;       ///< seconds and the value of the parameter
     };
