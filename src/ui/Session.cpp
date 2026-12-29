@@ -1,0 +1,485 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "Session.h"
+#include "Sounds.h"
+
+namespace ui
+{
+namespace
+{
+    constexpr float silence = -100.0f;
+    constexpr size_t maxUndoSteps = 200;
+
+    juce::File writeSound (const juce::File& folder, const juce::String& id)
+    {
+        const auto file = folder.getChildFile (id + ".wav");
+        const auto buffer = sounds::create (id);
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+
+        if (stream != nullptr)
+            if (auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (sounds::sampleRate)
+                                                                                            .withNumChannels (1).withBitsPerSample (24)))
+                writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+
+        return file;
+    }
+
+    tracktion::BeatPosition toBeat (double b)       { return tracktion::BeatPosition::fromBeats (b); }
+}
+
+const std::vector<std::pair<std::string, juce::String>>& Session::getBuiltInSounds()
+{
+    static const std::vector<std::pair<std::string, juce::String>> all {
+        { "kick", "Kick" }, { "snare", "Snare" }, { "clap", "Clap" }, { "hat", "Hat" }, { "openhat", "Open hat" },
+        { "perc", "Perc" }, { "shaker", "Shaker" }, { "crash", "Crash" } };
+    return all;
+}
+
+Session::Session (te::Engine& e) : engine (e), song (createDemoSong())
+{
+    soundFolder = juce::File::createTempFile ("skdaw");
+    soundFolder.createDirectory();
+
+    for (auto& s : getBuiltInSounds())
+        writeSound (soundFolder, s.first);
+
+    edit = te::Edit::createSingleTrackEdit (engine);
+    compiler = std::make_unique<SongCompiler> (*edit, [this] (te::Edit& ed, int c) { return createInstrument (ed, c); });
+
+    formats.registerBasicFormats();
+    previewThread.startThread();
+    previewPlayer.setSource (&previewSource);
+    engine.getDeviceManager().deviceManager.addAudioCallback (&previewPlayer);
+
+    levels.resize (song.inserts.size() + 1, { silence, silence });
+    syncEngine();
+
+    // Ready to sound at once, also for a single note before the first playback.
+    edit->getTransport().ensureContextAllocated();
+    startTimerHz (60);
+}
+
+Session::~Session()
+{
+    stopTimer();
+    engine.getDeviceManager().deviceManager.removeAudioCallback (&previewPlayer);
+    previewPlayer.setSource (nullptr);
+    previewSource.setSource (nullptr);
+    edit->getTransport().stop (false, true);
+
+    for (size_t i = 0; i + 1 < meters.size(); ++i)
+        if (meters[i]->source != nullptr)
+            meters[i]->source->removeClient (meters[i]->client);
+
+    if (auto* context = edit->getCurrentPlaybackContext(); context != nullptr && ! meters.empty() && meters.back()->source == &context->masterLevels)
+        context->masterLevels.removeClient (meters.back()->client);
+
+    compiler = nullptr;
+    edit = nullptr;
+    soundFolder.deleteRecursively();
+}
+
+//==============================================================================
+void Session::change (const std::function<void (song::Song&)>& f)
+{
+    auto before = song;
+    f (song);
+
+    if (song == before)
+        return;
+
+    if (! inGesture)
+        addUndoStep (std::move (before));
+
+    redoSteps.clear();
+    songWasChanged();
+}
+
+void Session::addUndoStep (song::Song s)
+{
+    undoSteps.push_back (std::move (s));
+
+    if (undoSteps.size() > maxUndoSteps)
+        undoSteps.erase (undoSteps.begin());
+}
+
+void Session::beginGesture()
+{
+    if (! std::exchange (inGesture, true))
+        beforeGesture = song;
+}
+
+void Session::endGesture()
+{
+    if (std::exchange (inGesture, false) && song != beforeGesture)
+    {
+        addUndoStep (std::move (beforeGesture));
+        listeners.call (&Listener::selectionChanged);
+    }
+}
+
+void Session::step (std::vector<song::Song>& from, std::vector<song::Song>& to)
+{
+    if (from.empty() || inGesture)
+        return;
+
+    to.push_back (std::move (song));
+    song = std::move (from.back());
+    from.pop_back();
+    songWasChanged();
+}
+
+void Session::songWasChanged()
+{
+    pattern = juce::jlimit (0, (int) song.patterns.size() - 1, pattern);
+    channel = juce::jlimit (0, (int) song.channels.size() - 1, channel);
+    insert = juce::jlimit (0, (int) song.inserts.size(), insert);
+    syncEngine();
+    listeners.call (&Listener::songChanged);
+}
+
+void Session::syncEngine()
+{
+    // The engine keeps the time in seconds, so with a new tempo the playhead would land on another beat.
+    const auto beat = getPosition();
+    const bool newTempo = edit->tempoSequence.getTempo (0)->getBpm() != song.bpm;
+
+    compiler->sync (song::forPlayback (song, songMode ? -1 : pattern));
+    updateLoop();
+
+    if (newTempo && ! isPlaying())
+        setPosition (beat);
+}
+
+void Session::updateLoop()
+{
+    auto& transport = edit->getTransport();
+    const bool hasRange = song.loopEnd > song.loopStart;
+    double start = 0.0, end = 0.0;
+
+    if (! songMode)
+        end = song.patterns[(size_t) pattern].lengthBeats;
+    else if (looping && hasRange)
+        std::tie (start, end) = std::pair (song.loopStart, song.loopEnd);
+    else
+        end = std::max (4.0, std::ceil (song::getLength (song) / 4.0) * 4.0);
+
+    transport.setLoopRange ({ edit->tempoSequence.toTime (toBeat (start)), edit->tempoSequence.toTime (toBeat (end)) });
+    transport.looping = ! songMode || looping;
+}
+
+te::Plugin::Ptr Session::createInstrument (te::Edit& ed, int index)
+{
+    const auto& sound = song.channels[(size_t) index].sound;
+
+    if (juce::String (sound).startsWith ("synth:"))
+    {
+        auto plugin = ed.getPluginCache().createNewPlugin (te::FourOscPlugin::xmlTypeName, {});
+
+        if (auto* synth = dynamic_cast<te::FourOscPlugin*> (plugin.get()))
+        {
+            const bool bass = sound == "synth:bass", keys = sound == "synth:keys";
+            synth->oscParams[0]->waveShapeValue = bass ? 4 : keys ? 2 : 3;     // saw, triangle, saw
+            synth->oscParams[0]->level->setParameter (bass ? -8.0f : keys ? -14.0f : -16.0f, juce::sendNotification);
+            synth->filterTypeValue = 1;
+            synth->filterFreq->setParameter (bass ? 52.0f : keys ? 84.0f : 92.0f, juce::sendNotification);
+            synth->ampAttack->setParameter (0.004f, juce::sendNotification);
+            synth->ampDecay->setParameter (bass ? 0.25f : 0.6f, juce::sendNotification);
+            synth->ampSustain->setParameter (bass ? 60.0f : 45.0f, juce::sendNotification);
+            synth->ampRelease->setParameter (keys ? 0.25f : 0.08f, juce::sendNotification);
+        }
+
+        return plugin;
+    }
+
+    auto plugin = ed.getPluginCache().createNewPlugin (te::SamplerPlugin::xmlTypeName, {});
+
+    if (auto* sampler = dynamic_cast<te::SamplerPlugin*> (plugin.get()))
+    {
+        sampler->addSound (getSoundFile (sound).getFullPathName(), "Sound", 0.0, 0.0, 0.0f);
+        sampler->setSoundParams (0, 60, 0, 127);
+        sampler->setSoundOpenEnded (0, true);
+    }
+
+    return plugin;
+}
+
+juce::File Session::getSoundFile (const std::string& sound) const
+{
+    for (auto& s : getBuiltInSounds())
+        if (s.first == sound)
+            return soundFolder.getChildFile (juce::String (sound) + ".wav");
+
+    const auto path = juce::String::fromUTF8 (sound.c_str());
+    return juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();
+}
+
+void Session::playNote (int c, int pitch, int velocity)
+{
+    stopNote();
+
+    if (c < 0 || c >= (int) song.channels.size())
+        return;
+
+    edit->getTransport().ensureContextAllocated();
+    compiler->getChannelTrack (c)->playGuideNote (pitch, te::MidiChannel (1), velocity, true, true);
+    notePlayingOn = c;
+}
+
+void Session::stopNote()
+{
+    if (const auto c = std::exchange (notePlayingOn, -1); c >= 0)
+        compiler->getChannelTrack (c)->turnOffGuideNotes();
+}
+
+void Session::preview (const std::string& sound)
+{
+    // stop() fades out, but waits up to a second for a sound card that is not running.
+    if (auto* device = engine.getDeviceManager().deviceManager.getCurrentAudioDevice(); device != nullptr && device->isPlaying())
+        previewSource.stop();
+
+    previewSource.setSource (nullptr);
+    previewReader = nullptr;
+
+    if (auto* reader = formats.createReaderFor (getSoundFile (sound)))
+    {
+        previewReader = std::make_unique<juce::AudioFormatReaderSource> (reader, true);
+        previewSource.setSource (previewReader.get(), 32768, &previewThread, reader->sampleRate);
+        previewSource.start();
+    }
+}
+
+//==============================================================================
+void Session::selectPattern (int p)
+{
+    if (p == pattern || p < 0 || p >= (int) song.patterns.size())
+        return;
+
+    pattern = p;
+
+    // Go to a channel that plays in this pattern, so that the notes are never empty without a reason.
+    const auto& notes = song.patterns[(size_t) p].notesByChannel;
+
+    if (const auto own = notes.find (channel); own == notes.end() || own->second.empty())
+        for (auto& [index, list] : notes)
+            if (! list.empty() && index >= 0 && index < (int) song.channels.size())
+            {
+                channel = index;
+                break;
+            }
+
+    if (! songMode)
+        syncEngine();
+
+    listeners.call (&Listener::selectionChanged);
+}
+
+void Session::selectChannel (int c)
+{
+    if (std::exchange (channel, juce::jlimit (0, (int) song.channels.size() - 1, c)) != channel)
+        listeners.call (&Listener::selectionChanged);
+}
+
+void Session::selectInsert (int i)
+{
+    if (std::exchange (insert, juce::jlimit (0, (int) song.inserts.size(), i)) != insert)
+        listeners.call (&Listener::selectionChanged);
+}
+
+void Session::play()
+{
+    shouldPlay = true;
+    playedPosition = getPosition();
+    edit->getTransport().play (false);
+}
+
+void Session::pause()
+{
+    shouldPlay = false;
+    edit->getTransport().stop (false, false);
+}
+
+bool Session::isPlaying() const     { return edit->getTransport().isPlaying(); }
+
+void Session::stop()
+{
+    pause();
+    setPosition (songMode && looping && song.loopEnd > song.loopStart && getPosition() > song.loopStart + 0.01 ? song.loopStart : 0.0);
+}
+
+void Session::setSongMode (bool m)
+{
+    if (std::exchange (songMode, m) == m)
+        return;
+
+    syncEngine();
+    setPosition (0.0);
+    listeners.call (&Listener::selectionChanged);
+}
+
+void Session::setLooping (bool l)
+{
+    looping = l;
+    updateLoop();
+    listeners.call (&Listener::selectionChanged);
+}
+
+double Session::getPosition() const
+{
+    return edit->tempoSequence.toBeats (edit->getTransport().getPosition()).inBeats();
+}
+
+void Session::setPosition (double beat)
+{
+    edit->getTransport().setPosition (edit->tempoSequence.toTime (toBeat (juce::jmax (0.0, beat))));
+    playedPosition = getPosition();
+}
+
+double Session::getPositionInPattern() const
+{
+    const auto length = song.patterns[(size_t) pattern].lengthBeats;
+    const auto now = getPosition();
+
+    if (! songMode)
+        return std::fmod (now, length);
+
+    for (auto& p : song.playlist)
+        if (p.pattern == pattern && now >= p.startBeat && now < p.startBeat + length && song::isHeard (song.tracks, p.track))
+            return now - p.startBeat;
+
+    return -1.0;
+}
+
+//==============================================================================
+float Session::getCpuUsage() const              { return engine.getDeviceManager().getCpuUsage(); }
+
+void Session::timerCallback()
+{
+    // The engine stops whenever a sound card or a MIDI device comes or goes. The music should go on.
+    if (isPlaying())
+    {
+        playedPosition = getPosition();
+    }
+    else if (const auto now = juce::Time::getMillisecondCounter(); shouldPlay && now - lastResume > 300)
+    {
+        lastResume = now;
+        setPosition (playedPosition);
+        edit->getTransport().play (false);
+    }
+
+    // One meter for each insert, and the master last. The engine makes a new master whenever it rebuilds playback.
+    while (meters.size() < song.inserts.size() + 1)
+        meters.push_back (std::make_unique<Meter>());
+
+    levels.resize (meters.size(), { silence, silence });
+
+    for (size_t i = 0; i < meters.size(); ++i)
+    {
+        te::LevelMeasurer* source = nullptr;
+
+        if (i < song.inserts.size())
+        {
+            if (auto* plugin = compiler->getInsertTrack ((int) i)->getLevelMeterPlugin())
+                source = &plugin->measurer;
+        }
+        else if (auto* context = edit->getCurrentPlaybackContext())
+        {
+            source = &context->masterLevels;
+
+            // A new context can end up at the address of the old one.
+            if (meteredContext != context)
+                meters[i]->source = nullptr;
+
+            meteredContext = context;
+        }
+
+        auto& meter = *meters[i];
+
+        if (meter.source != source)
+        {
+            meter.source = source;
+            meter.client.reset();
+
+            if (source != nullptr)
+                source->addClient (meter.client);
+        }
+
+        for (int side = 0; side < 2; ++side)
+        {
+            auto& level = levels[i][(size_t) side];
+            const auto fresh = source != nullptr && isPlaying() ? meter.client.getAndClearAudioLevel (side).dB : silence;
+            level = juce::jmax (fresh, level - 0.75f, silence);     // falls 45 dB a second
+        }
+    }
+
+    listeners.call (&Listener::playheadMoved);
+}
+
+//==============================================================================
+song::Song createDemoSong()
+{
+    song::Song s;
+    s.bpm = 124.0;
+    s.masterDb = -3.0;
+    s.inserts = { { "Trommer", -1.5 }, { "Perc", -8.2, 0.25 }, { "Bass", -4.2 }, { "Keys", -7.1, -0.35 }, { "Lead", -8.6, 0.3 } };
+    s.channels = { { "Kick", 0, "kick", 0.0 }, { "Snare", 0, "snare", -1.0 }, { "Hat", 0, "hat", -4.0, 0.25 }, { "Open hat", 0, "openhat", -6.0, -0.3 },
+                   { "Clap", 0, "clap", -3.0, 0.1 }, { "Perc", 1, "perc", -2.0, 0.45 }, { "Crash", 0, "crash", -6.0, -0.2 }, { "Shaker", 1, "shaker", 0.0, 0.2 },
+                   { "Bass", 2, "synth:bass" }, { "Keys", 3, "synth:keys" }, { "Lead", 4, "synth:lead" } };
+
+    // Velocity 1 to 9 for each of the 16 steps.
+    const auto drums = [] (const char* name, int colour, std::vector<const char*> rows)
+    {
+        song::Pattern p { name, 4.0, {}, colour };
+
+        for (size_t c = 0; c < rows.size(); ++c)
+            for (int i = 0; i < 16; ++i)
+                if (rows[c][i] != '.')
+                    p.notesByChannel[(int) c].push_back ({ i * 0.25, 0.25, 60, (rows[c][i] - '0') * 14 });
+
+        return p;
+    };
+
+    const auto melody = [] (const char* name, int colour, int channel, const std::vector<std::array<int, 3>>& notes)
+    {
+        song::Pattern p { name, 8.0, {}, colour };
+
+        for (auto& n : notes)
+            p.notesByChannel[channel].push_back ({ n[0] * 0.25, n[1] * 0.25, n[2], 100 });
+
+        return p;
+    };
+
+    s.patterns = {
+        drums ("Trommer", 0, { "9...9...9...9..5", "....9.......9..3", "8.5.8.5.8.5.8.64", "..7...7...7...7.", "............8...",
+                               "...5......7..4..", "................", ".4.6.4.6.4.6.4.6" }),
+        drums ("Fill", 0, { "9...9...9.9.9.99", "....9..4....9.79", "7777777777777777", "................", "....8.......8...",
+                            "..........5.6.7.", "9...............", "................" }),
+        drums ("Perc", 1, { "................", "................", "................", "................", "................",
+                            "..8..5....8..5.3", "................", "6.4.6.4.6.4.6.46" }),
+        melody ("Bass", 2, 8, { { 0, 3, 41 }, { 3, 3, 41 }, { 6, 2, 48 }, { 8, 3, 37 }, { 11, 3, 37 }, { 14, 2, 44 }, { 16, 3, 44 }, { 19, 3, 44 },
+                                { 22, 2, 39 }, { 24, 4, 39 }, { 28, 2, 39 }, { 30, 2, 36 } }),
+        melody ("Akkorder", 3, 9, { { 0, 7, 53 }, { 0, 7, 56 }, { 0, 7, 60 }, { 8, 6, 49 }, { 8, 6, 53 }, { 8, 6, 56 }, { 16, 7, 56 }, { 16, 7, 60 },
+                                    { 16, 7, 63 }, { 24, 4, 51 }, { 24, 4, 55 }, { 24, 4, 58 }, { 29, 3, 51 }, { 29, 3, 55 }, { 29, 3, 58 } }),
+        melody ("Lead", 4, 10, { { 0, 2, 72 }, { 3, 1, 75 }, { 4, 4, 77 }, { 10, 2, 73 }, { 12, 3, 72 }, { 16, 2, 72 }, { 19, 1, 75 }, { 20, 3, 80 },
+                                 { 24, 2, 79 }, { 26, 2, 77 }, { 28, 4, 75 } }) };
+
+    s.tracks = { { "Trommer" }, { "Perc" }, { "Bass" }, { "Keys" }, { "Lead" } };
+
+    for (int i = 6; i <= 20; ++i)
+        s.tracks.push_back ({ "Spor " + std::to_string (i) });
+
+    int id = 1;
+    const auto place = [&] (int pattern, int track, std::initializer_list<int> bars)
+    {
+        for (auto bar : bars)
+            s.playlist.push_back ({ id++, pattern, bar * 4.0, track });
+    };
+    place (0, 0, { 0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14 });
+    place (1, 0, { 7, 15 });
+    place (2, 1, { 4, 5, 6, 8, 9, 10, 11, 12, 13, 14 });
+    place (3, 2, { 2, 4, 6, 8, 10, 12, 14 });
+    place (4, 3, { 0, 2, 4, 6, 8, 10, 12, 14 });
+    place (5, 4, { 8, 10, 12, 14 });
+    return s;
+}
+}

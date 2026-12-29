@@ -20,3 +20,8 @@ jobs:
           name: DawPrototype-windows
           path: build/DawPrototype_artefacts/Release/DawPrototype.exe
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SK_DAW-windows
+          path: build/SkDaw_artefacts/Release/SK_DAW.exe
+          if-no-files-found: error

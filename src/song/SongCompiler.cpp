@@ -17,6 +17,39 @@ te::AudioTrack* SongCompiler::addTrack (const std::string& name)
     return track.get();
 }
 
+void SongCompiler::apply (te::AudioTrack& track, Strip& current, const Strip& wanted)
+{
+    // Only differences are written, so an untouched fader stays at exactly unity gain.
+    if (auto* volume = track.getVolumePlugin())
+    {
+        if (current.volumeDb != wanted.volumeDb)
+            volume->setVolumeDb ((float) wanted.volumeDb);
+
+        if (current.pan != wanted.pan)
+            volume->setPan ((float) wanted.pan);
+    }
+
+    if (current.mute != wanted.mute)
+        track.setMute (wanted.mute);
+
+    current = wanted;
+}
+
+void SongCompiler::syncInstrument (const song::Song& s, size_t channel)
+{
+    if (instruments[channel] != nullptr && sounds[channel] == s.channels[channel].sound)
+        return;
+
+    if (instruments[channel] != nullptr)
+        instruments[channel]->removeFromParent();
+
+    instruments[channel] = createInstrument (edit, (int) channel);
+    sounds[channel] = s.channels[channel].sound;
+
+    if (instruments[channel] != nullptr)
+        channelTracks[channel]->pluginList.insertPlugin (instruments[channel], 0, nullptr);
+}
+
 void SongCompiler::sync (const song::Song& s)
 {
     clipsTouched = 0;
@@ -24,23 +57,37 @@ void SongCompiler::sync (const song::Song& s)
     auto* tempo = edit.tempoSequence.getTempo (0);
 
     if (tempo->getBpm() != s.bpm)
-        tempo->setBpm (s.bpm);
+        tempo->setBpm (s.bpm);     // the engine moves the clips along
+
+    if (masterDb != s.masterDb)
+    {
+        edit.getMasterVolumePlugin()->setVolumeDb ((float) s.masterDb);
+        masterDb = s.masterDb;
+    }
 
     for (auto i = insertTracks.size(); i < s.inserts.size(); ++i)
+    {
         insertTracks.push_back (addTrack (s.inserts[i].name));
+        insertStrips.emplace_back();
+    }
 
     for (auto i = channelTracks.size(); i < s.channels.size(); ++i)
     {
-        auto* track = addTrack (s.channels[i].name);
-
-        if (auto instrument = createInstrument (edit, (int) i))
-            track->pluginList.insertPlugin (instrument, 0, nullptr);
-
-        channelTracks.push_back (track);
+        channelTracks.push_back (addTrack (s.channels[i].name));
+        channelStrips.emplace_back();
+        instruments.emplace_back();
+        sounds.emplace_back();
     }
+
+    for (size_t i = 0; i < s.inserts.size(); ++i)
+        apply (*insertTracks[i], insertStrips[i],
+               { s.inserts[i].volumeDb, s.inserts[i].pan, ! song::isHeard (s.inserts, (int) i) });
 
     for (size_t i = 0; i < s.channels.size(); ++i)
     {
+        syncInstrument (s, i);
+        apply (*channelTracks[i], channelStrips[i], { s.channels[i].volumeDb, s.channels[i].pan, s.channels[i].mute });
+
         auto* destination = insertTracks[(size_t) s.channels[i].insert];
 
         if (channelTracks[i]->getOutput().getDestinationTrack() != destination)

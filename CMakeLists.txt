@@ -24,6 +24,9 @@ FetchContent_Declare(juce
     GIT_CONFIG core.autocrlf=false
     PATCH_COMMAND ${CMAKE_COMMAND}
         -DPATCH=${CMAKE_SOURCE_DIR}/patches/juce-wait-for-frame.patch
+        -P ${CMAKE_SOURCE_DIR}/cmake/ApplyPatch.cmake
+    COMMAND ${CMAKE_COMMAND}
+        -DPATCH=${CMAKE_SOURCE_DIR}/patches/juce-owned-windows-stay.patch
         -P ${CMAKE_SOURCE_DIR}/cmake/ApplyPatch.cmake)
 FetchContent_Declare(tracktion
     GIT_REPOSITORY https://github.com/Tracktion/tracktion_engine.git
@@ -67,6 +70,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(daw_engine PRIVATE atomic)
 endif()
 
+# The window layout model needs neither JUCE nor a screen.
+add_library(daw_dock STATIC src/dock/DockLayout.cpp)
+target_include_directories(daw_dock PUBLIC src)
+add_executable(DockTest tests/DockTest.cpp)
+target_link_libraries(DockTest PRIVATE daw_dock)
+
 juce_add_console_app(PatternTest PRODUCT_NAME "PatternTest")
 target_sources(PatternTest PRIVATE tests/PatternTest.cpp)
 target_link_libraries(PatternTest PRIVATE daw_engine)
@@ -98,13 +107,53 @@ target_sources(DawPrototype PRIVATE
     src/app/TimelinePage.cpp)
 target_link_libraries(DawPrototype PRIVATE daw_engine)
 
+# The real app. The prototype above stays until this one has recording and plugins too.
+add_library(daw_ui STATIC
+    src/ui/DockManager.cpp
+    src/ui/Session.cpp
+    src/ui/Sounds.cpp
+    src/ui/Theme.cpp
+    src/ui/TransportBar.cpp
+    src/ui/panels/BrowserPanel.cpp
+    src/ui/panels/ChannelPanel.cpp
+    src/ui/panels/MixerPanel.cpp
+    src/ui/panels/NotesPanel.cpp
+    src/ui/panels/PlaylistPanel.cpp)
+target_link_libraries(daw_ui PUBLIC daw_engine daw_dock)
+
+juce_add_gui_app(SkDaw PRODUCT_NAME "SK_DAW" COMPANY_NAME "SK_DAW" VERSION 0.1.0)
+target_sources(SkDaw PRIVATE src/ui/App.cpp)
+target_link_libraries(SkDaw PRIVATE daw_ui)
+target_compile_definitions(SkDaw PRIVATE SKDAW_VERSION="0.1.0")
+
+juce_add_console_app(SessionTest PRODUCT_NAME "SessionTest")
+target_sources(SessionTest PRIVATE tests/SessionTest.cpp)
+target_link_libraries(SessionTest PRIVATE daw_ui)
+
+juce_add_console_app(UiTest PRODUCT_NAME "UiTest")
+target_sources(UiTest PRIVATE tests/UiTest.cpp)
+target_link_libraries(UiTest PRIVATE daw_ui)
+
+# Finds memory errors in our own code (gcc and clang). The engine is left out, because it needs too much memory to compile.
+option(SKDAW_SANITIZE "Build the UI and its tests with the address and undefined behaviour sanitizers" OFF)
+if(SKDAW_SANITIZE)
+    foreach(t daw_dock daw_ui SkDaw SessionTest UiTest DockTest)
+        target_compile_options(${t} PRIVATE -fsanitize=address,undefined -fno-sanitize=vptr -g1)
+        target_link_options(${t} PUBLIC -fsanitize=address,undefined)
+    endforeach()
+endif()
+
 if(MSVC)
     target_compile_options(daw_engine PRIVATE /bigobj /MP /utf-8)
-    foreach(t PatternTest EngineTest DawPrototype)
+    target_compile_options(daw_ui PRIVATE /W4 /bigobj /MP /utf-8)
+    foreach(t PatternTest EngineTest DawPrototype SkDaw DockTest SessionTest UiTest)
         target_compile_options(${t} PRIVATE /W4 /bigobj /utf-8)
     endforeach()
 endif()
 
 enable_testing()
+add_test(NAME DockTest COMMAND DockTest)
 add_test(NAME PatternTest COMMAND PatternTest)
 add_test(NAME EngineTest COMMAND EngineTest)
+add_test(NAME SessionTest COMMAND SessionTest)
+add_test(NAME UiTest COMMAND UiTest)

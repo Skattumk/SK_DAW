@@ -2,7 +2,7 @@
 
 A free, open source, pattern-based DAW for Windows: C++20, JUCE 9 and Tracktion Engine. Version 1 needs patterns, piano roll, playlist, mixer, built-in effects, VST3 hosting, recording and automation. Budget: 0 NOK.
 
-**Status: phase 0, a throwaway prototype.** It exists to test risks, not to become the product. Update this line when the phase changes.
+**Status: phase 1, the real app has started.** `SkDaw` (`src/ui`) is the product. `DawPrototype` (`src/app`) is the throwaway prototype from phase 0. Keep it until `SkDaw` has recording and VST3 hosting too, then delete it. Update this line when the phase changes.
 
 ## Working with Kevin
 
@@ -20,7 +20,14 @@ ctest --test-dir build -C Release --output-on-failure
 
 On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 
-- `PatternTest` and `EngineTest` must pass before every push. The first checks every note, sample by sample. The second checks automation, VST3 hosting and recording against a simulated sound card.
+- All tests must pass before every push:
+  - `PatternTest` checks every note, sample by sample.
+  - `EngineTest` checks automation, VST3 hosting and recording against a simulated sound card.
+  - `SessionTest` checks playback, undo and selection the way the panels use them.
+  - `DockTest` checks the window layout, with random moves and damaged files.
+  - `UiTest` drags tabs and moves real windows with simulated mouse events.
+- `cmake -DSKDAW_SANITIZE=ON` on Linux finds memory errors in our own code. Use it after changes to `src/dock` or `src/ui`.
+- `SK_DAW --snapshot=file.png --layout=Mikse` draws the main window to a file and quits. Look at the picture after every visual change.
 - Kevin wants every change reviewed by a separate agent: run `reviewer` (`.claude/agents/reviewer.md`) on the diff before each push. Fix the real findings, and tell him about any that you leave.
 - After a push, check that the Windows build in GitHub Actions is green.
 - A bug in timing, routing or saving gets a test that fails before the fix.
@@ -29,7 +36,9 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 ## Architecture
 
 - `src/song/Song.h` is our own model. It must not include JUCE or Tracktion.
-- `SongCompiler` is the only place that translates the model to Tracktion, so that the engine can be replaced. UI code changes the `Song` and calls `sync()`.
+- `SongCompiler` is the only place that translates the model to Tracktion, so that the engine can be replaced.
+- `ui::Session` owns the open song. Panels change it only through `Session::change()`, which makes it undoable and calls `sync()`. Panels never talk to the engine. Wrap a drag in `beginGesture()` and `endGesture()`, so that it is one step to undo.
+- `src/dock` is the window layout model, without JUCE. `ui::DockManager` shows it. `docs/DESIGN.md` has the rules for looks and windows; read it before changing the UI.
 - A placement refers to a pattern and never copies its notes.
 - `SongCompiler` holds clips owned by the `Edit`. Destroy it before the `Edit`.
 - Dependencies are pinned to exact commits in `CMakeLists.txt`. Do not move a pin as part of another change.
@@ -37,7 +46,7 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 
 ## Known problems
 
-- Tracktion throws away a running recording when an audio or MIDI device appears or disappears. The prototype only tells the user. Solve this properly before recording ships.
+- Tracktion stops playback and throws away a running recording when an audio or MIDI device appears or disappears. `Session` starts playback again. The prototype only tells the user about the recording. Solve this properly before recording ships.
 - `SongCompiler::sync()` trusts the indices in `Song`. Validate them before loading project files, and handle removed channels.
 - Very dense automation points split the audio into very small blocks. The CPU cost is not measured.
 

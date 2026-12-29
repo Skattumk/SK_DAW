@@ -1,0 +1,27 @@
+diff --git a/modules/juce_gui_basics/native/juce_Windowing_linux.cpp b/modules/juce_gui_basics/native/juce_Windowing_linux.cpp
+index f6127c8..ccb3771 100644
+--- a/modules/juce_gui_basics/native/juce_Windowing_linux.cpp
++++ b/modules/juce_gui_basics/native/juce_Windowing_linux.cpp
+@@ -186,7 +186,8 @@ public:
+ 
+         for (int i = 0; i < getNumPeers(); ++i)
+             if (auto* other = dynamic_cast<LinuxComponentPeer*> (getPeer (i)))
+-                if (other != this && other->windowH != 0 && ! other->fullScreen && instance->getTransientFor (other->windowH) == transientParent)
++                if (other != this && other->windowH != 0 && ! other->fullScreen && instance->getTransientFor (other->windowH) == transientParent
++                    && ! other->getComponent().getProperties().contains ("staysWhenOwnerMoves"))
+                     other->forceSetBoundsPhysical (other->physicalBounds + delta, false);
+     }
+ 
+diff --git a/modules/juce_gui_basics/native/juce_Windowing_windows.cpp b/modules/juce_gui_basics/native/juce_Windowing_windows.cpp
+index ec8abb2..8a6dd84 100644
+--- a/modules/juce_gui_basics/native/juce_Windowing_windows.cpp
++++ b/modules/juce_gui_basics/native/juce_Windowing_windows.cpp
+@@ -2309,7 +2309,7 @@ private:
+         for (auto i = getNumPeers(); --i >= 0;)
+             if (i < getNumPeers())
+                 if (auto* peer = dynamic_cast<HWNDComponentPeer*> (getPeer (i)))
+-                    if (GetWindow (peer->hwnd, GW_OWNER) == hwnd)
++                    if (GetWindow (peer->hwnd, GW_OWNER) == hwnd && ! peer->getComponent().getProperties().contains ("staysWhenOwnerMoves"))
+                         peer->followOwner (oldState->position, newState.position);
+     }
+ 
