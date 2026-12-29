@@ -164,6 +164,10 @@ namespace
                 menu.addItem (theme::utf8 ("Gi nytt navn …"), [this] { actions::renameInsert (session, index, this); });
 
             menu.addItem ("Nytt mixer-spor", [this] { actions::addInsert (session); });
+
+            if (! isMaster)
+                menu.addItem ("Slett mixer-sporet", session.getMasterIndex() > 1, false, [this] { actions::removeInsert (session); });
+
             menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
         }
 
@@ -315,8 +319,7 @@ namespace
         template <typename What>
         void add (const What& what)
         {
-            actions::addEffect (session, session.getInsert(), what);
-            windows.show (getList().back().id);
+            windows.show (actions::addEffect (session, session.getInsert(), what));
             repaint();
         }
 
@@ -371,6 +374,7 @@ namespace
             addAndMakeVisible (effectList);
             view.setViewedComponent (&content, false);
             view.setScrollBarsShown (false, true);
+            view.setWantsKeyboardFocus (false);         // it would scroll with the arrow keys
             addAndMakeVisible (view);
 
             createStrips();

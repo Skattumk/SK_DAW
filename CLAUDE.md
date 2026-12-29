@@ -47,6 +47,8 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 - A plugin changes inside its own window, where the song does not see it. `Session::updatePluginStates()` copies its state into the song before saving, and `pluginWasTouched` says that there is something to save.
 - `src/dock` is the window layout model, without JUCE. `ui::DockManager` shows it. `docs/DESIGN.md` has the rules for looks and windows; read it before changing the UI.
 - A placement refers to a pattern and never copies its notes.
+- Every engine that plays our songs needs `SongEngineBehaviour`. Tracktion's own limits are low (4 effects on the master), and what is above them is left out without a word.
+- `Session::change()` ignores a change that breaks a rule of `song::isValid()`, so that every song can be saved and opened again.
 - `SongCompiler` holds clips owned by the `Edit`. Destroy it before the `Edit`.
 - Dependencies are pinned to exact commits in `CMakeLists.txt`. Do not move a pin as part of another change.
 - `patches/` holds our fixes to JUCE and Tracktion. CMake applies them after download, so they must match the pinned commits. Do not edit the downloaded code directly.

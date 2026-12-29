@@ -71,7 +71,7 @@ namespace
                 return search.grabKeyboardFocus(), true;
 
             if (isKey (k, juce::KeyPress::returnKey) && selected >= 0 && selected < (int) rows.size() && ! rows[(size_t) selected].isFolder)
-                return use (rows[(size_t) selected]), true;
+                return use (rows[(size_t) selected], true), true;
 
             // Through the sounds, and play each one.
             for (auto step : { -1, 1 })
@@ -347,7 +347,7 @@ namespace
         void listBoxItemDoubleClicked (int index, const juce::MouseEvent&) override
         {
             if (const auto row = rows[(size_t) index]; ! row.isFolder && ! isSearchRow (row))
-                use (row);
+                use (row, false);
         }
 
         juce::var getDragSourceDescription (const juce::SparseSet<int>& selected) override
@@ -382,28 +382,29 @@ namespace
             repaint();
         }
 
-        /** Puts it where it belongs: a sound on the selected channel, an instrument on a new one, an effect on the selected insert. */
-        void use (const Row& row)
+        /** Puts it where it belongs: a sound or an instrument on a new channel, or on the selected one, and an effect on the selected insert. */
+        void use (const Row& row, bool replace)
         {
             if (row.plugin && row.kind == Kind::instruments)
             {
-                actions::addChannel (session, *row.plugin);
+                if (replace)
+                    actions::replaceSound (session, session.getChannel(), *row.plugin);
+                else
+                    actions::addChannel (session, *row.plugin);
 
-                if (const auto& instrument = session.getSong().channels.back().instrument)
+                if (const auto& instrument = session.getSong().channels[(size_t) session.getChannel()].instrument)
                     windows.show (instrument->id);
             }
             else if (row.plugin || ! row.effect.empty())
             {
-                if (row.plugin)
-                    actions::addEffect (session, session.getInsert(), *row.plugin);
-                else
-                    actions::addEffect (session, session.getInsert(), row.effect.c_str());
-
-                windows.show (song::getEffects (session.getSong(), session.getInsert()).back().id);
+                windows.show (row.plugin ? actions::addEffect (session, session.getInsert(), *row.plugin) : actions::addEffect (session, session.getInsert(), row.effect.c_str()));
             }
             else if (! row.sound.empty())
             {
-                actions::replaceSound (session, session.getChannel(), row.sound, row.name);
+                if (replace)
+                    actions::replaceSound (session, session.getChannel(), row.sound, row.name);
+                else
+                    actions::addChannel (session, row.sound, row.name);
             }
         }
 
@@ -413,16 +414,17 @@ namespace
 
             if (! row.sound.empty())
             {
-                menu.addItem ("Bruk i valgt kanal", [this, row] { use (row); });
-                menu.addItem ("Legg til som ny kanal", [this, row] { actions::addChannel (session, row.sound, row.name); });
+                menu.addItem ("Legg til som ny kanal", [this, row] { use (row, false); });
+                menu.addItem ("Bruk i valgt kanal", [this, row] { use (row, true); });
             }
             else if (row.kind == Kind::instruments && row.plugin)
             {
-                menu.addItem ("Legg til som ny kanal", [this, row] { use (row); });
+                menu.addItem ("Legg til som ny kanal", [this, row] { use (row, false); });
+                menu.addItem ("Bruk i valgt kanal", [this, row] { use (row, true); });
             }
             else if (! isSearchRow (row))
             {
-                menu.addItem ("Legg til i valgt mixer-spor", [this, row] { use (row); });
+                menu.addItem ("Legg til i valgt mixer-spor", [this, row] { use (row, false); });
             }
 
             if (menu.getNumItems() > 0)
@@ -482,6 +484,12 @@ namespace
         /** What is dragged looks like a small key with the name. */
         struct List : juce::ListBox
         {
+            /** Shortcuts of the panel, which the list would use for something else. */
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                return ! k.getModifiers().isAnyModifierKeyDown() && k.getKeyCode() != juce::KeyPress::returnKey && juce::ListBox::keyPressed (k);
+            }
+
             juce::ScaledImage createSnapshotOfRows (const juce::SparseSet<int>& selected, int& x, int& y) override
             {
                 const auto name = selected.isEmpty() ? juce::String() : getListBoxModel()->getNameForRow (selected[0]);

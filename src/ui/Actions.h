@@ -7,7 +7,7 @@
 namespace ui::actions
 {
     //==============================================================================
-    // Channels
+    // Channels. A drum goes to the selected mixer track, and an instrument gets a track of its own.
     void addChannel (Session&, const std::string& sound, const juce::String& name);
     void addChannel (Session&, const juce::PluginDescription&);
 
@@ -29,11 +29,12 @@ namespace ui::actions
 
     //==============================================================================
     // Effects. The insert after the last one is the master.
-    void addEffect (Session&, int insert, const char* type);
-    void addEffect (Session&, int insert, const juce::PluginDescription&);
+    int addEffect (Session&, int insert, const char* type);         ///< both return the id
+    int addEffect (Session&, int insert, const juce::PluginDescription&);
     void removeEffect (Session&, int id);
     void moveEffect (Session&, int id, int steps);
     void addInsert (Session&);
+    void removeInsert (Session&);          ///< the selected one
 
     //==============================================================================
     // Menus
@@ -52,4 +53,5 @@ namespace ui::actions
     void renamePattern (Session&, juce::Component* owner);
     void renameInsert (Session&, int insert, juce::Component* owner);
     void renameChannel (Session&, int channel, juce::Component* owner);
+    void renameTrack (Session&, int track, juce::Component* owner);
 }

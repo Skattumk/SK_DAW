@@ -262,6 +262,14 @@ namespace
 
         removeChannel (s, 0);
         check ("The last channel stays", s.channels.size() == 1 && isValid (s));
+
+        auto mixer = createFullSong();
+        mixer.channels[0].insert = 1;
+        mixer.channels[1].insert = 2;
+        const auto third = mixer.inserts[2].name;
+        removeInsert (mixer, 1);
+        check ("Without a mixer track, its channels go to the first and the others stay where they were",
+               mixer.channels[0].insert == 0 && mixer.inserts[(size_t) mixer.channels[1].insert].name == third && isValid (mixer));
     }
 
     void testClips()
@@ -284,6 +292,17 @@ namespace
         muted.tracks[4].solo = false;
         muted.playlist[0].mute = true;
         check ("A muted clip is not played", forPlayback (muted).playlist.size() == 3);
+
+        // Two patterns, each used by two clips. One clip of each gets its own.
+        s.patterns.resize (2);
+        s.patterns[1].notesByChannel[1] = { { 1.0, 0.5, 40, 90 } };
+        s.playlist = { { 1, 0, 0.0, 0 }, { 2, 0, 4.0, 0 }, { 3, 1, 8.0, 0 }, { 4, 1, 40.0, 0 } };
+        const auto before = s;
+        const auto last = makeUnique (s, { 2, 4 });
+        const auto sounds = [] (const Song& x, int clip) { return x.patterns[(size_t) x.playlist[(size_t) clip].pattern].notesByChannel; };
+        check ("Clips can be made independent", s.patterns.size() == 4 && isValid (s) && last == s.playlist[3].pattern
+                                                    && s.playlist[0].pattern != s.playlist[1].pattern && s.playlist[2].pattern != s.playlist[3].pattern);
+        check ("... and play the same as before", sounds (s, 0) == sounds (before, 0) && sounds (s, 1) == sounds (before, 1) && sounds (s, 2) == sounds (before, 2) && sounds (s, 3) == sounds (before, 3));
     }
 
     void testRandomEdits()
@@ -310,7 +329,7 @@ namespace
                 if (random() % 3 == 0)
                     ids.insert (c.id);
 
-            switch (random() % 21)
+            switch (random() % 24)
             {
                 case 0:     if (s.channels.size() < 12) addChannel (s, "New", "kick", (int) (random() % 9)); break;
                 case 1:     if (s.channels.size() < 12) cloneChannel (s, channel, getFreePluginId (s)); break;
@@ -332,6 +351,9 @@ namespace
                 case 17:    moveClips (s.playlist, ids, (double) (random() % 800) / 10.0 - 40.0, (int) (random() % 40) - 20, (int) s.tracks.size()); break;
                 case 18:    removeClips (s.playlist, ids); break;
                 case 19:    s.playlist.push_back ({ getFreeId (s.playlist), pattern, (double) (random() % 100), (int) (random() % s.tracks.size()) }); break;
+                case 20:    if (s.patterns.size() < 12) makeUnique (s, ids); break;
+                case 21:    removeInsert (s, (int) (random() % 9)); break;
+                case 22:    if (s.inserts.size() < 8) s.inserts.push_back ({ "New" }); break;
                 default:    notes.push_back ({ (double) (random() % 400) / 100.0, 0.25, (int) (random() % 128), 1 + (int) (random() % 127) }); growToFit (p); break;
             }
 

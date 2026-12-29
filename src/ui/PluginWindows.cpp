@@ -194,8 +194,20 @@ public:
     }
 
 private:
-    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override                    { owner.session.pluginWasTouched = true; }
-    void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override                   { owner.session.pluginWasTouched = true; }
+    /** Not the meters and other outputs of a plugin, which change all the time. May be called on the audio thread. */
+    void audioProcessorParameterChanged (juce::AudioProcessor* p, int index, float) override
+    {
+        const auto& parameters = p->getParameters();
+
+        if (juce::isPositiveAndBelow (index, parameters.size()) && parameters[index]->isAutomatable())
+            ++owner.session.numPluginTouches;
+    }
+
+    void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& details) override
+    {
+        if (details.programChanged || details.nonParameterStateChanged)
+            ++owner.session.numPluginTouches;
+    }
 
     PluginWindows& owner;
     const int id;
@@ -246,11 +258,24 @@ void PluginWindows::toggle (int id)
         show (id);
 }
 
-void PluginWindows::close (int id)      { windows.erase (id); }
-void PluginWindows::closeAll()          { windows.clear(); }
+void PluginWindows::close (int id)
+{
+    // Out of the list first: a knob that is let go changes the song, and that comes back here.
+    const auto closing = std::move (windows[id]);
+    windows.erase (id);
+}
+
+void PluginWindows::closeAll()          { const auto closing = std::exchange (windows, {}); }
 
 void PluginWindows::songChanged()
 {
-    std::erase_if (windows, [this] (auto& w) { return ! w.second->isFor (session.getPlugin (w.first)); });
+    std::vector<int> gone;
+
+    for (auto& [id, window] : windows)
+        if (! window->isFor (session.getPlugin (id)))
+            gone.push_back (id);
+
+    for (auto id : gone)
+        close (id);
 }
 }

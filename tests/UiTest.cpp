@@ -294,6 +294,8 @@ namespace
         window.setContentNonOwned (&main, true);
         window.setTopLeftPosition (30, 60);
         window.setVisible (true);
+        window.addKeyListener (&main.getDock());        // as the app does
+        window.toFront (true);
         main.start ({});
         pump (100);
         auto& session = main.getSession();
@@ -307,6 +309,36 @@ namespace
             window.getPeer()->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, window.getLocalPoint (&main, p).toFloat(), mods,
                                                 juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation, time += 15);
         };
+        const auto click = [&] (Point<int> p)
+        {
+            time += 2000;
+            mouse (p, {});
+            mouse (p, left());
+            mouse (p, {});
+            pump (5);
+        };
+
+        /** To whatever has the focus, and then up through the window, like a real key. */
+        const auto key = [&] (juce::KeyPress k)
+        {
+            window.getPeer()->handleKeyPress (k);
+            pump (5);
+        };
+        const auto findList = [&]() -> juce::ListBox*
+        {
+            std::function<juce::ListBox* (juce::Component&)> find = [&] (juce::Component& c) -> juce::ListBox*
+            {
+                if (auto* list = dynamic_cast<juce::ListBox*> (&c))
+                    return list;
+
+                for (auto* child : c.getChildren())
+                    if (auto* found = find (*child))
+                        return found;
+
+                return nullptr;
+            };
+            return find (main);
+        };
         const auto closeMenus = []
         {
             juce::PopupMenu::dismissAllActiveMenus();
@@ -317,13 +349,58 @@ namespace
         constexpr int ctrl = juce::ModifierKeys::ctrlModifier, shift = juce::ModifierKeys::shiftModifier, alt = juce::ModifierKeys::altModifier;
         const std::pair<int, int> keys[] {
             { K::F5Key, 0 }, { K::F6Key, 0 }, { K::F7Key, 0 }, { K::F8Key, alt }, { K::F9Key, 0 }, { K::F12Key, 0 }, { K::tabKey, 0 }, { K::returnKey, 0 }, { 'h', ctrl | shift },
-            { K::spaceKey, shift }, { K::escapeKey, 0 }, { 'l', 0 }, { K::numberPadMultiply, 0 }, { K::numberPadDivide, 0 }, { 'z', ctrl }, { 'z', ctrl }, { 'y', ctrl },
+            { K::spaceKey, shift }, { K::escapeKey, 0 }, { 'l', 0 }, { 'z', ctrl }, { 'z', ctrl }, { 'y', ctrl },
             { K::F4Key, ctrl }, { K::F4Key, shift }, { K::F4Key, 0 }, { K::F2Key, 0 }, { 'c', ctrl | shift }, { K::deleteKey, ctrl | shift }, { '1', 0 }, { '2', 0 }, { '5', 0 }, { '9', 0 }, { '0', 0 },
             { '1', ctrl }, { '4', ctrl }, { K::upKey, 0 }, { K::downKey, 0 }, { K::upKey, alt }, { K::downKey, alt }, { K::leftKey, 0 }, { K::rightKey, 0 }, { K::leftKey, ctrl | shift },
             { K::rightKey, ctrl | shift }, { 'c', alt }, { K::deleteKey, alt }, { 'p', 0 }, { 'b', 0 }, { 'd', 0 }, { 't', 0 }, { 'c', 0 }, { 'e', 0 }, { 'a', ctrl }, { 'a', ctrl }, { 'd', ctrl },
             { 'c', ctrl }, { 'x', ctrl }, { 'v', ctrl }, { 'v', ctrl }, { 'b', ctrl }, { K::deleteKey, 0 }, { K::leftKey, shift }, { K::rightKey, shift }, { K::upKey, shift }, { K::downKey, shift },
             { K::leftKey, alt }, { K::rightKey, alt }, { K::upKey, ctrl }, { K::downKey, ctrl }, { 'q', shift }, { 'g', ctrl }, { 'm', alt }, { 'm', alt | shift }, { K::pageUpKey, 0 }, { K::pageDownKey, 0 },
             { '1', shift }, { '4', shift }, { '5', shift }, { 's', 0 }, { 'm', 0 }, { 'l', ctrl }, { 'f', ctrl } };
+
+        // The library has the focus after a click, and must leave the shortcuts to its panel.
+        if (auto* list = findList())
+        {
+            click (main.getLocalPoint (list, Point<int> (60, list->getRowHeight() * 3 / 2)));
+            const auto row = list->getSelectedRow();
+            key (K (K::downKey, shift, 0));
+            check ("Shift and an arrow go through the library", row == 1 && list->getSelectedRow() == 2, juce::String (row) + " to " + juce::String (list->getSelectedRow()));
+            const auto before = session.getSong();
+            key (K (K::returnKey));
+            check ("Enter uses the sound in the selected channel", session.getSong().channels.size() == before.channels.size() && ! (session.getSong().channels == before.channels));
+            session.undo();
+            const auto position = session.getPosition();
+            key (K (0, 0, '*'));
+            check ("* goes to the next bar", session.getPosition() > position + 3.9, juce::String (session.getPosition()));
+            key (K (0, 0, '/'));
+            check ("/ goes back", std::abs (session.getPosition() - position) < 0.01);
+        }
+
+        // A panel that is too small for its rows can be scrolled, but the arrows still choose a channel.
+        main.getDock().show ("channels");
+        pump();
+        main.getDock().activate ("channels");
+        session.selectChannel (0);
+
+        if (auto* group = Rig::findIn (main, "channels"))
+        {
+            click (main.getLocalPoint (group, Point<int> (60, 78)));
+            const auto channel = session.getChannel();
+            key (K (K::downKey));
+            check ("The arrows choose a channel, also after a click", session.getChannel() == channel + 1, juce::String (channel) + " to " + juce::String (session.getChannel()));
+        }
+
+        // What is held with the mouse stays what it is, whatever keys are pressed.
+        {
+            const auto before = session.getSong();
+            const auto pattern = session.getPattern();
+            juce::ModifierKeys::currentModifiers = left();
+
+            for (auto k : { K ('6', 0, '6'), K (K::deleteKey, ctrl | shift, 0), K ('z', ctrl, 0), K (K::F4Key) })
+                main.handleKey (k);
+
+            juce::ModifierKeys::currentModifiers = {};
+            check ("Keys do not change the song in the middle of a drag", session.getSong() == before && session.getPattern() == pattern);
+        }
 
         juce::Random random (11);
         juce::String problem;
@@ -351,12 +428,18 @@ namespace
                 time += random.nextInt (4) == 0 ? 20 : 2000;            // sometimes a double click
                 mouse (from, {});
 
+                const auto what = random.nextInt (60);
+
                 for (int step = 0; step <= 4; ++step)
+                {
                     mouse (from + (to - from) * step / 4, mods);
 
-                // The song can be replaced in the middle of a drag, for example by a key.
-                if (random.nextInt (12) == 0)
-                    main.handleKey (K ('z', ctrl, 0));
+                    // In the middle of a drag: a key, or another song because the app was started again with a file.
+                    if (step == 2 && what < 8)
+                        main.handleKey (K (what < 4 ? 'z' : '3', what < 4 ? ctrl : 0, 0));
+                    else if (step == 2 && what == 8)
+                        session.openSong (ui::createDemoSong());
+                }
 
                 mouse (to, {});
             }
@@ -388,6 +471,7 @@ namespace
         check ("The result can be saved and opened", saved.wasOk() && opened.wasOk() && song::toText (session.getSong()) == song::toText (song),
                saved.getErrorMessage() + opened.getErrorMessage());
         juce::ModifierKeys::currentModifiers = {};
+        window.removeKeyListener (&main.getDock());
         window.clearContentComponent();
     }
 

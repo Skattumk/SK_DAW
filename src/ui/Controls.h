@@ -115,11 +115,19 @@ namespace ui
             getProperties().set ("bipolar", bipolar);
         }
 
-        void startedDragging() override     { session.beginGesture(); }
-        void stoppedDragging() override     { session.endGesture(); }
+        ~Knob() override
+        {
+            // Its window can be closed with a key while the mouse is still down.
+            if (isInGesture)
+                session.endGesture();
+        }
+
+        void startedDragging() override     { isInGesture = true; session.beginGesture(); }
+        void stoppedDragging() override     { isInGesture = false; session.endGesture(); }
 
     private:
         Session& session;
+        bool isInGesture = false;
     };
 
     inline juce::String describePan (double pan)

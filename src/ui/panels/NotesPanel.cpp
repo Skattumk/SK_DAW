@@ -556,7 +556,7 @@ namespace
                 {
                     g.setColour (lit ? theme::accentInk() : juce::Colour (0xff55534d));
                     g.setFont (theme::font (11.0f, true));
-                    g.drawText ("C" + juce::String (pitch / 12 - 1), r.withTrimmedRight (8.0f), juce::Justification::centredRight, false);
+                    g.drawText ("C" + juce::String (pitch / 12), r.withTrimmedRight (8.0f), juce::Justification::centredRight, false);
                 }
             }
 
@@ -856,6 +856,13 @@ namespace
                 menu.addItem (juce::String::fromUTF8 (channels[(size_t) i].name.c_str()), true, i == session.getChannel(), [this, i] { session.selectChannel (i); });
 
             menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (channel).withDeletionCheck (*this));
+        }
+
+        /** Another song comes. What is being dragged is not in it. */
+        void engineWillStop() override
+        {
+            action = Action::none;
+            marquee.isActive = false;
         }
 
         void songChanged() override

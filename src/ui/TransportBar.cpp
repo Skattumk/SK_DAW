@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#include "Actions.h"
 #include "Panels.h"
 
 namespace ui
@@ -239,6 +240,18 @@ void TransportBar::mouseDrag (const juce::MouseEvent& e)
     const auto distance = -e.getDistanceFromDragStartY();
     const auto bpm = e.mods.isShiftDown() ? tempoAtDragStart + distance * 0.01 : std::round (tempoAtDragStart + distance * 0.25);
     session.change ([bpm] (song::Song& s) { s.bpm = juce::jlimit (30.0, 300.0, bpm); });
+}
+
+void TransportBar::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (! tempoArea.contains (e.getPosition()))
+        return;
+
+    actions::askForName (this, "Tempo", juce::String (session.getSong().bpm, 2).replaceCharacter ('.', ','), [this] (juce::String text)
+    {
+        if (const auto bpm = text.replaceCharacter (',', '.').getDoubleValue(); bpm > 0.0)
+            session.change ([bpm] (song::Song& s) { s.bpm = juce::jlimit (30.0, 300.0, bpm); });
+    });
 }
 
 void TransportBar::mouseUp (const juce::MouseEvent&)

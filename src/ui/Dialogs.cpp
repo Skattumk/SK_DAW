@@ -176,7 +176,7 @@ namespace
             static const std::vector<std::pair<const char*, const char*>> rows {
                 { "", "PROSJEKT" }, { "Ctrl+O", "Åpne" }, { "Ctrl+S", "Lagre" }, { "Ctrl+Shift+S", "Lagre som" }, { "Ctrl+N", "Lagre ny versjon" }, { "Ctrl+R", "Eksporter WAV" },
                 { "Alt+1 til 9", "Åpne nylig prosjekt" }, { "Ctrl+Z", "Angre" }, { "Ctrl+Y", "Gjør om" },
-                { "", "AVSPILLING" }, { "Mellomrom", "Start og stopp" }, { "Ctrl+mellomrom", "Start og pause" }, { "L", "Bytt mellom pattern og låt" }, { "Num * og /", "Neste og forrige takt" },
+                { "", "AVSPILLING" }, { "Mellomrom", "Start og stopp" }, { "Ctrl+mellomrom", "Start og pause" }, { "L", "Bytt mellom pattern og låt" }, { "* og /", "Neste og forrige takt" },
                 { "", "VINDUER" }, { "F5", "Playlist" }, { "F6", "Kanaler" }, { "F7", "Noter" }, { "F9", "Mixer" }, { "Alt+F8", "Bibliotek" }, { "F8", "Legg til instrument eller effekt" },
                 { "F10", "Lydenhet" }, { "Enter", "Stor playlist, og tilbake" }, { "Shift+mellomrom", "Stort vindu under musen, og tilbake" }, { "Tab", "Neste vindu" }, { "Esc", "Lukk vinduet" },
                 { "F12", "Lukk alle vinduer, og åpne dem igjen" }, { "Ctrl+Shift+H", "Standardoppsettet" },
@@ -184,13 +184,13 @@ namespace
                 { "F2", "Gi nytt navn" }, { "Ctrl+Shift+C", "Klon" }, { "Ctrl+Shift+Del", "Slett" },
                 { "", "KANALER" }, { "Opp og ned", "Velg kanal" }, { "Alt+opp og ned", "Flytt kanal" }, { "1 til 0", "Demp kanal 1 til 10" }, { "Ctrl+1 til 0", "Solo kanal 1 til 10" },
                 { "Ctrl+C, X og V", "Kopier, klipp ut og lim inn steps" }, { "Ctrl+Shift+piler", "Flytt steps" }, { "Alt+C", "Klon kanal" }, { "Alt+Del", "Slett kanal" },
-                { "", "NOTER OG PLAYLIST" }, { "P, B, D, T, C, E", "Tegn, mal, slett, demp, del, marker" }, { "Ctrl+dra", "Marker" }, { "Shift+dra", "Dra en kopi" }, { "Høyreklikk", "Slett" },
-                { "Alt mens du drar", "Slipp fri fra rutenettet" }, { "Ctrl+A og Ctrl+D", "Marker alt, marker ingenting" }, { "Ctrl+C, X og V", "Kopier, klipp ut og lim inn" }, { "Ctrl+B", "Gjenta det som er markert" },
+                { "", "NOTER OG PLAYLIST" }, { "P, B, D, T, E", "Tegn, mal, slett, demp, marker" }, { "C", "Del noter" }, { "Ctrl+dra", "Marker" }, { "Shift+dra", "Dra en kopi" }, { "Høyreklikk", "Slett" },
+                { "Alt mens du drar", "Slipp fri fra rutenettet" }, { "Ctrl+A og Ctrl+D", "Marker alt, marker ingenting" }, { "Ctrl+C, X og V", "Kopier, klipp ut og lim inn" }, { "Ctrl+B", "Gjenta det som er markert" }, { "Ctrl+U", "Gjør klipp uavhengige av de andre" },
                 { "Shift+piler", "Flytt det som er markert" }, { "Ctrl+opp og ned", "Flytt noter en oktav" }, { "Shift+Q", "Fest til rutenettet" }, { "Ctrl+G", "Lim sammen noter" },
                 { "Alt+M og Alt+Shift+M", "Demp og ikke demp" }, { "Page Up og Page Down", "Zoom" }, { "Ctrl+hjul", "Zoom ved musen" }, { "Shift+1 til 5", "Faste zoomnivåer, alt, og det markerte" },
                 { "Midtknapp", "Flytt utsnittet" }, { "Alt+hjul på en note", "Endre velocity" },
                 { "", "MIXER OG BIBLIOTEK" }, { "Venstre og høyre", "Velg mixer-spor" }, { "S og M", "Solo og demp" }, { "Ctrl+L", "Koble valgt kanal hit" }, { "Ctrl+F", "Søk i biblioteket" },
-                { "Shift+opp og ned", "Bla gjennom lyder og hør dem" }, { "Enter", "Bruk lyden i valgt kanal" } };
+                { "Shift+opp og ned", "Bla gjennom lyder og hør dem" }, { "Enter", "Bruk lyden i valgt kanal" }, { "Dobbeltklikk", "Legg til som ny kanal, eller som effekt" } };
             return rows;
         }
     };

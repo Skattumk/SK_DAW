@@ -17,7 +17,7 @@ namespace
     }
 
     /** VST3 plugins are searched for in another process. That process is this app with a special command line. */
-    struct EngineBehaviour : public te::EngineBehaviour
+    struct EngineBehaviour : public SongEngineBehaviour
     {
         bool canScanPluginsOutOfProcess() override                                  { return true; }
         std::optional<std::chrono::milliseconds> getPluginScanTimeout() override    { return std::chrono::seconds (60); }

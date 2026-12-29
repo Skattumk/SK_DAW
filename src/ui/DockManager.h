@@ -15,6 +15,9 @@ namespace ui
 
         /** Shortcuts for the panel that was used last. Return true if the key was used. */
         virtual bool handleKey (const juce::KeyPress&)      { return false; }
+
+        /** What this panel has for the edit menu, while it is the one that was used last. */
+        virtual void addToEditMenu (juce::PopupMenu&)       {}
     };
 
     struct PanelType

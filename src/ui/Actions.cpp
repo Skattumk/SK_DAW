@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "Actions.h"
 #include "Effects.h"
+#include "song/SongEdits.h"
+#include "song/SongFile.h"
 
 namespace ui::actions
 {
@@ -14,12 +16,48 @@ namespace
         p.id = session.makePluginId();
         return p;
     }
+
+    /** A melody gets a mixer track of its own, so that it does not share effects with the drums. */
+    int getInsertForInstrument (song::Song& s, const std::string& name)
+    {
+        for (int i = 0; i < (int) s.inserts.size(); ++i)
+            if (s.inserts[(size_t) i].name == name && std::none_of (s.channels.begin(), s.channels.end(), [i] (auto& c) { return c.insert == i; }))
+                return i;
+
+        if (s.inserts.size() >= song::maxInserts)
+            return 0;
+
+        s.inserts.push_back ({ name });
+        return (int) s.inserts.size() - 1;
+    }
+
+    /** "Kick" and "Kick 2" are the names of a sound, but "Min kick" was chosen by the user. */
+    bool isNamedAfterSound (const Session& session, const song::Channel& c)
+    {
+        juce::String sound;
+
+        for (auto* list : { &Session::getBuiltInSounds(), &Session::getSynths() })
+            for (auto& [id, name] : *list)
+                if (id == c.sound)
+                    sound = name;
+
+        if (c.instrument)
+            sound = juce::String::fromUTF8 (c.instrument->name.c_str());
+        else if (sound.isEmpty())
+            sound = session.getSoundFile (c.sound).getFileNameWithoutExtension();
+
+        const auto name = juce::String::fromUTF8 (c.name.c_str());
+        return name == juce::String::fromUTF8 (toName (sound).c_str()) || (name.startsWith (sound + " ") && name.substring (sound.length() + 1).containsOnly ("0123456789"));
+    }
 }
 
 //==============================================================================
 void addChannel (Session& session, const std::string& sound, const juce::String& name)
 {
-    session.change ([&] (song::Song& s) { song::addChannel (s, toName (name), sound, session.getInsertForNewChannel()); });
+    session.change ([&] (song::Song& s)
+    {
+        song::addChannel (s, toName (name), sound, Session::isSynth (sound) ? getInsertForInstrument (s, toName (name)) : session.getInsertForNewChannel());
+    });
     session.selectChannel ((int) session.getSong().channels.size() - 1);
 }
 
@@ -27,7 +65,7 @@ void addChannel (Session& session, const juce::PluginDescription& d)
 {
     session.change ([&] (song::Song& s)
     {
-        const auto i = song::addChannel (s, toName (d.name), {}, session.getInsertForNewChannel());
+        const auto i = song::addChannel (s, toName (d.name), {}, getInsertForInstrument (s, toName (d.name)));
         s.channels[(size_t) i].instrument = createPlugin (session, d);
     });
     session.selectChannel ((int) session.getSong().channels.size() - 1);
@@ -38,8 +76,8 @@ void replaceSound (Session& session, int channel, const std::string& sound, cons
     session.change ([&] (song::Song& s)
     {
         auto& c = s.channels[(size_t) channel];
+        c.name = isNamedAfterSound (session, c) ? toName (name) : c.name;
         c.sound = sound;
-        c.name = toName (name);
         c.instrument.reset();
     });
 }
@@ -49,7 +87,7 @@ void replaceSound (Session& session, int channel, const juce::PluginDescription&
     session.change ([&] (song::Song& s)
     {
         auto& c = s.channels[(size_t) channel];
-        c.name = toName (d.name);
+        c.name = isNamedAfterSound (session, c) ? toName (d.name) : c.name;
         c.instrument = createPlugin (session, d);
     });
 }
@@ -99,18 +137,20 @@ void removePattern (Session& session)
 }
 
 //==============================================================================
-void addEffect (Session& session, int insert, const char* type)
+int addEffect (Session& session, int insert, const char* type)
 {
     song::Plugin p;
     p.id = session.makePluginId();
     p.type = type;
     session.change ([&] (song::Song& s) { song::getEffects (s, insert).push_back (p); });
+    return p.id;
 }
 
-void addEffect (Session& session, int insert, const juce::PluginDescription& d)
+int addEffect (Session& session, int insert, const juce::PluginDescription& d)
 {
     const auto p = createPlugin (session, d);
     session.change ([&] (song::Song& s) { song::getEffects (s, insert).push_back (p); });
+    return p.id;
 }
 
 void removeEffect (Session& session, int id)
@@ -147,6 +187,11 @@ void addInsert (Session& session)
 {
     session.change ([] (song::Song& s) { s.inserts.push_back ({ "Spor " + std::to_string (s.inserts.size() + 1) }); });
     session.selectInsert ((int) session.getSong().inserts.size() - 1);
+}
+
+void removeInsert (Session& session)
+{
+    session.change ([&] (song::Song& s) { song::removeInsert (s, session.getInsert()); });
 }
 
 //==============================================================================
@@ -249,6 +294,18 @@ void renameInsert (Session& session, int insert, juce::Component* owner)
         {
             if (insert < (int) s.inserts.size())
                 s.inserts[(size_t) insert].name = toName (name);
+        });
+    });
+}
+
+void renameTrack (Session& session, int track, juce::Component* owner)
+{
+    askForName (owner, theme::utf8 ("Navn på spor"), juce::String::fromUTF8 (session.getSong().tracks[(size_t) track].name.c_str()), [&session, track] (juce::String name)
+    {
+        session.change ([&] (song::Song& s)
+        {
+            if (track < (int) s.tracks.size())
+                s.tracks[(size_t) track].name = toName (name);
         });
     });
 }

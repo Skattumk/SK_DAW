@@ -13,7 +13,7 @@ namespace ui
     {
     public:
         static constexpr const char* extension = ".skdaw";
-        static constexpr int maxBackups = 30, maxRecent = 10;
+        static constexpr int maxBackups = 30, maxRecent = 10;     ///< backups for each project
 
         /** The folder is for backups and the recovery copy. */
         Project (Session&, juce::PropertiesFile&, const juce::File& folder);
@@ -54,6 +54,10 @@ namespace ui
         /** A copy left behind by a crash. */
         std::optional<Recovery> findRecovery() const;
         juce::Result recover();
+
+        /** Puts it with the backups. When the user does not want it now, it may still be missed later. */
+        void setRecoveryAside();
+
         void discardRecovery();
 
         /** Normally on a timer. */
@@ -66,12 +70,13 @@ namespace ui
         void setClean (const juce::File&);
         void addRecent (const juce::File&);
         void backUp (const juce::File&) const;
+        juce::Array<juce::File> getBackups (const juce::String& name) const;       ///< the newest first
         juce::File getRecoveryFile() const              { return folder.getChildFile ("Recovery.skdaw"); }
 
         static juce::Result read (const juce::File&, song::Song&);
         void resolveSounds (song::Song&, const juce::File& projectFolder) const;
         static void makeSoundsRelative (song::Song&, const juce::File& projectFolder);
-        bool mayOpenSound (const juce::String& path) const;
+        bool mayOpenSound (const juce::String& path, const juce::File& projectFolder) const;
 
         Session& session;
         juce::PropertiesFile& settings;
@@ -79,6 +84,7 @@ namespace ui
         juce::File file;
         song::Song savedSong;
         bool changedSinceRecovery = false;
-        juce::uint32 firstChange = 0, lastChange = 0;
+        juce::uint32 firstChange = 0, lastChange = 0, lastRecovery = 0;
+        int savedTouches = 0, recoveredTouches = 0;        ///< see Session::numPluginTouches
     };
 }

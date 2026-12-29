@@ -34,7 +34,7 @@ namespace
                 { "width", "Bredde", 0.0, 1.0, 0.5, 0.5, Unit::percent }, { "mixProportion", "Blanding", 0.0, 1.0, 0.5, 0.5, Unit::percent } } },
             { "phaser", "Phaser", te::PhaserPlugin::xmlTypeName,
               { { "depth", "Dybde", 0.0, 12.0, 5.0, 5.0, Unit::plain }, { "rate", "Fart", 0.0, 2.0, 0.4, 0.5, Unit::hertz },
-                { "feedback", "Tilbakekobling", 0.0, 0.99, 0.7, 0.5, Unit::percent } } } };
+                { "feedback", "Tilbakekobling", 0.0, 0.99, 0.2, 0.5, Unit::percent } } } };
         return table;
     }
 }

@@ -31,6 +31,7 @@ namespace ui
         /** Puts another song in, for example from a file, and forgets the undo history. The song must be valid. */
         void openSong (song::Song);
 
+        /** Does nothing if the result would break a rule of song::isValid(), for example when there are too many clips. */
         void change (const std::function<void (song::Song&)>&);
 
         /** Everything between these two becomes one step in the undo history. */
@@ -76,8 +77,8 @@ namespace ui
         /** After a search for plugins. */
         void retryMissingPlugins();
 
-        /** Set by the windows of plugins when something is turned in them. Any thread. */
-        std::atomic<bool> pluginWasTouched { false };
+        /** Goes up when something is turned in the window of a plugin. Any thread. */
+        std::atomic<int> numPluginTouches { 0 };
 
         PluginLibrary& getPluginLibrary()                   { return library; }
         SongCompiler::PluginFactory getPluginFactory() const;
@@ -111,6 +112,7 @@ namespace ui
 
         /** Plays a file, or a built-in sound, once. */
         void preview (const std::string& sound);
+        void stopPreview();
 
         /** The built-in sounds: their id and name. */
         static const std::vector<std::pair<std::string, juce::String>>& getBuiltInSounds();

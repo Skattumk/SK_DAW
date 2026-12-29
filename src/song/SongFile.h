@@ -23,6 +23,9 @@ namespace song
         std::string detail;
     };
 
+    /** The most of each that a song can have. The engine must allow as much, see SongEngineBehaviour. */
+    constexpr size_t maxInserts = 500, maxChannels = 1000, maxClips = 200000, maxEffects = 64;
+
     constexpr int fileVersion = 1;
     constexpr size_t largestFile = 256 * 1024 * 1024;          ///< plugins can remember a lot
 

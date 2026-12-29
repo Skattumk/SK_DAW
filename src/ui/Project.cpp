@@ -48,14 +48,14 @@ Project::~Project()     { session.removeListener (this); }
 
 bool Project::isModified() const
 {
-    return session.pluginWasTouched || ! (session.getSong() == savedSong);
+    return session.numPluginTouches != savedTouches || ! (session.getSong() == savedSong);
 }
 
 void Project::setClean (const juce::File& f)
 {
     file = f;
     savedSong = session.getSong();
-    session.pluginWasTouched = false;
+    savedTouches = recoveredTouches = session.numPluginTouches;
     changedSinceRecovery = false;
 
     if (onChange != nullptr)
@@ -102,11 +102,18 @@ juce::Result Project::read (const juce::File& f, song::Song& result)
     return juce::Result::ok();
 }
 
-bool Project::mayOpenSound (const juce::String& path) const
+bool Project::mayOpenSound (const juce::String& path, const juce::File& projectFolder) const
 {
+    if (! juce::File::isAbsolutePath (path) || ! juce::File (path).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"))
+        return false;
+
     // A project may come from anyone. Opening a file on an unknown server would send the Windows login of the user to it.
+    // The server that the project itself was opened from already has it.
     if (path.startsWith ("\\\\") || path.startsWith ("//"))
     {
+        if (projectFolder != juce::File() && ! path.contains ("..") && juce::File (path).isAChildOf (projectFolder))
+            return true;
+
         for (auto& own : juce::StringArray::fromLines (settings.getValue ("soundFolders")))
             if (own.isNotEmpty() && juce::File (path).isAChildOf (juce::File (own)))
                 return true;
@@ -114,7 +121,7 @@ bool Project::mayOpenSound (const juce::String& path) const
         return false;
     }
 
-    return juce::File::isAbsolutePath (path) && juce::File (path).hasFileExtension ("wav;aif;aiff;flac;ogg;mp3");
+    return true;
 }
 
 void Project::resolveSounds (song::Song& song, const juce::File& projectFolder) const
@@ -134,7 +141,7 @@ void Project::resolveSounds (song::Song& song, const juce::File& projectFolder) 
         if (! juce::File::isAbsolutePath (path) && ! path.contains (".."))
             places.add (projectFolder.getChildFile (path));
 
-        if (mayOpenSound (path))
+        if (mayOpenSound (path, projectFolder))
             places.add (juce::File (path));
 
         if (projectFolder != juce::File() && juce::File::createLegalFileName (name) == name && name.isNotEmpty())
@@ -143,7 +150,7 @@ void Project::resolveSounds (song::Song& song, const juce::File& projectFolder) 
         auto found = juce::String (missingPrefix) + path;
 
         for (auto& place : places)
-            if (mayOpenSound (place.getFullPathName()) && place.existsAsFile())
+            if (mayOpenSound (place.getFullPathName(), projectFolder) && place.existsAsFile())
             {
                 found = place.getFullPathName();
                 break;
@@ -183,10 +190,20 @@ juce::Result Project::save (const juce::File& f)
     auto song = session.getSong();
     makeSoundsRelative (song, f.getParentDirectory());
 
+    const auto text = song::toText (song);
+
+    // A file that cannot be opened again is worse than no file.
+    if (const auto readBack = song::fromText (text); text.size() > song::largestFile || std::holds_alternative<song::FileError> (readBack))
+    {
+        const auto* error = std::get_if<song::FileError> (&readBack);
+        return juce::Result::fail (theme::utf8 ("Låten kan ikke lagres, for da kunne den ikke åpnes igjen. En plugin husker kanskje for mye.\n\nDetaljer: ")
+                                    + juce::String (error != nullptr ? error->detail : "the size of the file"));
+    }
+
     if (f.existsAsFile())
         backUp (f);
 
-    if (const auto result = writeSafely (f, song::toText (song)); result.failed())
+    if (const auto result = writeSafely (f, text); result.failed())
         return result;
 
     setClean (f);
@@ -195,20 +212,35 @@ juce::Result Project::save (const juce::File& f)
     return juce::Result::ok();
 }
 
+/** Backups are named "Beat 2026-12-29 14.05.33.skdaw". */
+juce::Array<juce::File> Project::getBackups (const juce::String& name) const
+{
+    auto files = getBackupFolder().findChildFiles (juce::File::findFiles, false, juce::String ("*") + extension);
+
+    files.removeIf ([&] (const juce::File& f)
+    {
+        // Not those of "Beat 2" when the name is "Beat".
+        const auto all = f.getFileNameWithoutExtension(), date = all.substring (name.length());
+        return ! all.startsWith (name + " ") || date.length() < 20 || date[5] != '-' || ! date.containsOnly (" -.()0123456789");
+    });
+
+    std::sort (files.begin(), files.end(), [] (auto& a, auto& b) { return a.getFileName() > b.getFileName(); });
+    return files;
+}
+
 void Project::backUp (const juce::File& f) const
 {
-    const auto target = getBackupFolder();
+    const auto name = f.getFileNameWithoutExtension();
+    const auto old = getBackups (name);
 
-    if (target.createDirectory().failed())
+    // Saving many times without a change must not push out the versions that differ.
+    if (getBackupFolder().createDirectory().failed() || (! old.isEmpty() && old[0].hasIdenticalContentTo (f)))
         return;
 
-    f.copyFileTo (target.getNonexistentChildFile (f.getFileNameWithoutExtension() + juce::Time::getCurrentTime().formatted (" %Y-%m-%d %H.%M.%S"), extension));
+    f.copyFileTo (getBackupFolder().getNonexistentChildFile (name + juce::Time::getCurrentTime().formatted (" %Y-%m-%d %H.%M.%S"), extension));
 
-    auto all = target.findChildFiles (juce::File::findFiles, false, juce::String ("*") + extension);
-    std::sort (all.begin(), all.end(), [] (auto& a, auto& b) { return a.getCreationTime() > b.getCreationTime(); });
-
-    for (int i = maxBackups; i < all.size(); ++i)
-        all[i].deleteFile();
+    for (int i = maxBackups - 1; i < old.size(); ++i)
+        old[i].deleteFile();
 }
 
 juce::File Project::getNextVersion() const
@@ -277,11 +309,12 @@ void Project::songChanged()
 
 void Project::timerCallback()
 {
-    if (session.pluginWasTouched && ! changedSinceRecovery)
-        songChanged();
-
     // When there is a pause, and at least once a minute. Not in the middle of a drag.
     const auto now = juce::Time::getMillisecondCounter();
+
+    // Some plugins report changes all the time, and asking them all for their state takes a while.
+    if (session.numPluginTouches != recoveredTouches && ! changedSinceRecovery && now - lastRecovery > 60000)
+        songChanged();
 
     if (changedSinceRecovery && ! session.isInGesture() && (now - lastChange > 5000 || now - firstChange > 60000))
         writeRecovery();
@@ -290,6 +323,8 @@ void Project::timerCallback()
 void Project::writeRecovery()
 {
     changedSinceRecovery = false;
+    recoveredTouches = session.numPluginTouches;
+    lastRecovery = juce::Time::getMillisecondCounter();
 
     if (! isModified())
         return;
@@ -331,6 +366,19 @@ juce::Result Project::recover()
     savedSong = {};
     songChanged();
     return juce::Result::ok();
+}
+
+void Project::setRecoveryAside()
+{
+    const auto recovery = findRecovery();
+
+    if (! recovery || getBackupFolder().createDirectory().failed())
+        return;
+
+    const auto name = recovery->original == juce::File() ? theme::utf8 ("Uten navn") : recovery->original.getFileNameWithoutExtension();
+
+    if (getRecoveryFile().moveFileTo (getBackupFolder().getNonexistentChildFile (name + recovery->time.formatted (" %Y-%m-%d %H.%M.%S"), extension)))
+        settings.removeValue (recoveryKey);
 }
 
 void Project::discardRecovery()

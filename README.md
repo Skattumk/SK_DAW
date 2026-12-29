@@ -5,9 +5,9 @@ En gratis, open source DAW for Windows, bygget rundt patterns. Den er i en tidli
 ## Hva som virker nå
 
 - **Prosjekter:** Nytt, åpne, nylige, lagre, ny versjon og sikkerhetskopier. Etter et krasj tilbyr appen en kopi av det du ikke rakk å lagre.
-- **Kanaler:** Steps, velocity, volum, pan, demp, solo og valg av mixer-spor. Legg til innebygde lyder, egne lydfiler eller VST3-instrumenter.
+- **Kanaler:** Steps, velocity, volum, pan, demp, solo og valg av mixer-spor. Legg til innebygde lyder, egne lydfiler eller VST3-instrumenter. Et instrument får sitt eget mixer-spor.
 - **Noter:** Tegn, mal, del, lim, demp, kopier og flytt noter. Klikk på pianoet for å høre en tone.
-- **Playlist:** Plasser patterns på spor. Dobbeltklikk på et klipp for å redigere det.
+- **Playlist:** Plasser patterns på spor. Dobbeltklikk på et klipp for å redigere det, og på et spornavn for å endre det.
 - **Mixer:** Volum, pan, målere og en effektkjede per spor og på master.
 - **Effekter:** EQ, kompressor, klang, ekko, lavpass, høypass, chorus og phaser, og dine egne VST3-effekter.
 - **Eksport:** WAV i 16, 24 eller 32 bit, av låten eller ett pattern, også som en loop uten skjøt.
@@ -16,10 +16,14 @@ En gratis, open source DAW for Windows, bygget rundt patterns. Den er i en tidli
 ## Hva som mangler
 
 - **Opptak, lydklipp i playlisten og automation.** Opptak og automation er prøvd ut i prototypen, men er ikke flyttet over.
-- Du kan ikke spille på et MIDI-keyboard eller PC-tastaturet, og ikke skru på innstillingene i de innebygde synthene.
+- Du kan ikke spille på et MIDI-keyboard eller PC-tastaturet.
+- De tre innebygde synthene har fast lyd, og samples kan ikke klippes eller stemmes.
 - Klipp kan flyttes og kopieres, men ikke forkortes.
+- Limiter, sends og sidechain. Ekko stilles i millisekunder, ikke i steps.
 - Swing, tempoendringer, andre taktarter enn 4/4, MIDI-import og eksport av hvert spor for seg.
 - VST2-plugins (`.dll`) støttes ikke.
+
+Middels C heter C5, som i FL Studio.
 
 ## VST3-plugins
 
@@ -39,9 +43,10 @@ De følger FL Studio der det samme finnes her. **F1** viser hele listen.
 | Mellomrom, Ctrl+mellomrom, L | Start og stopp, start og pause, bytt mellom pattern og låt |
 | F5, F6, F7, F9, Alt+F8 | Playlist, Kanaler, Noter, Mixer, Bibliotek |
 | 1 til 9, + og -, F4 | Velg pattern, neste og forrige, neste tomme |
-| P, B, D, T, C, E | Tegn, mal, slett, demp, del, marker |
+| P, B, D, T, E, C | Tegn, mal, slett, demp, marker, del (bare noter) |
 | Ctrl+dra, Shift+dra, høyreklikk | Marker, dra en kopi, slett |
-| Ctrl+B, Shift+Q, Ctrl+G | Gjenta det som er markert, fest til rutenettet, lim sammen noter |
+| Ctrl+B, Ctrl+U | Gjenta det som er markert, gjør klipp uavhengige av de andre |
+| Shift+Q, Ctrl+G | Fest til rutenettet, lim sammen noter |
 
 ## Last ned
 

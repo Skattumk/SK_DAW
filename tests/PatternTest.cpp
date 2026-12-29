@@ -6,6 +6,7 @@
     exactly which channels fired and which insert they went through.
 */
 #include "TestUtils.h"
+#include "song/SongEdits.h"
 
 using namespace test;
 
@@ -101,6 +102,150 @@ namespace
             dynamic_cast<TagPlugin&> (*tag).gain = std::ldexp (1.0f, -8 * i);
             compiler.getInsertTrack (i)->pluginList.insertPlugin (tag, 0, nullptr);
         }
+    }
+}
+
+namespace
+{
+    /** A song with its own edit, where every sound and every plugin has a level of its own. */
+    struct Player
+    {
+        explicit Player (te::Engine& engine, const song::Song& s) : song (s), edit (te::Edit::createSingleTrackEdit (engine, te::Edit::EditRole::forRendering)),
+            compiler (*edit, [this] (te::Edit& e, int c) { return createImpulse (e, std::ldexp (1.0f, -1 - (int) (song.channels[(size_t) c].sound[0] - 'a'))); },
+                      { [] (te::Edit& e, const song::Plugin& p) { return p.name == "effect" ? createTag (e, p.id) : createImpulse (e, std::ldexp (1.0f, -5 - p.id % 7)); }, {} })
+        {
+            compiler.sync (song);
+        }
+
+        static te::Plugin::Ptr createImpulse (te::Edit& e, float level)
+        {
+            auto p = createPlugin (e, ImpulsePlugin::xmlTypeName);
+            dynamic_cast<ImpulsePlugin&> (*p).level = level;
+            return p;
+        }
+
+        static te::Plugin::Ptr createTag (te::Edit& e, int id)
+        {
+            auto p = createPlugin (e, TagPlugin::xmlTypeName);
+            dynamic_cast<TagPlugin&> (*p).gain = id % 3 == 0 ? 0.5f : id % 3 == 1 ? 2.0f : 0.25f;
+            return p;
+        }
+
+        void use (const song::Song& s)
+        {
+            song = s;
+            compiler.sync (song);
+        }
+
+        song::Song song;
+        std::unique_ptr<te::Edit> edit;
+        SongCompiler compiler;
+    };
+
+    /** After any row of edits, a song must sound like the same song in an edit that was made from nothing. */
+    void testRandomEdits (te::Engine& engine)
+    {
+        juce::Random random (5);
+        song::Song s;
+        s.inserts = { { "1" }, { "2" } };
+        s.tracks = { { "1" } };
+        s.patterns = { { "1", 4.0 } };
+
+        for (int c = 0; c < 4; ++c)
+        {
+            s.channels.push_back ({ "c" + std::to_string (c), c % 2, std::string (1, (char) ('a' + c)) });
+            s.patterns[0].notesByChannel[c] = { { c * 0.5, 0.25, 60, 100 } };
+        }
+
+        s.playlist = { { 1, 0, 0.0, 0 } };
+        Player live (engine, s);
+        std::vector<song::Song> history { s };
+        int lastId = 0, numSteps = 0, numAudible = 0;
+        juce::String wrong;
+
+        const auto plugin = [&] (const char* name) { song::Plugin p; p.id = ++lastId; p.type = "vst3"; p.name = name; return p; };
+
+        for (int i = 0; i < 60 && wrong.isEmpty(); ++i)
+        {
+            const auto channel = random.nextInt ((int) s.channels.size()), insert = random.nextInt ((int) s.inserts.size() + 1);
+            auto& effects = song::getEffects (s, insert);
+            const auto what = random.nextInt (10);
+
+            switch (what)
+            {
+                case 0:     s.channels[(size_t) channel].instrument = plugin ("instrument"); break;
+                case 1:     s.channels[(size_t) channel].instrument.reset(); break;
+                case 2:
+                case 3:     song::moveChannel (s, channel, random.nextInt ((int) s.channels.size())); break;
+                case 4:     song::removeChannel (s, channel); break;
+                case 5:     if (s.channels.size() < 7) song::cloneChannel (s, channel, ++lastId); break;
+                case 6:     if (effects.size() < 6) effects.push_back (plugin ("effect")); break;
+                case 7:     if (! effects.empty()) std::rotate (effects.begin(), effects.begin() + 1, effects.end()); break;
+                case 8:
+                    if (random.nextBool() && s.inserts.size() < 5)
+                        s.inserts.push_back ({ "new" });
+                    else
+                        song::removeInsert (s, insert);
+                    break;
+                default:    s = history[(size_t) random.nextInt ((int) history.size())]; break;         // undo
+            }
+
+            // One plugin can be on its way to another place while the rest stay.
+            if (random.nextInt (4) == 0)
+                s.channels[(size_t) random.nextInt ((int) s.channels.size())].insert = random.nextInt ((int) s.inserts.size());
+
+            history.push_back (s);
+            live.use (s);
+            Player fresh (engine, s);
+            const auto wanted = render (*fresh.edit, 512, 1.2), actual = render (*live.edit, 512, 1.2);
+            numAudible += wanted.getMagnitude (0, wanted.getNumSamples()) > 0.0f ? 1 : 0;
+            ++numSteps;
+
+            if (! identical (wanted, actual))
+                wrong = "step " + juce::String (i) + ", kind " + juce::String (what);
+        }
+
+        check ("After 60 random edits the song sounds as if it was made from nothing", wrong.isEmpty() && numAudible > numSteps / 2, wrong + " " + juce::String (numAudible) + " with sound");
+    }
+
+    /** Tracktion leaves out what is above its own limits, and does not say so. */
+    void testLimits (te::Engine& engine)
+    {
+        song::Song s;
+        s.inserts = { { "1" } };
+        s.tracks = { { "1" } };
+        s.patterns = { { "1", 1.0 } };
+        s.channels = { { "a", 0, "a" } };
+        s.patterns[0].notesByChannel[0] = { { 0.0, 0.25, 60, 100 } };
+        s.playlist = { { 1, 0, 0.0, 0 } };
+        const auto getPeak = [&] { Player p (engine, s); const auto audio = render (*p.edit, 512, 0.5); return audio.getMagnitude (0, audio.getNumSamples()); };
+        const auto before = getPeak();
+
+        // Pairs that double and halve, and one more that halves at the end.
+        for (int i = 0; i < 21; ++i)
+        {
+            song::Plugin p;
+            p.id = i % 2 == 0 ? 3 * (i + 1) : 3 * (i + 1) + 1;
+            p.type = "vst3";
+            p.name = "effect";
+            s.inserts[0].effects.push_back (p);
+        }
+
+        check ("Every one of 21 effects on a track is heard", std::abs (getPeak() / before - 0.5f) < 0.001f, juce::String (getPeak() / before));
+
+        for (int i = 0; i < 600; ++i)
+            s.channels.push_back ({ "x", 0, "b" });
+
+        for (int i = 0; i < 2500; ++i)
+            s.playlist.push_back ({ i + 2, 0, (double) i, 0 });
+
+        Player large (engine, s);
+        int numClips = 0;
+
+        for (auto* t : te::getAudioTracks (*large.edit))
+            numClips += t->getClips().size();
+
+        check ("A song may have many channels and clips", song::isValid (s) && numClips == 2501, juce::String (numClips) + " clips");
     }
 }
 
@@ -295,5 +440,7 @@ int main()
 
     compilerOwner = nullptr;
     edit = nullptr;
+    testRandomEdits (engine);
+    testLimits (engine);
     return finish();
 }

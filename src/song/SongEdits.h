@@ -99,6 +99,15 @@ namespace song
     /** Like pasteNotes(). Clips whose pattern or track no longer exists are left out. */
     Ids pasteClips (Song&, const std::vector<Placement>& copied);
 
+    /** Gives these clips patterns of their own, so that a change in one is not heard in the others. Returns the last new pattern, or -1. */
+    int makeUnique (Song&, const Ids&);
+
+    //==============================================================================
+    // Mixer
+
+    /** Its channels go to the first insert. The last insert stays. */
+    void removeInsert (Song&, int insert);
+
     //==============================================================================
     // Plugins
 

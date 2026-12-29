@@ -13,6 +13,7 @@ SongCompiler::SongCompiler (te::Edit& e, InstrumentFactory f, PluginFactory p)
 te::AudioTrack* SongCompiler::addTrack (const std::string& name)
 {
     auto track = edit.insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (edit), nullptr);
+    jassert (track != nullptr);     // see SongEngineBehaviour
     track->setName (name);
     return track.get();
 }
@@ -35,22 +36,36 @@ void SongCompiler::apply (te::AudioTrack& track, Strip& current, const Strip& wa
     current = wanted;
 }
 
-void SongCompiler::syncInstrument (const song::Song& s, size_t channel)
+/** A VST3 is known by its id, and one of our own sounds by its name. */
+static std::string describeInstrument (const song::Channel& c)
 {
-    // A VST3 is known by its id, and one of our own sounds by its name.
-    const auto& c = s.channels[channel];
-    auto* plugin = c.instrument ? updatePlugin (*c.instrument) : nullptr;
-    const auto wanted = c.instrument ? "plugin " + std::to_string (c.instrument->id) : c.sound;
+    return c.instrument ? "plugin " + std::to_string (c.instrument->id) : c.sound;
+}
 
-    if (sounds[channel] == wanted && instruments[channel] == (c.instrument ? te::Plugin::Ptr (plugin) : instruments[channel])
-         && (c.instrument || instruments[channel] != nullptr))
-        return;
+/** All of them before any new one is put in: a VST3 may be on its way from one channel to another. */
+void SongCompiler::removeOldInstruments (const song::Song& s)
+{
+    for (size_t i = 0; i < instruments.size(); ++i)
+    {
+        if (instruments[i] == nullptr || (i < s.channels.size() && sounds[i] == describeInstrument (s.channels[i])))
+            continue;
+
+        instruments[i]->removeFromParent();
+        instruments[i] = nullptr;
+        sounds[i].clear();
+    }
+}
+
+void SongCompiler::addInstrument (const song::Song& s, size_t channel)
+{
+    const auto& c = s.channels[channel];
+    const auto wanted = c.instrument ? te::Plugin::Ptr (updatePlugin (*c.instrument)) : nullptr;
 
     if (instruments[channel] != nullptr)
-        instruments[channel]->removeFromParent();
+        return;
 
-    instruments[channel] = c.instrument ? te::Plugin::Ptr (plugin) : createInstrument (edit, (int) channel);
-    sounds[channel] = wanted;
+    instruments[channel] = c.instrument ? wanted : createInstrument (edit, (int) channel);
+    sounds[channel] = describeInstrument (c);
 
     if (instruments[channel] != nullptr)
         channelTracks[channel]->pluginList.insertPlugin (instruments[channel], 0, nullptr);
@@ -170,9 +185,11 @@ void SongCompiler::sync (const song::Song& s)
         apply (*insertTracks[i], insertStrips[i],
                { s.inserts[i].volumeDb, s.inserts[i].pan, ! song::isHeard (s.inserts, (int) i) });
 
+    removeOldInstruments (s);
+
     for (size_t i = 0; i < s.channels.size(); ++i)
     {
-        syncInstrument (s, i);
+        addInstrument (s, i);
         apply (*channelTracks[i], channelStrips[i], { s.channels[i].volumeDb, s.channels[i].pan, ! song::isHeard (s.channels, (int) i) });
 
         auto* destination = insertTracks[(size_t) s.channels[i].insert];
@@ -219,6 +236,12 @@ void SongCompiler::sync (const song::Song& s)
                 const auto end = tracktion::BeatPosition::fromBeats (placement.startBeat + pattern.lengthBeats);
                 const tracktion::TimeRange range (edit.tempoSequence.toTime (start), edit.tempoSequence.toTime (end));
                 compiled.clip = channelTracks[(size_t) channel]->insertMIDIClip (pattern.name, range, nullptr);
+            }
+
+            if (compiled.clip == nullptr)
+            {
+                jassertfalse;       // the engine has a lower limit than the song, see SongEngineBehaviour
+                continue;
             }
 
             auto& sequence = compiled.clip->getSequence();

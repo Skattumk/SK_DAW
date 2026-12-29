@@ -100,6 +100,20 @@ target_sources(TestEffect PRIVATE tests/TestEffect.cpp)
 target_link_libraries(TestEffect PRIVATE juce::juce_audio_utils)
 target_compile_definitions(TestEffect PUBLIC JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
 
+# And an instrument.
+juce_add_plugin(TestSynth
+    PRODUCT_NAME "SK Test Synth"
+    COMPANY_NAME "SK_DAW"
+    PLUGIN_MANUFACTURER_CODE Skdw
+    PLUGIN_CODE Skt3
+    FORMATS VST3
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+target_sources(TestSynth PRIVATE tests/TestSynth.cpp)
+target_link_libraries(TestSynth PRIVATE juce::juce_audio_utils)
+target_compile_definitions(TestSynth PUBLIC JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+
 # Another one that ends its process when it is opened. Loading it to describe it would stop the build.
 juce_add_plugin(CrashEffect
     PRODUCT_NAME "SK Crash Effect"
@@ -169,8 +183,9 @@ target_sources(ProjectTest PRIVATE tests/ProjectTest.cpp)
 target_link_libraries(ProjectTest PRIVATE daw_ui)
 target_compile_definitions(ProjectTest PRIVATE
     TEST_EFFECT_PATH="$<GENEX_EVAL:$<TARGET_PROPERTY:TestEffect_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
+    TEST_SYNTH_PATH="$<GENEX_EVAL:$<TARGET_PROPERTY:TestSynth_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
     CRASH_EFFECT_PATH="$<GENEX_EVAL:$<TARGET_PROPERTY:CrashEffect_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
-add_dependencies(ProjectTest TestEffect_VST3 CrashEffect_VST3)
+add_dependencies(ProjectTest TestEffect_VST3 TestSynth_VST3 CrashEffect_VST3)
 
 # Finds memory errors in our own code (gcc and clang). The engine is left out, because it needs too much memory to compile.
 option(SKDAW_SANITIZE "Build the UI and its tests with the address and undefined behaviour sanitizers" OFF)

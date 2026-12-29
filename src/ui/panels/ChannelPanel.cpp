@@ -590,6 +590,12 @@ namespace
             }
         }
 
+        /** Another song comes. What is being dragged is not in it. */
+        void engineWillStop() override
+        {
+            dragRow = velocityStep = namePressed = dropLine = -1;
+        }
+
         void songChanged() override
         {
             const auto& channels = session.getSong().channels;
@@ -695,6 +701,7 @@ namespace
             rows.onHeightChange = [this] { resized(); };
             view.setViewedComponent (&rows, false);
             view.setScrollBarsShown (true, false);
+            view.setWantsKeyboardFocus (false);         // it would scroll with the arrow keys
             addAndMakeVisible (view);
 
             toolbar.addAndMakeVisible (chooser);

@@ -94,16 +94,21 @@ void PluginLibrary::startSearch()
         progress = {};
     }
 
+    cancelPendingUpdate();          // from a search that was stopped
     searchFolders = getFolders();
     startThread();
 }
 
 void PluginLibrary::stopSearch()
 {
-    signalThreadShouldExit();
+    if (! isThreadRunning())
+        return;
 
-    // The engine asks its scanner whether to stop, and that checks this thread.
+    // The engine waits for its other process, and does not look at this thread. It has to be told as well.
+    signalThreadShouldExit();
+    engine.getPluginManager().abortCurrentPluginScan();
     stopThread (20000);
+    engine.getPluginManager().knownPluginList.scanFinished();       // or the next search would stop at once
 }
 
 PluginLibrary::Progress PluginLibrary::getProgress() const

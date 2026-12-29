@@ -76,7 +76,7 @@ namespace test
         float gain = 1.0f;
     };
 
-    struct Behaviour : te::EngineBehaviour
+    struct Behaviour : SongEngineBehaviour
     {
         bool autoInitialiseDeviceManager() override                 { return false; }
         int getNumberOfCPUsToUseForAudio() override                 { return numThreads; }

@@ -10,8 +10,8 @@ namespace song
 {
 namespace
 {
-    constexpr size_t maxInserts = 500, maxChannels = 1000, maxPatterns = 5000, maxTracks = 1000, maxClips = 200000, maxNotes = 1000000,
-                     maxName = 400, maxSound = 4000, maxState = 128 * 1024 * 1024, maxEffects = 64, maxSettings = 200, maxValues = 2500000;
+    constexpr size_t maxPatterns = 5000, maxTracks = 1000, maxNotes = 1000000,
+                     maxName = 400, maxSound = 4000, maxState = 128 * 1024 * 1024, maxSettings = 200, maxValues = 2500000;
     constexpr int maxDepth = 12;
 
     struct Problem

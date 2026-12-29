@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Song.h"
+#include "SongFile.h"
 #include <functional>
 #include <map>
 #include <optional>
@@ -9,6 +10,20 @@
 #include <tracktion_engine/tracktion_engine.h>
 
 namespace te = tracktion::engine;
+
+/** Every engine that plays our songs needs this one. Tracktion's own limits are lower than ours (4 effects on the master,
+    for example), and what is above them is left out without a word. */
+struct SongEngineBehaviour : te::EngineBehaviour
+{
+    te::EditLimits getEditLimits() override
+    {
+        te::EditLimits limits;
+        limits.maxNumTracks = (int) (song::maxInserts + song::maxChannels) + 50;        // the engine has some tracks of its own
+        limits.maxClipsInTrack = (int) song::maxClips + 1;
+        limits.maxPluginsOnTrack = limits.maxNumMasterPlugins = (int) song::maxEffects + 10;
+        return limits;
+    }
+};
 
 /** Turns our Song into Tracktion tracks and clips, and keeps them in sync.
 
@@ -68,7 +83,8 @@ private:
 
     te::AudioTrack* addTrack (const std::string& name);
     static void apply (te::AudioTrack&, Strip& current, const Strip& wanted);
-    void syncInstrument (const song::Song&, size_t channel);
+    void removeOldInstruments (const song::Song&);
+    void addInstrument (const song::Song&, size_t channel);
     void syncChain (te::PluginList&, const std::vector<song::Plugin>&);
     te::Plugin* updatePlugin (const song::Plugin&);
 

@@ -531,7 +531,8 @@ void Divider::mouseUp (const juce::MouseEvent& e)
 
 //==============================================================================
 /** A window outside the main one. The header of the panel is also its title bar. */
-class FloatingWindow : public juce::ResizableWindow
+class FloatingWindow : public juce::ResizableWindow,
+                       public juce::DragAndDropContainer       // for sounds from the library
 {
 public:
     FloatingWindow (DockManager& m, int window)

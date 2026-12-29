@@ -442,6 +442,41 @@ Ids pasteClips (Song& s, const std::vector<Placement>& all)
 }
 
 //==============================================================================
+int makeUnique (Song& s, const Ids& ids)
+{
+    std::set<int> used;
+
+    for (auto& p : s.playlist)
+        if (ids.count (p.id) > 0)
+            used.insert (p.pattern);
+
+    int result = -1;
+
+    // From the end, because a copy moves the patterns after it.
+    for (auto it = used.rbegin(); it != used.rend(); ++it)
+    {
+        const auto copy = clonePattern (s, *it);
+        result = result < 0 ? copy : result + 1;
+
+        for (auto& p : s.playlist)
+            if (p.pattern == *it && ids.count (p.id) > 0)
+                p.pattern = copy;
+    }
+
+    return result;
+}
+
+void removeInsert (Song& s, int insert)
+{
+    if (s.inserts.size() <= 1 || insert < 0 || insert >= (int) s.inserts.size())
+        return;
+
+    s.inserts.erase (s.inserts.begin() + insert);
+
+    for (auto& c : s.channels)
+        c.insert = c.insert == insert ? 0 : c.insert > insert ? c.insert - 1 : c.insert;
+}
+
 std::vector<Plugin>& getEffects (Song& s, int insert)
 {
     return insert >= 0 && insert < (int) s.inserts.size() ? s.inserts[(size_t) insert].effects : s.masterEffects;

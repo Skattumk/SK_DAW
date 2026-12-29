@@ -100,7 +100,8 @@ void Session::openSong (song::Song s)
     undoSteps.clear();
     redoSteps.clear();
     pattern = channel = insert = 0;
-    songMode = looping = true;
+    looping = true;
+    songMode = ! song.playlist.empty();         // otherwise the first beat would be silent
     playedPosition = 0.0;
     startEngine();
     listeners.call (&Listener::songChanged);
@@ -126,7 +127,10 @@ void Session::change (const std::function<void (song::Song&)>& f)
     if (after == song)
         return;
 
-    jassert (song::isValid (after));
+    // It would make a file that cannot be opened again.
+    if (! song::isValid (after))
+        return;
+
     keepStates (song, after);
     std::swap (song, after);
 
@@ -383,11 +387,16 @@ void Session::stopNote()
         compiler->getChannelTrack (c)->turnOffGuideNotes();
 }
 
-void Session::preview (const std::string& sound)
+void Session::stopPreview()
 {
     // stop() fades out, but waits up to a second for a sound card that is not running.
     if (auto* device = engine.getDeviceManager().deviceManager.getCurrentAudioDevice(); device != nullptr && device->isPlaying())
         previewSource.stop();
+}
+
+void Session::preview (const std::string& sound)
+{
+    stopPreview();
 
     previewSource.setSource (nullptr);
     previewReader = nullptr;
@@ -454,6 +463,7 @@ bool Session::isPlaying() const     { return edit->getTransport().isPlaying(); }
 
 void Session::stop()
 {
+    stopPreview();
     pause();
     setPosition (songMode && looping && song.loopEnd > song.loopStart && getPosition() > song.loopStart + 0.01 ? song.loopStart : 0.0);
 }

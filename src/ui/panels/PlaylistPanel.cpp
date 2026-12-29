@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "ui/Panels.h"
+#include "ui/Actions.h"
 #include "ui/EditTools.h"
 #include "ui/PatternChooser.h"
 
@@ -116,7 +117,16 @@ namespace
             action = Action::none;
 
             if (e.x < headerWidth)
+            {
+                if (const auto lane = getLaneAt (e.y); lane >= 0 && e.mods.isPopupMenu())
+                {
+                    juce::PopupMenu menu;
+                    menu.addItem (theme::utf8 ("Gi nytt navn …"), [this, lane] { actions::renameTrack (session, lane, this); });
+                    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
+                }
+
                 return;
+            }
 
             if (e.mods.isMiddleButtonDown())
             {
@@ -294,6 +304,9 @@ namespace
 
         void mouseDoubleClick (const juce::MouseEvent& e) override
         {
+            if (const auto lane = getLaneAt (e.y); lane >= 0 && e.x < headerWidth && ! e.mods.isPopupMenu())
+                return actions::renameTrack (session, lane, this);
+
             if (const auto* clip = findPlacement (e.getPosition()); clip != nullptr && ! e.mods.isPopupMenu() && tools.get() != Tool::remove)
             {
                 session.selectPattern (clip->pattern);
@@ -339,6 +352,7 @@ namespace
             if (isKey (k, 'x', ctrl))                           return copy(), edit ([this] (song::Song& s) { song::removeClips (s.playlist, selected); });
             if (isKey (k, KeyPress::deleteKey))                 return edit ([this] (song::Song& s) { song::removeClips (s.playlist, selected); });
             if (isKey (k, 'b', ctrl))                           return copy(), paste(), true;
+            if (isKey (k, 'u', ctrl))                           return makeUnique(), true;
             if (isKey (k, 'q', shift))                          return edit ([&] (song::Song& s) { song::quantiseClips (s.playlist, selected, step); });
             if (isKey (k, 'm', alt))                            return edit ([this] (song::Song& s) { setMuted (s, true); });
             if (isKey (k, 'm', alt | shift))                    return edit ([this] (song::Song& s) { setMuted (s, false); });
@@ -361,6 +375,24 @@ namespace
             scrollX -= (sideways ? w.deltaY : w.deltaX) * 320.0;
             scrollY -= sideways ? 0.0 : w.deltaY * 220.0;
             updateScrollBars();
+        }
+
+        void addToEditMenu (juce::PopupMenu& menu) override
+        {
+            const auto add = [&] (const juce::String& name, const char* key, bool enabled, std::function<void()> f)
+            {
+                juce::PopupMenu::Item item (name);
+                item.shortcutKeyDescription = key;
+                item.isEnabled = enabled;
+                item.action = std::move (f);
+                menu.addItem (std::move (item));
+            };
+            const bool any = ! selected.empty();
+            add ("Marker alle klipp", "Ctrl+A", true, [this] { handleKey (juce::KeyPress ('a', ctrl, 0)); });
+            add ("Kopier klipp", "Ctrl+C", any, [this] { handleKey (juce::KeyPress ('c', ctrl, 0)); });
+            add ("Lim inn klipp", "Ctrl+V", true, [this] { handleKey (juce::KeyPress ('v', ctrl, 0)); });
+            add ("Gjenta klipp", "Ctrl+B", any, [this] { handleKey (juce::KeyPress ('b', ctrl, 0)); });
+            add (theme::utf8 ("Gjør klippene uavhengige"), "Ctrl+U", any, [this] { makeUnique(); });
         }
 
     private:
@@ -448,6 +480,15 @@ namespace
                         if (q.id == id || (selected.count (id) > 0 && selected.count (q.id) > 0))
                             q.mute = muteTo;
                 });
+        }
+
+        void makeUnique()
+        {
+            int pattern = -1;
+            session.change ([&, this] (song::Song& s) { pattern = song::makeUnique (s, selected); });
+
+            if (pattern >= 0)
+                session.selectPattern (pattern);
         }
 
         void setMuted (song::Song& s, bool on) const
@@ -746,6 +787,14 @@ namespace
                     g.setColour (n.velocity > 80 ? ink : ink.withMultipliedAlpha (0.5f));
                     g.fillRect (x, top + (float) row * rowHeight, w, 2.0f);
                 }
+        }
+
+        /** Another song comes. What is being dragged is not in it. */
+        void engineWillStop() override
+        {
+            action = Action::none;
+            marquee.isActive = false;
+            selected.clear();
         }
 
         void songChanged() override

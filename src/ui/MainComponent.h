@@ -78,6 +78,7 @@ namespace ui
         TransportBar transport;
         DockManager dock;
         std::string layoutBeforeClosing;
+        bool isAskingAboutRecovery = false;
         std::unique_ptr<juce::FileChooser> chooser;
         juce::Component::SafePointer<juce::DialogWindow> audioDialog;
         juce::TooltipWindow tooltips { nullptr, 600 };

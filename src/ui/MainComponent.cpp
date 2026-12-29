@@ -55,6 +55,7 @@ MainComponent::MainComponent (te::Engine& e, juce::PropertiesFile& f)
 MainComponent::~MainComponent()
 {
     dialogs::closeAll();
+    audioDialog.deleteAndZero();
     windows.closeAll();
 
     // A message box that is still fading out must be gone before JUCE closes its connection to the screen.
@@ -104,18 +105,28 @@ void MainComponent::start (const juce::File& file)
     {
         const auto name = recovery->original == juce::File() ? theme::utf8 ("et prosjekt som ikke var lagret") : recovery->original.getFileNameWithoutExtension();
         project.startNew();
+        isAskingAboutRecovery = true;
         juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle (theme::utf8 ("SK_DAW ble ikke lukket som den skulle"))
                                           .withMessage (theme::utf8 ("Det finnes en kopi av ") + name + " fra "
-                                                         + recovery->time.formatted (theme::utf8 ("%d.%m. kl. %H.%M")) + theme::utf8 (". Vil du hente den?"))
-                                          .withButton ("Hent kopien", 1).withButton ("Kast den", 2).withAssociatedComponent (this),
+                                                         + recovery->time.formatted (theme::utf8 ("%d.%m. kl. %H.%M")) + theme::utf8 (". Vil du hente den nå? Hvis ikke, finner du den under Fil > Vis sikkerhetskopier."))
+                                          .withButton ("Hent kopien", 1).withButton ("Nei", 2).withAssociatedComponent (this),
                                       [safe = SafePointer<MainComponent> (this), file] (int answer)
                                       {
                                           if (safe == nullptr)
                                               return;
 
+                                          safe->isAskingAboutRecovery = false;
+
                                           if (answer == 1)
+                                          {
                                               safe->report (safe->project.recover());
-                                          else if (safe->project.discardRecovery(); file.existsAsFile())
+                                              return;
+                                          }
+
+                                          // Also when the question was closed without an answer. The copy can still be opened from the backups.
+                                          safe->project.setRecoveryAside();
+
+                                          if (file.existsAsFile())
                                               safe->open (file);
                                       });
     }
@@ -165,7 +176,10 @@ void MainComponent::quitWhenReady()
 {
     saveChangesThen ([this]
     {
-        project.discardRecovery();
+        // As long as the question about it is open, it is the only copy of something.
+        if (! isAskingAboutRecovery)
+            project.discardRecovery();
+
         juce::JUCEApplicationBase::quit();
     });
 }
@@ -338,6 +352,16 @@ juce::PopupMenu MainComponent::makeEditMenu()
     add (menu, "Angre", "Ctrl+Z", session.canUndo(), [this] { session.undo(); });
     add (menu, theme::utf8 ("Gjør om"), "Ctrl+Y", session.canRedo(), [this] { session.redo(); });
     menu.addSeparator();
+
+    if (auto* panel = dock.getActivePanel())
+    {
+        const auto before = menu.getNumItems();
+        panel->addToEditMenu (menu);
+
+        if (menu.getNumItems() > before)
+            menu.addSeparator();
+    }
+
     add (menu, "Nytt pattern", "Ctrl+F4", true, [this] { actions::goToEmptyPattern (session, Pattern::nextEmpty); });
     add (menu, theme::utf8 ("Gi patternet navn …"), "F2", true, [this] { actions::renamePattern (session, this); });
     add (menu, "Klon patternet", "Ctrl+Shift+C", true, [this] { actions::clonePattern (session); });
@@ -359,8 +383,7 @@ juce::PopupMenu MainComponent::makeAddMenu()
     menu.addSeparator();
     actions::addPlugins (menu, "VST3-effekter", library.getEffects(), [this] (const juce::PluginDescription& d)
     {
-        actions::addEffect (session, session.getInsert(), d);
-        windows.show (song::getEffects (session.getSong(), session.getInsert()).back().id);
+        windows.show (actions::addEffect (session, session.getInsert(), d));
     }, search);
     menu.addItem ("Mixer-spor", [this] { actions::addInsert (session); });
     return menu;
@@ -505,6 +528,11 @@ bool MainComponent::handleKey (const juce::KeyPress& k)
     using juce::KeyPress;
     using actions::Pattern;
 
+    // In the middle of a drag, a key must not change what is being dragged. Only playback can be started and stopped.
+    if ((session.isInGesture() || juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
+         && ! isKey (k, KeyPress::spaceKey) && ! isKey (k, KeyPress::spaceKey, ctrl))
+        return true;
+
     if (auto* panel = dock.getActivePanel(); panel != nullptr && panel->handleKey (k))
         return true;
 
@@ -553,8 +581,8 @@ bool MainComponent::handleKey (const juce::KeyPress& k)
     if (isKey (k, KeyPress::spaceKey))                                      return session.isPlaying() ? session.stop() : session.play(), true;
     if (isKey (k, KeyPress::spaceKey, ctrl))                                return session.togglePlay(), true;
     if (isKey (k, 'l'))                                                     return session.setSongMode (! session.isSongMode()), true;
-    if (isKey (k, KeyPress::numberPadMultiply))                             return moveBars (1), true;
-    if (isKey (k, KeyPress::numberPadDivide))                               return moveBars (-1), true;
+    if (k.getTextCharacter() == '*')                                        return moveBars (1), true;       // Windows has no key codes for these two
+    if (k.getTextCharacter() == '/')                                        return moveBars (-1), true;
 
     // Undo. In FL Studio the plain key only goes one step back and forward again. Here it goes on, as in other programs.
     if (isKey (k, 'z', ctrl) || isKey (k, 'z', ctrl | alt))                 return session.undo(), true;
