@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+
+#include "AudioRecorder.h"
+#include "Session.h"
+
+namespace ui
+{
+    /** Records what is played into the song.
+
+        In pattern mode the notes go into the selected pattern, which repeats while more is added. In song mode they get
+        a pattern of their own in the playlist, from where the recording began.
+
+        Sound from a microphone or a sound card always goes to the playlist, as an audio clip of a new file.
+    */
+    class Recorder : private Session::Listener
+    {
+    public:
+        Recorder (Session&, juce::PropertiesFile&);
+        ~Recorder() override;
+
+        /** While this is on, playback records. It turns itself off when playback stops. */
+        bool isArmed() const                    { return armed; }
+        void setArmed (bool);
+
+        enum class What { notes, audio };
+
+        /** Empty until the user has chosen once. */
+        std::optional<What> getWhat() const;
+
+        /** Opens the input for audio, and closes it again for notes. */
+        void setWhat (What);
+
+        AudioRecorder::Input getInput() const;
+        void setInput (const AudioRecorder::Input&);
+        const AudioRecorder& getAudio() const   { return audio; }
+
+        /** From 0 to 1 while the input is open for a recording. */
+        float getInputLevel()                   { return armed && getWhat() == What::audio ? audio.getLevel() : 0.0f; }
+
+        /** Where the files go. */
+        std::function<juce::File()> getFolder;
+
+        /** Called with a message for the user when a recording could not begin or go on. */
+        std::function<void (const juce::String&)> onProblem;
+
+        /** From the first click of the count-in. */
+        bool isBusy() const                     { return take != nullptr; }
+
+        /** Past the count-in, so that what is played now is kept. */
+        bool isRecording() const                { return take != nullptr && take->hasBegun; }
+
+        bool hasCountIn() const                 { return settings.getBoolValue ("recordCountIn", true); }
+        void setCountIn (bool on)               { settings.setValue ("recordCountIn", on); }
+
+        /** Notes that are recorded go to the nearest step. */
+        bool isQuantising() const               { return settings.getBoolValue ("recordQuantise", false); }
+        void setQuantising (bool on)            { settings.setValue ("recordQuantise", on); }
+
+        /** Playback for the buttons and the keys, with a bar of count-in when it records. */
+        void play();
+        void stop();
+        void togglePlay();
+
+        /** Called when armed or recording changes. */
+        std::function<void()> onChange;
+
+        static constexpr double step = 0.25;
+
+    private:
+        struct Take
+        {
+            bool isSong = false, isAudio = false, hasBegun = false;
+            double start = 0.0;                 ///< the first beat that is recorded, in song mode
+            int pass = 0, firstPass = 0;        ///< how often the pattern has started again, and from when it is recorded
+            double lastPosition = 0.0;
+
+            struct Held { double beat = 0.0; int pass = 0, velocity = 0; };
+            struct Done { int channel = 0, pass = 0; song::Note note; };
+            std::map<std::pair<int, int>, Held> held;       ///< channel and pitch
+            std::vector<Done> done;                         ///< on their way into the song
+            int pattern = -1;                               ///< what song mode records into, once there is a note
+            double patternStart = 0.0;
+
+            juce::File file;                                ///< what audio is written to
+            int track = 0;
+            double peakTime = 0.0;
+        };
+
+        void playheadMoved() override;
+        void engineWillStop() override;
+        void begin (bool withCountIn);
+        void finish();
+        void handleEvent (const LiveInput::Event&, const LiveClock::Reading&, double length);
+        void endNote (int channel, int pitch, double beat, int pass, double length);
+        void writeNotes (double position, bool all);
+        bool openInput();
+        bool startFile();
+        void finishFile();
+        void goOnAfterProblem();
+        void updateLiveClip (double position);
+        void tell (const juce::String& problem);
+        void changed()                          { if (onChange != nullptr) onChange(); }
+
+        Session& session;
+        juce::PropertiesFile& settings;
+        AudioRecorder audio;
+        bool armed = false;
+        std::unique_ptr<Take> take;
+    };
+}

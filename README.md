@@ -7,7 +7,9 @@ En gratis, open source DAW for Windows, bygget rundt patterns. Den er i en tidli
 - **Prosjekter:** Nytt, åpne, nylige, lagre, ny versjon og sikkerhetskopier. Etter et krasj tilbyr appen en kopi av det du ikke rakk å lagre.
 - **Kanaler:** Steps, velocity, volum, pan, demp, solo og valg av mixer-spor. Legg til innebygde lyder, egne lydfiler eller VST3-instrumenter. Et instrument får sitt eget mixer-spor.
 - **Noter:** Tegn, mal, del, lim, demp, kopier og flytt noter. Klikk på pianoet for å høre en tone.
-- **Playlist:** Plasser patterns på spor. Dobbeltklikk på et klipp for å redigere det, og på et spornavn for å endre det.
+- **Playlist:** Plasser patterns på spor, og dra inn lydfiler fra biblioteket eller Utforsker. Klipp kan forkortes i kantene, deles, kopieres og dempes. Dobbeltklikk på et klipp for å redigere det, og på et spornavn for å endre det.
+- **Spill og ta opp noter:** Bruk et MIDI-keyboard, eller PC-tastaturet med **Ctrl+T**. I pattern-modus legger hver runde til mer.
+- **Ta opp lyd:** Fra mikrofon eller lydkort, rett inn i playlisten på et eget mixer-spor. Trykk **R**, velg **Lyd**, og start.
 - **Mixer:** Volum, pan, målere og en effektkjede per spor og på master.
 - **Effekter:** EQ, kompressor, klang, ekko, lavpass, høypass, chorus og phaser, og dine egne VST3-effekter.
 - **Eksport:** WAV i 16, 24 eller 32 bit, av låten eller ett pattern, også som en loop uten skjøt.
@@ -15,10 +17,9 @@ En gratis, open source DAW for Windows, bygget rundt patterns. Den er i en tidli
 
 ## Hva som mangler
 
-- **Opptak, lydklipp i playlisten og automation.** Opptak og automation er prøvd ut i prototypen, men er ikke flyttet over.
-- Du kan ikke spille på et MIDI-keyboard eller PC-tastaturet.
+- **Automation.** Den er prøvd ut i prototypen, men er ikke flyttet over.
+- Lyd kan ikke strekkes, så en loop i et annet tempo passer ikke. Du kan heller ikke høre deg selv gjennom mixeren mens du tar opp, eller måle forsinkelsen i lydkortet. Ligger et opptak litt feil, dra det med Alt.
 - De tre innebygde synthene har fast lyd, og samples kan ikke klippes eller stemmes.
-- Klipp kan flyttes og kopieres, men ikke forkortes.
 - Limiter, sends og sidechain. Ekko stilles i millisekunder, ikke i steps.
 - Swing, tempoendringer, andre taktarter enn 4/4, MIDI-import og eksport av hvert spor for seg.
 - VST2-plugins (`.dll`) støttes ikke.
@@ -43,10 +44,18 @@ De følger FL Studio der det samme finnes her. **F1** viser hele listen.
 | Mellomrom, Ctrl+mellomrom, L | Start og stopp, start og pause, bytt mellom pattern og låt |
 | F5, F6, F7, F9, Alt+F8 | Playlist, Kanaler, Noter, Mixer, Bibliotek |
 | 1 til 9, + og -, F4 | Velg pattern, neste og forrige, neste tomme |
-| P, B, D, T, E, C | Tegn, mal, slett, demp, marker, del (bare noter) |
+| P, B, D, T, E, C | Tegn, mal, slett, demp, marker, del |
+| R, Ctrl+M, Ctrl+T | Ta opp, metronom, spill på PC-tastaturet |
 | Ctrl+dra, Shift+dra, høyreklikk | Marker, dra en kopi, slett |
 | Ctrl+B, Ctrl+U | Gjenta det som er markert, gjør klipp uavhengige av de andre |
 | Shift+Q, Ctrl+G | Fest til rutenettet, lim sammen noter |
+
+## Ta opp lyd
+
+- Bruk hodetelefoner, ellers tar mikrofonen også opp låten og metronomen.
+- Filene legges i mappen `Opptak` ved siden av prosjektet. Er prosjektet ikke lagret ennå, havner de i `Dokumenter\SK_DAW\Opptak`.
+- Høyreklikk på opptaksknappen for å velge mikrofon, kanal og inntelling.
+- Det som ble tatt opp under inntellingen, ligger skjult foran klippet. Dra i venstre kant for å få den fram.
 
 ## Last ned
 

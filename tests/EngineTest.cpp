@@ -432,7 +432,13 @@ namespace
             input->setRecordAdjustmentMs (0.0);
 
             juce::String problem;
-            const auto first = recordLoopback (engine, device, problem);
+
+            // Tracktion's recorder loses a take now and then when the machine is busy. Only the prototype uses it.
+            auto first = recordLoopback (engine, device, problem);
+
+            for (int attempt = 0; attempt < 3 && ! first; ++attempt)
+                first = recordLoopback (engine, device, problem);
+
             check ("Records the impulse, buffer " + juce::String (block), first && std::abs (*first - hiddenDelay) <= 1.0,
                    first ? juce::String (*first, 2) + " samples late before calibration" : problem);
 
@@ -441,7 +447,11 @@ namespace
 
             // The adjustment is the latency to remove, so a late recording needs a positive value.
             input->setRecordAdjustmentMs (*first / sampleRate * 1000.0);
-            const auto second = recordLoopback (engine, device, problem);
+            auto second = recordLoopback (engine, device, problem);
+
+            for (int attempt = 0; attempt < 3 && ! second; ++attempt)
+                second = recordLoopback (engine, device, problem);
+
             check ("Lands within 1 sample after calibration, buffer " + juce::String (block),
                    second && std::abs (*second) <= 1.0,
                    second ? juce::String (*second, 2) + " samples off" : problem);

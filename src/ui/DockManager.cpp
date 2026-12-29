@@ -1054,4 +1054,12 @@ bool DockManager::keyPressed (const juce::KeyPress& key, juce::Component*)
 
     return onKey != nullptr && onKey (key);
 }
+
+bool DockManager::keyStateChanged (bool isKeyDown, juce::Component*)
+{
+    if (! isKeyDown && onKeyUp != nullptr)
+        onKeyUp();
+
+    return false;
+}
 }

@@ -26,21 +26,33 @@ void drawMeter (juce::Graphics& g, juce::Rectangle<int> r, float db, bool vertic
 juce::String describePosition (double beat)
 {
     // The engine counts seconds, so a whole step can come back a hair too low.
-    const auto step = (int) std::floor (beat * 4.0 + 0.01);
-    return juce::String (step / 16 + 1) + "." + juce::String (step / 4 % 4 + 1) + "." + juce::String (step % 4 + 1);
+    // A count-in is before the start: bar 0.
+    const auto step = (int) std::floor (beat * 4.0 + 0.01), bar = (int) std::floor (step / 16.0), rest = step - bar * 16;
+    return juce::String (bar + 1) + "." + juce::String (rest / 4 + 1) + "." + juce::String (rest % 4 + 1);
 }
 
-TransportBar::TransportBar (Session& s) : session (s)
+TransportBar::TransportBar (Session& s, Recorder& r, TypingKeyboard& t) : session (s), recorder (r), typing (t)
 {
     stopButton = std::make_unique<KeyButton> (theme::Icon::stop, "Stopp", KeyButton::Style::raised);
     playButton = std::make_unique<KeyButton> (theme::Icon::play, "Spill av eller pause (mellomrom)", KeyButton::Style::raised);
+    recordButton = std::make_unique<KeyButton> (theme::Icon::record, theme::utf8 ("Ta opp det du spiller (R). Høyreklikk for valg"), KeyButton::Style::raised);
+    recordButton->litColour = theme::recordRed;
     loopButton = std::make_unique<KeyButton> (theme::Icon::loop, "Gjenta");
+    metronomeButton = std::make_unique<KeyButton> (theme::Icon::metronome, "Metronom (Ctrl+M)");
+    typingButton = std::make_unique<KeyButton> (theme::Icon::keyboard, theme::utf8 ("Spill på tastaturet (Ctrl+T). Høyreklikk for oktav"));
 
-    for (auto* b : { stopButton.get(), playButton.get(), loopButton.get(), &patternMode, &songMode })
+    for (auto* b : { stopButton.get(), playButton.get(), recordButton.get(), loopButton.get(), metronomeButton.get(), typingButton.get(), &patternMode, &songMode })
         addAndMakeVisible (b);
 
-    stopButton->onClick = [this] { session.stop(); };
-    playButton->onClick = [this] { session.togglePlay(); };
+    stopButton->onClick = [this] { recorder.stop(); };
+    playButton->onClick = [this] { recorder.togglePlay(); };
+    recordButton->onClick = [this] { toggleRecord(); };
+    recordButton->onRightClick = [this] { showRecordMenu(); };
+    metronomeButton->onClick = [this] { session.setMetronome (! session.hasMetronome()); };
+    typingButton->onClick = [this] { typing.setOn (! typing.isOn()); };
+    typingButton->onRightClick = [this] { showTypingMenu(); };
+    recorder.onChange = [this] { updateButtons(); };
+    typing.onChange = [this] { updateButtons(); };
     loopButton->onClick = [this] { session.setLooping (! session.isLooping()); };
     patternMode.onClick = [this] { session.setSongMode (false); };
     songMode.onClick = [this] { session.setSongMode (true); };
@@ -108,11 +120,14 @@ void TransportBar::resized()
     master.setBounds (middle (r.removeFromRight (46), 46));
     showCpu = getWidth() >= 940;
     r.removeFromRight (showCpu ? 60 : 6);
-    loopButton->setBounds (middle (r.removeFromRight (32), 32));
+
+    for (auto* b : { loopButton.get(), metronomeButton.get(), typingButton.get() })
+        b->setBounds (middle (r.removeFromRight (32), 32));
+
     r.removeFromRight (12);
 
     // The middle group stays in the middle of the window as long as there is room for it. The display gives way first.
-    const auto keysAndMode = 42 + 3 + 60 + 14 + 14 + 132, smallest = 104 + 90, more = 74, meter = 172;
+    const auto keysAndMode = 42 + 3 + 60 + 3 + 42 + 14 + 14 + 132, smallest = 104 + 90, more = 74, meter = 172;
     const auto room = r.getWidth() - 12 - keysAndMode - smallest;
     const bool showMore = room >= more, showMeter = room >= more + meter;
     const auto displayWidth = smallest + (showMore ? more : 0) + (showMeter ? meter : 0);
@@ -124,6 +139,8 @@ void TransportBar::resized()
     stopButton->setBounds (middle (group.removeFromLeft (42), 38));
     group.removeFromLeft (3);
     playButton->setBounds (middle (group.removeFromLeft (60), 38));
+    group.removeFromLeft (3);
+    recordButton->setBounds (middle (group.removeFromLeft (42), 38));
     group.removeFromLeft (14);
     display = middle (group.removeFromLeft (displayWidth), 44);
     tempoArea = display.withTrimmedLeft (104).withWidth (90);
@@ -146,6 +163,78 @@ void TransportBar::selectionChanged()
     loopButton->setToggleState (session.isLooping(), juce::dontSendNotification);
     patternMode.setToggleState (! session.isSongMode(), juce::dontSendNotification);
     songMode.setToggleState (session.isSongMode(), juce::dontSendNotification);
+    updateButtons();
+}
+
+void TransportBar::updateButtons()
+{
+    metronomeButton->setToggleState (session.hasMetronome(), juce::dontSendNotification);
+    typingButton->setToggleState (typing.isOn(), juce::dontSendNotification);
+    recordButton->setToggleState (recorder.isArmed(), juce::dontSendNotification);
+}
+
+void TransportBar::toggleRecord()
+{
+    if (! recorder.getWhat())
+        return showRecordMenu();
+
+    recorder.setArmed (! recorder.isArmed());
+}
+
+void TransportBar::showRecordMenu()
+{
+    using What = Recorder::What;
+    juce::PopupMenu menu;
+    const auto choose = [this] (What w)
+    {
+        recorder.setWhat (w);
+        recorder.setArmed (true);
+    };
+    menu.addSectionHeader ("Hva vil du ta opp?");
+    menu.addItem ("Noter fra tastatur og MIDI", true, recorder.getWhat() == What::notes, [=] { choose (What::notes); });
+    menu.addItem ("Lyd fra mikrofon eller lydkort", true, recorder.getWhat() == What::audio, [=] { choose (What::audio); });
+    menu.addSeparator();
+
+    if (recorder.getWhat())
+    {
+        menu.addItem ("Tell inn en takt", true, recorder.hasCountIn(), [this] { recorder.setCountIn (! recorder.hasCountIn()); });
+        menu.addItem ("Fest noter til rutenettet", true, recorder.isQuantising(), [this] { recorder.setQuantising (! recorder.isQuantising()); });
+        menu.addSeparator();
+
+        const auto input = recorder.getInput();
+        const auto devices = recorder.getAudio().getDevices();
+        juce::PopupMenu inputs, channels;
+        inputs.addItem ("Den Windows bruker", true, ! devices.contains (input.device), [this, input] { recorder.setInput ({ {}, input.channel, input.stereo }); });
+
+        for (auto& name : devices)
+            inputs.addItem (name, true, name == input.device, [this, input, name] { recorder.setInput ({ name, input.channel, input.stereo }); });
+
+        // The number is known when the input is open. Most sound cards have two.
+        const auto count = juce::jlimit (2, 32, recorder.getAudio().isOpen() ? recorder.getAudio().getNumChannels() : input.channel + 2);
+
+        for (int c = 0; c < count; ++c)
+            channels.addItem (juce::String (c + 1), true, ! input.stereo && c == input.channel, [this, input, c] { recorder.setInput ({ input.device, c, false }); });
+
+        channels.addSeparator();
+
+        for (int c = 0; c + 1 < count; c += 2)
+            channels.addItem (juce::String (c + 1) + " og " + juce::String (c + 2) + " (stereo)", true, input.stereo && c == input.channel, [this, input, c] { recorder.setInput ({ input.device, c, true }); });
+
+        menu.addSubMenu ("Mikrofon eller lydkort", inputs);
+        menu.addSubMenu ("Kanal", channels);
+    }
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (*recordButton).withDeletionCheck (*this));
+}
+
+void TransportBar::showTypingMenu()
+{
+    juce::PopupMenu menu;
+
+    for (int octave = 2; octave <= 7; ++octave)
+        menu.addItem ("Z er C" + juce::String (octave) + ", Q er C" + juce::String (octave + 1), true, typing.getOctave() == octave, [this, octave] { typing.setOctave (octave); });
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (*typingButton).withDeletionCheck (*this));
 }
 
 void TransportBar::playheadMoved()
@@ -205,9 +294,20 @@ void TransportBar::paint (juce::Graphics& g)
         g.setColour (juce::Colour (0xff1f2023));
         g.fillRect (meterArea.getX(), meterArea.getY() + 7, 1, meterArea.getHeight() - 14);
 
-        for (int side = 0; side < 2; ++side)
-            drawMeter (g, { meterArea.getX() + 14, meterArea.getCentreY() - 7 + side * 8, 144, 6 },
-                       session.getLevel (session.getMasterIndex(), side), false);
+        if (recorder.isArmed() && recorder.getWhat() == Recorder::What::audio)
+        {
+            // What comes in matters more now than what goes out.
+            g.setColour (theme::recordRed);
+            g.setFont (theme::font (12.0f, true));
+            g.drawText ("Inn", meterArea.getX() + 14, meterArea.getY(), 24, meterArea.getHeight(), juce::Justification::centredLeft, false);
+            drawMeter (g, { meterArea.getX() + 42, meterArea.getCentreY() - 4, 116, 8 }, juce::Decibels::gainToDecibels (recorder.getInputLevel()), false);
+        }
+        else
+        {
+            for (int side = 0; side < 2; ++side)
+                drawMeter (g, { meterArea.getX() + 14, meterArea.getCentreY() - 7 + side * 8, 144, 6 },
+                           session.getLevel (session.getMasterIndex(), side), false);
+        }
     }
 
     if (! showCpu)

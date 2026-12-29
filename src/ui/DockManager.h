@@ -86,6 +86,9 @@ namespace ui
         void activateNext();
 
         bool keyPressed (const juce::KeyPress&, juce::Component*) override;
+        bool keyStateChanged (bool isKeyDown, juce::Component*) override;
+
+        std::function<void()> onKeyUp;
 
     private:
         friend class DockArea;

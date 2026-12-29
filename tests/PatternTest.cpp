@@ -32,7 +32,7 @@ namespace
         std::map<int, float> sum;
 
         for (const auto& placement : s.playlist)
-            for (const auto& [channel, notes] : s.patterns[(size_t) placement.pattern].notesByChannel)
+            for (const auto& [channel, notes] : s.patterns[(size_t) placement.item].notesByChannel)
                 for (const auto& n : notes)
                 {
                     const auto seconds = (placement.startBeat + n.startBeat) * 60.0 / s.bpm;
@@ -112,7 +112,7 @@ namespace
     {
         explicit Player (te::Engine& engine, const song::Song& s) : song (s), edit (te::Edit::createSingleTrackEdit (engine, te::Edit::EditRole::forRendering)),
             compiler (*edit, [this] (te::Edit& e, int c) { return createImpulse (e, std::ldexp (1.0f, -1 - (int) (song.channels[(size_t) c].sound[0] - 'a'))); },
-                      { [] (te::Edit& e, const song::Plugin& p) { return p.name == "effect" ? createTag (e, p.id) : createImpulse (e, std::ldexp (1.0f, -5 - p.id % 7)); }, {} })
+                      { [] (te::Edit& e, const song::Plugin& p) { return p.name == "effect" ? createTag (e, p.id) : createImpulse (e, std::ldexp (1.0f, -5 - p.id % 7)); }, {}, [] (const std::string& sound) { return juce::File (sound); }, {} })
         {
             compiler.sync (song);
         }
@@ -142,6 +142,111 @@ namespace
         SongCompiler compiler;
     };
 
+    /** Noise, so that a sound in the wrong place is never mistaken for the right one. */
+    juce::AudioBuffer<float> writeNoise (const juce::File& file, double rate, double seconds)
+    {
+        juce::Random random (3);
+        juce::AudioBuffer<float> sound (2, (int) (rate * seconds));
+
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < sound.getNumSamples(); ++i)
+                sound.setSample (c, i, random.nextFloat() - 0.5f);
+
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+        auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (2).withBitsPerSample (32));
+        writer->writeFromAudioSampleBuffer (sound, 0, sound.getNumSamples());
+        return sound;
+    }
+
+    /** The largest difference between a part of what was played and a part of the file. */
+    float compareAudio (const juce::AudioBuffer<float>& played, int at, const juce::AudioBuffer<float>& file, int from, int length, float gain = 1.0f)
+    {
+        float result = 0.0f;
+
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < length; ++i)
+                result = std::max (result, std::abs (played.getSample (c, at + i) - gain * file.getSample (c, from + i)));
+
+        return result;
+    }
+
+    void testAudioClips (te::Engine& engine)
+    {
+        const juce::TemporaryFile temp (".wav");
+        const auto noise = writeNoise (temp.getFile(), sampleRate, 2.0);
+        constexpr auto audio = song::Placement::Kind::audio;
+
+        song::Song s;
+        s.bpm = 120.0;          // a beat is 24000 samples
+        s.inserts = { { "1" }, { "2" } };
+        s.tracks = { { "1" } };
+        s.channels = { { "a", 0, "a" } };
+        s.patterns = { { "1", 4.0 } };
+        s.audio = { { "noise", temp.getFile().getFullPathName().toStdString(), 2.0, 1 } };
+        s.playlist = { { 1, 0, 1.0, 0, false, audio } };
+        Player live (engine, s);
+        const auto play = [&] { live.use (s); return render (*live.edit, 512, 5.0); };
+        const auto describe = [] (float x) { return "off by " + juce::String (x, 7); };
+
+        const auto whole = play();
+        const auto error = compareAudio (whole, 24000, noise, 0, 96000);
+        check ("An audio clip plays its file, sample by sample", error < 1.0e-5f, describe (error));
+        check ("... and nothing before or after", whole.getMagnitude (0, 24000) == 0.0f && whole.getMagnitude (120000, 120000) == 0.0f);
+
+        song::sliceClip (s, 1, 2.3);
+        song::sliceClip (s, 2, 3.7);
+        const auto sliced = play();
+        const auto difference = compareAudio (sliced, 0, whole, 0, whole.getNumSamples());
+        check ("Slicing it changes nothing that is heard", s.playlist.size() == 3 && difference < 1.0e-5f, describe (difference));
+
+        // The middle part goes somewhere else, on its own.
+        s.playlist.erase (s.playlist.begin());
+        s.playlist.pop_back();
+        s.playlist[0].startBeat = 6.0;
+        const auto part = play();
+        const auto partError = compareAudio (part, 144000 + 200, noise, 31200 + 200, 33600 - 400);
+        check ("A part of it plays from the right place in the file", partError < 1.0e-5f && part.getMagnitude (0, 144000) == 0.0f && part.getMagnitude (144000 + 33600 + 1, 40000) == 0.0f, describe (partError));
+        check ("... and starts and ends softly", std::abs (part.getSample (0, 144000)) < 0.02f && std::abs (part.getSample (0, 144000 + 33599)) < 0.02f);
+
+        s.bpm = 90.0;           // a beat is 32000 samples
+        const auto slower = play();
+        const auto slowError = compareAudio (slower, 192000 + 200, noise, 31200 + 200, 33600 - 400);
+        check ("Another tempo moves it, but plays it at the same speed", slowError < 1.0e-5f && slower.getMagnitude (0, 192000) == 0.0f, describe (slowError));
+
+        s.bpm = 120.0;
+        s.playlist = { { 1, 0, 0.0, 0, false, audio } };
+        s.audio[0].volumeDb = -6.0;
+        song::Plugin tag;
+        tag.id = 1;             // doubles
+        tag.type = "vst3";
+        tag.name = "effect";
+        s.inserts[1].effects = { tag };
+        const auto gain = 2.0f * juce::Decibels::decibelsToGain (-6.0f);
+        const auto louder = play();
+        const auto loudError = compareAudio (louder, 0, noise, 0, 96000, gain);
+        check ("Its volume and the effects on its mixer track are heard", loudError < 1.0e-4f, describe (loudError));
+
+        s.audio[0].insert = 0;
+        const auto other = play();
+        const auto otherError = compareAudio (other, 0, noise, 0, 96000, gain / 2.0f);
+        check ("... and it can go to another mixer track", otherError < 1.0e-4f, describe (otherError));
+
+        s.audio[0].pan = -1.0;
+        const auto left = play();
+        check ("It can be panned", left.getMagnitude (1, 0, 96000) < 1.0e-4f && left.getMagnitude (0, 0, 96000) > 0.2f);
+
+        s.audio[0].sound = "/gone.wav";
+        check ("A file that is missing is silent", play().getMagnitude (0, 96000) == 0.0f);
+
+        // Another sample rate: the same length in time.
+        const juce::TemporaryFile temp44 (".wav");
+        writeNoise (temp44.getFile(), 44100.0, 1.0);
+        s.audio[0] = { "44", temp44.getFile().getFullPathName().toStdString(), 1.0 };
+        const auto converted = play();
+        check ("A file with another sample rate is as long as it should be", converted.getRMSLevel (0, 47000, 900) > 0.1f && converted.getMagnitude (48100, 40000) < 1.0e-4f);
+    }
+
     /** After any row of edits, a song must sound like the same song in an edit that was made from nothing. */
     void testRandomEdits (te::Engine& engine)
     {
@@ -157,6 +262,9 @@ namespace
             s.patterns[0].notesByChannel[c] = { { c * 0.5, 0.25, 60, 100 } };
         }
 
+        const juce::TemporaryFile temp (".wav");
+        writeNoise (temp.getFile(), sampleRate, 1.0);
+        s.audio = { { "noise", temp.getFile().getFullPathName().toStdString(), 1.0, 1, -20.0 } };
         s.playlist = { { 1, 0, 0.0, 0 } };
         Player live (engine, s);
         std::vector<song::Song> history { s };
@@ -169,7 +277,7 @@ namespace
         {
             const auto channel = random.nextInt ((int) s.channels.size()), insert = random.nextInt ((int) s.inserts.size() + 1);
             auto& effects = song::getEffects (s, insert);
-            const auto what = random.nextInt (10);
+            const auto what = random.nextInt (14);
 
             switch (what)
             {
@@ -187,6 +295,10 @@ namespace
                     else
                         song::removeInsert (s, insert);
                     break;
+                case 9:     s.playlist.push_back ({ song::getFreeId (s.playlist), 0, random.nextInt (8) * 0.25, 0, false, song::Placement::Kind::audio }); break;
+                case 10:    song::sliceClip (s, s.playlist[(size_t) random.nextInt ((int) s.playlist.size())].id, random.nextInt (16) * 0.2); break;
+                case 11:    song::trimClips (s, { 1, 2, 4 }, random.nextInt (5) * 0.1, random.nextInt (5) * -0.1); break;
+                case 12:    s.bpm = 90.0 + random.nextInt (60); break;
                 default:    s = history[(size_t) random.nextInt ((int) history.size())]; break;         // undo
             }
 
@@ -440,6 +552,7 @@ int main()
 
     compilerOwner = nullptr;
     edit = nullptr;
+    testAudioClips (engine);
     testRandomEdits (engine);
     testLimits (engine);
     return finish();

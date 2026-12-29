@@ -298,6 +298,56 @@ void renameInsert (Session& session, int insert, juce::Component* owner)
     });
 }
 
+int getFreeTrack (const song::Song& s)
+{
+    int track = 0;
+
+    while (track + 1 < (int) s.tracks.size() && std::any_of (s.playlist.begin(), s.playlist.end(), [track] (auto& p) { return p.track == track; }))
+        ++track;
+
+    return track;
+}
+
+int addAudio (Session& session, const std::string& sound, const juce::String& name, double beat, int track, const juce::String& insertName)
+{
+    const auto seconds = session.getSeconds (sound);
+
+    if (seconds < 0.001 || Session::isSynth (sound))
+        return 0;
+
+    int id = 0;
+    session.change ([&] (song::Song& s)
+    {
+        const auto insert = toName (insertName);
+        auto i = std::find_if (s.inserts.begin(), s.inserts.end(), [&] (auto& in) { return in.name == insert; }) - s.inserts.begin();
+
+        if (i == (std::ptrdiff_t) s.inserts.size())
+        {
+            if (s.inserts.size() < song::maxInserts)
+                s.inserts.push_back ({ insert });
+            else
+                i = 0;
+        }
+
+        s.audio.push_back ({ toName (name), sound, seconds, (int) i, 0.0, 0.0, (int) s.audio.size() + 2 });
+        id = song::getFreeId (s.playlist);
+        s.playlist.push_back ({ id, (int) s.audio.size() - 1, juce::jlimit (0.0, song::maxSongBeats, beat), juce::jlimit (0, (int) s.tracks.size() - 1, track), false, song::Placement::Kind::audio });
+    });
+    return id;
+}
+
+void renameAudio (Session& session, int audio, juce::Component* owner)
+{
+    askForName (owner, theme::utf8 ("Navn på lydklippet"), juce::String::fromUTF8 (session.getSong().audio[(size_t) audio].name.c_str()), [&session, audio] (juce::String name)
+    {
+        session.change ([&] (song::Song& s)
+        {
+            if (audio < (int) s.audio.size())
+                s.audio[(size_t) audio].name = toName (name);
+        });
+    });
+}
+
 void renameTrack (Session& session, int track, juce::Component* owner)
 {
     askForName (owner, theme::utf8 ("Navn på spor"), juce::String::fromUTF8 (session.getSong().tracks[(size_t) track].name.c_str()), [&session, track] (juce::String name)

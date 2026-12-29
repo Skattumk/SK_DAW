@@ -142,6 +142,12 @@ namespace
             s.channels[0].sound = near.getFullPathName().toStdString();
             s.channels[1].sound = far.getFullPathName().toStdString();
         });
+
+        // A recording in the playlist, beside the project, and one that no clip plays any more
+        const auto recording = writeSound (folder.getChildFile ("song/Opptak/Opptak 1.wav"));
+        ui::actions::addAudio (session, recording.getFullPathName().toStdString(), "Opptak 1", 4.0, 7);
+        const auto gone = ui::actions::addAudio (session, far.getFullPathName().toStdString(), "Slettet", 8.0, 7);
+        session.change ([gone] (song::Song& s) { song::removeClips (s.playlist, { gone }); });
         const auto file = folder.getChildFile ("song/song.skdaw");
         project.save (file);
         check ("A sound next to the project is stored relative to it", ! file.loadFileAsString().contains (near.getFullPathName().replace ("\\", "\\\\")));
@@ -151,6 +157,9 @@ namespace
         folder.getChildFile ("song").moveFileTo (moved);
         check ("The folder can be moved", project.open (moved.getChildFile ("song.skdaw")).wasOk() && project.getMissing().isEmpty(), project.getMissing().joinIntoString (", "));
         check ("... and the sound is found there", session.getSoundFile (session.getSong().channels[0].sound) == moved.getChildFile ("lyder").getChildFile (near.getFileName()));
+
+        check ("... and so is a recording in the playlist", session.getSong().audio.size() == 1
+                                                              && session.getSoundFile (session.getSong().audio[0].sound) == moved.getChildFile ("Opptak").getChildFile ("Opptak 1.wav"));
 
         far.deleteFile();
         project.open (moved.getChildFile ("song.skdaw"));
@@ -167,6 +176,7 @@ namespace
         song.channels[1].sound = "//server/share/kick.wav";
         song.channels[2].sound = secret.getFullPathName().toStdString();
         song.channels[3].sound = "../library/far.wav";
+        song.audio[0].sound = "\\\\server\\share\\vocal.wav";
         const auto strange = folder.getChildFile ("strange.skdaw");
         strange.replaceWithText (song::toText (song));
         project.open (strange);
@@ -174,7 +184,8 @@ namespace
 
         for (int i = 0; i < 4; ++i)
             opened = opened || session.getSoundFile (session.getSong().channels[(size_t) i].sound).existsAsFile()
-                            || ! juce::String (session.getSong().channels[(size_t) i].sound).startsWith ("missing:");
+                            || ! juce::String (session.getSong().channels[(size_t) i].sound).startsWith ("missing:")
+                            || ! juce::String (session.getSong().audio[0].sound).startsWith ("missing:");
 
         check ("Servers, other kinds of files and paths out of the folder are not opened", ! opened);
     }
@@ -237,6 +248,17 @@ namespace
         const auto wanted = session.getSong().patterns[0].lengthBeats * 60.0 / session.getSong().bpm;
         check ("A loop is exactly as long as the pattern", std::abs (loop.getNumSamples() - juce::roundToInt (wanted * 48000.0)) <= 1,
                juce::String (loop.getNumSamples()) + " of " + juce::String (wanted * 48000.0, 1));
+
+        // Nothing but a sound in the playlist, from bar 2
+        session.openSong (song::createEmptySong());
+        session.setSongMode (true);
+        ui::actions::addAudio (session, writeSound (folder.getChildFile ("sounds/one.wav")).getFullPathName().toStdString(), "one", 4.0, 0);
+        options.end = ui::Export::End::cut;
+        const auto done = exportNow (session, options);
+        const auto single = readWav (options.file, rate);
+        const auto at = juce::roundToInt (4.0 * 60.0 / session.getSong().bpm * 48000.0);
+        check ("Audio in the playlist is exported in its place", done.wasOk() && single.getNumSamples() > at && single.getMagnitude (0, at - 1) == 0.0f && single.getSample (0, at) > 0.1f,
+               done.getErrorMessage());
 
         // Reload what was left by the previous export when the next one fails.
         session.openSong (song::createEmptySong());
@@ -576,8 +598,8 @@ namespace
         session.change ([&] (song::Song& s) { s.playlist = { { 1, firstPattern, 0.0, 0 }, { 2, firstPattern, 4.0, 0 } }; });
         session.change ([] (song::Song& s) { song::makeUnique (s, { 2 }); });
         const auto& made = session.getSong();
-        check ("A clip can be made independent of the others", made.playlist[0].pattern != made.playlist[1].pattern
-                                                                   && made.patterns[(size_t) made.playlist[0].pattern].notesByChannel == made.patterns[(size_t) made.playlist[1].pattern].notesByChannel);
+        check ("A clip can be made independent of the others", made.playlist[0].item != made.playlist[1].item
+                                                                   && made.patterns[(size_t) made.playlist[0].item].notesByChannel == made.patterns[(size_t) made.playlist[1].item].notesByChannel);
 
         const auto numChannels = session.getSong().channels.size();
         actions::cloneChannel (session);

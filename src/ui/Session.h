@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "LiveInput.h"
 #include "PluginLibrary.h"
 #include "song/SongEdits.h"
 
@@ -84,14 +85,26 @@ namespace ui
         SongCompiler::PluginFactory getPluginFactory() const;
 
         void play();
+
+        /** Like play(), but from here. Before the start of the song there is only silence and the metronome, for a count-in. */
+        void playFrom (double beat);
         void stop();
         void togglePlay()                                   { shouldPlay ? pause() : play(); }
         void pause();
         bool isPlaying() const;
+
+        /** Also true for the moment it takes the engine to go on after a sound card came or went. */
+        bool isPlayWanted() const                           { return shouldPlay; }
         bool isSongMode() const                             { return songMode; }
         void setSongMode (bool);
         bool isLooping() const                              { return looping; }
         void setLooping (bool);
+
+        bool hasMetronome() const                           { return metronome; }
+        void setMetronome (bool);
+
+        /** Clicks here even when the metronome is off. Empty for nowhere. */
+        void setCountIn (double startBeat, double endBeat);
 
         /** Where playback is, in beats from the start of the song, or of the pattern in pattern mode. */
         double getPosition() const;
@@ -105,10 +118,39 @@ namespace ui
         int getMasterIndex() const                          { return (int) song.inserts.size(); }
         float getCpuUsage() const;
 
+        /** What is played right now. It goes to the selected channel. */
+        LiveInput& getLiveInput()                           { return live; }
+
+        /** How much later than the engine makes it a sound is heard, in seconds. */
+        double getOutputDelay() const;
+
+        /** The place in the song, in beats, for a time from LiveClock. */
+        double toBeats (double seconds) const               { return edit->tempoSequence.toBeats (tracktion::TimePosition::fromSeconds (seconds)).inBeats(); }
+
+        double toSeconds (double beat) const                { return edit->tempoSequence.toTime (tracktion::BeatPosition::fromBeats (beat)).inSeconds(); }
+
+        /** A change from a recording that is going on. All of them are one step to undo, up to finishRecording()
+            or to the next thing the user does. */
+        void record (const std::function<void (song::Song&)>&);
+        void finishRecording();
+
+        /** While something is recorded into the song, it plays on past the end instead of starting again. */
+        void setPlayingOn (bool);
+
+        /** Sound that is being recorded, as the playlist shows it until it is a clip. */
+        struct LiveClip
+        {
+            int track = 0;
+            double startBeat = 0.0, endBeat = 0.0;
+            std::vector<std::pair<double, float>> peaks;        ///< the beat, and 0 to 1
+        };
+
+        std::optional<LiveClip> liveClip;
+
         /** Plays one note with the instrument of a channel, through the mixer, until stopNote() or the next note. */
         void playNote (int channel, int pitch, int velocity = 100);
         void stopNote();
-        bool isNotePlaying() const                          { return notePlayingOn >= 0; }
+        bool isNotePlaying() const                          { return notePlaying.has_value(); }
 
         /** Plays a file, or a built-in sound, once. */
         void preview (const std::string& sound);
@@ -117,6 +159,8 @@ namespace ui
         /** The built-in sounds: their id and name. */
         static const std::vector<std::pair<std::string, juce::String>>& getBuiltInSounds();
         juce::File getSoundFile (const std::string& sound) const;       ///< does not exist for synths
+        double getSeconds (const std::string& sound);                   ///< 0 if it cannot be read
+        juce::AudioFormatManager& getFormats()              { return formats; }
 
         static bool isSynth (const std::string& sound)      { return sound.rfind ("synth:", 0) == 0; }
         static const std::vector<std::pair<std::string, juce::String>>& getSynths();
@@ -147,9 +191,11 @@ namespace ui
         bool inGesture = false;
         std::vector<song::Song> undoSteps, redoSteps;
         int pattern = 0, channel = 0, insert = 0;
-        bool songMode = true, looping = true;
+        bool songMode = true, looping = true, metronome = false, playsOn = false;
+        std::optional<song::Song> beforeRecording;
 
         juce::File soundFolder;
+        LiveInput live { engine };
         std::unique_ptr<te::Edit> edit;
         std::unique_ptr<SongCompiler> compiler;
 
@@ -170,7 +216,7 @@ namespace ui
 
         bool shouldPlay = false;        ///< what the user asked for. The engine can stop by itself.
         double playedPosition = 0.0;
-        int notePlayingOn = -1;         ///< the channel of the note from playNote()
+        std::optional<std::pair<int, int>> notePlaying;     ///< the channel and pitch of the note from playNote()
         juce::uint32 lastResume = 0;
 
         juce::TimeSliceThread previewThread { "Preview" };

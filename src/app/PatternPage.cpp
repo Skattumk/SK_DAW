@@ -380,7 +380,7 @@ namespace
         std::vector<song::Placement>::const_iterator getPlacement (int pattern, int bar) const
         {
             return std::find_if (song.playlist.begin(), song.playlist.end(), [=] (auto& p)
-                                 { return p.pattern == pattern && std::abs (p.startBeat - bar * 4.0) < 0.001; });
+                                 { return p.item == pattern && std::abs (p.startBeat - bar * 4.0) < 0.001; });
         }
 
         int getPatternAtBar (int bar) const

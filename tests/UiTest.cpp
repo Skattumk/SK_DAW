@@ -3,6 +3,7 @@
 #include "SessionRig.h"
 #include "song/SongEdits.h"
 #include "song/SongFile.h"
+#include "ui/Actions.h"
 #include "ui/MainComponent.h"
 
 using namespace test;
@@ -18,6 +19,21 @@ namespace
     juce::ModifierKeys left (bool ctrl = false)
     {
         return juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | (ctrl ? juce::ModifierKeys::ctrlModifier : 0));
+    }
+
+    /** Twelve seconds of silence with a click now and then. */
+    juce::File writeSound (const juce::File& file)
+    {
+        juce::AudioBuffer<float> sound (1, 44100 * 12);
+        sound.clear();
+
+        for (int i = 0; i < sound.getNumSamples(); i += 11025)
+            sound.setSample (0, i, 0.8f);
+
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+        format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16))->writeFromAudioSampleBuffer (sound, 0, sound.getNumSamples());
+        return file;
     }
 
     struct Rig
@@ -403,6 +419,12 @@ namespace
             check ("Keys do not change the song in the middle of a drag", session.getSong() == before && session.getPattern() == pattern);
         }
 
+        // Audio among the rest, long and short.
+        const auto sound = writeSound (data.getChildFile ("sound.wav")).getFullPathName().toStdString();
+
+        for (int i = 0; i < 6; ++i)
+            ui::actions::addAudio (session, sound, "Sound", i * 6.0, i);
+
         juce::Random random (11);
         juce::String problem;
         std::set<std::pair<int, int>> used;
@@ -564,6 +586,119 @@ namespace
         check ("... and one undo removes it", ! session.isNotePlaying() && (session.undo(), session.getSong() == notes));
     }
 
+    void testPlaylist (te::Engine& engine)
+    {
+        std::cout << "\nPlaylist" << std::endl;
+        SessionRig sessionRig (engine);
+        TemporaryFolder folder;
+        auto& session = sessionRig.session;
+        auto empty = song::createEmptySong();
+        empty.bpm = 120.0;
+        session.openSong (empty);
+        bool isOpened = false;
+        auto panel = ui::createPlaylistPanel (session, [&] { isOpened = true; });
+        panel->setSize (1200, 400);
+        const auto file = writeSound (folder.getChildFile ("vokal.wav"));
+
+        // A bar is 70 pixels, and the first one starts at 158. A lane is 46 pixels, from 38.
+        const auto at = [] (double beat, int lane) { return juce::Point<float> ((float) (158.0 + beat * 17.5), (float) (38 + lane * 46 + 30)); };
+        auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        const auto event = [&] (juce::Point<float> p, juce::Point<float> from, juce::ModifierKeys mods)
+        {
+            return juce::MouseEvent (source, p, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, panel.get(), panel.get(), now, from, now, 1, p != from);
+        };
+        const auto drag = [&] (juce::Point<float> from, juce::Point<float> to, juce::ModifierKeys mods = left())
+        {
+            panel->mouseDown (event (from, from, mods));
+            panel->mouseDrag (event ((from + to) / 2.0f, from, mods));
+            panel->mouseDrag (event (to, from, mods));
+            panel->mouseUp (event (to, from, {}));
+        };
+        const auto& song = session.getSong();
+        auto& drop = dynamic_cast<juce::FileDragAndDropTarget&> (*panel);
+        check ("Sound files can be dropped, and other files not", drop.isInterestedInFileDrag ({ file.getFullPathName() }) && ! drop.isInterestedInFileDrag ({ "/x/song.txt" }));
+        drop.filesDropped ({ file.getFullPathName() }, (int) at (4.7, 1).x, (int) at (4.7, 1).y);
+        check ("A dropped file becomes an audio clip on the grid", song.playlist.size() == 1 && song.playlist[0].kind == song::Placement::Kind::audio && song.playlist[0].startBeat == 4.0
+                                                                    && song.playlist[0].track == 1 && song::getLength (song, song.playlist[0]) == 24.0 && song.audio[0].name == "vokal");
+        check ("... on a mixer track of its own", song.inserts[(size_t) song.audio[0].insert].name == "Lyd" && song.inserts.size() == empty.inserts.size() + 1);
+
+        // The shape is read in the background. There is a click every half beat, and nothing in between.
+        std::set<juce::uint32> colours;
+        const auto isDrawn = [&]
+        {
+            const auto image = panel->createComponentSnapshot (panel->getLocalBounds());
+            colours.clear();
+
+            for (int x = 260; x < 300; ++x)
+                colours.insert (image.getPixelAt (x, 38 + 46 + 23).getARGB());
+
+            return colours.size() > 1;
+        };
+        check ("Its shape is drawn", waitFor (isDrawn, 3000));
+
+        drag (at (4.0, 1) + juce::Point<float> (3.0f, 0.0f), at (8.3, 1));
+        check ("Dragging the left edge cuts the start off", song.playlist[0].startBeat == 8.0 && song.playlist[0].offset == 2.0 && song::getLength (song, song.playlist[0]) == 20.0);
+        drag (at (28.0, 1) - juce::Point<float> (3.0f, 0.0f), at (20.2, 1));
+        check ("... and the right edge the end", song.playlist[0].startBeat == 8.0 && song::getLength (song, song.playlist[0]) == 12.0);
+        session.undo();
+        check ("Each is one step to undo", song::getLength (song, song.playlist[0]) == 20.0 && song.playlist[0].offset == 2.0);
+        session.redo();
+
+        drag (at (12.0, 1), at (16.0, 2));
+        check ("The middle moves it", song.playlist[0].startBeat == 12.0 && song.playlist[0].track == 2 && song.playlist[0].offset == 2.0);
+
+        panel->handleKey (juce::KeyPress ('c'));
+        drag (at (16.4, 2), at (16.4, 2));
+        check ("The slice tool divides it at the grid", song.playlist.size() == 2 && song.playlist[1].startBeat == 16.0 && song.playlist[1].offset == 4.0 && song.audio.size() == 1);
+        panel->handleKey (juce::KeyPress ('p'));
+
+        // Patterns are cut in the same way.
+        drag (at (0.5, 0), at (0.5, 0));
+        const auto pattern = std::find_if (song.playlist.begin(), song.playlist.end(), [] (auto& p) { return p.kind == song::Placement::Kind::pattern; }) - song.playlist.begin();
+        drag (at (4.0, 0) - juce::Point<float> (3.0f, 0.0f), at (2.0, 0), juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier));
+        check ("A pattern can be made shorter too, off the grid with Alt", std::abs (song::getLength (song, song.playlist[(size_t) pattern]) - 2.0) < 0.2 && song.patterns[0].lengthBeats == 4.0,
+               juce::String (song::getLength (song, song.playlist[(size_t) pattern])));
+
+        panel->mouseDoubleClick (event (at (13.0, 2), at (13.0, 2), left()));
+        check ("A double click on audio does not open a pattern", ! isOpened);
+        juce::ModalComponentManager::getInstance()->cancelAllModalComponents();
+        pump (50);
+        panel->mouseDoubleClick (event (at (1.0, 0), at (1.0, 0), left()));
+        check ("... but one on a pattern does", isOpened);
+
+        drag (at (13.0, 2), at (13.0, 2), juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier));
+        drag (at (17.0, 2), at (17.0, 2), juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier));
+        check ("A right click deletes audio", song.playlist.size() == 1 && song.playlist[0].kind == song::Placement::Kind::pattern);
+        check ("The file in the project does not have it any more", session.getSongForFile().audio.empty());
+        session.undo();
+        check ("... and undo brings it back", song.playlist.size() == 2 && song.audio.size() == 1);
+
+        // The page follows a playhead that leaves it, also in the picture of the clip that is recorded.
+        session.liveClip = ui::Session::LiveClip { 15, 100.0, 300.0, { { 100.0, 0.5f }, { 200.0, 0.8f }, { 299.0, 1.0f } } };
+        pump (100);
+        const auto image = panel->createComponentSnapshot (panel->getLocalBounds());
+        bool isRed = false;
+
+        for (int y = 40; y < 380 && ! isRed; ++y)
+            for (int x = 160; x < 1180 && ! isRed; ++x)
+                isRed = image.getPixelAt (x, y) == theme::recordRed.darker (0.6f);
+
+        check ("A recording further down is scrolled to, but not one further to the right", ! isRed);
+        session.liveClip->startBeat = 20.0;
+        pump (100);
+        const auto later = panel->createComponentSnapshot (panel->getLocalBounds());
+
+        for (int y = 40; y < 380 && ! isRed; ++y)
+            for (int x = 160; x < 1180 && ! isRed; ++x)
+                isRed = later.getPixelAt (x, y) == theme::recordRed.darker (0.6f);
+
+        check ("... and is drawn in red", isRed);
+        session.liveClip.reset();
+        panel = nullptr;
+        pump (50);
+    }
+
     /** There is no sound card in this test. Waiting for one would freeze the window. */
     void testPreviewWithoutDevice (te::Engine& engine)
     {
@@ -583,7 +718,9 @@ namespace
         std::cout << "\nTransport" << std::endl;
         SessionRig sessionRig (engine);
         auto& session = sessionRig.session;
-        ui::TransportBar bar (session);
+        ui::Recorder recorder (session, sessionRig.settings);
+        ui::TypingKeyboard typing (session);
+        ui::TransportBar bar (session, recorder, typing);
 
         for (auto* name : { "Fil", "Rediger", "Legg til", "Vis", "Oppsett", "Valg", "Hjelp" })
             bar.addMenu (name, [] { return juce::PopupMenu(); });
@@ -643,6 +780,7 @@ int main (int argc, char* argv[])
         te::Engine engine ("SkDawUiTest", nullptr, std::make_unique<ScanningBehaviour>());
         testTransport (engine);
         testPiano (engine);
+        testPlaylist (engine);
         testPreviewWithoutDevice (engine);
         testMainWindow (engine);
         testRecoveryQuestion (engine);

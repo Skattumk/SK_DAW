@@ -49,7 +49,8 @@ namespace theme
     void drawFaderCap (juce::Graphics&, juce::Rectangle<float>);
 
     enum class Icon { pencil, magnet, loop, search, zoomIn, zoomOut, left, right, down, plus, close, more, play, stop,
-                      velocity, folder, sound, maximise, window, brush, eraser, mute, slice, select };
+                      velocity, folder, sound, maximise, window, brush, eraser, mute, slice, select,
+                      record, metronome, keyboard };
     void drawIcon (juce::Graphics&, Icon, juce::Rectangle<float>, Colour);
 
     /** Decibels to a position on a mixer scale, 0 at the bottom and 1 at the top (+6 dB). */
@@ -77,6 +78,8 @@ namespace theme
         int getSliderThumbRadius (juce::Slider&) override       { return 20; }
 
         void drawPopupMenuBackgroundWithOptions (juce::Graphics&, int w, int h, const juce::PopupMenu::Options&) override;
+        void drawCallOutBoxBackground (juce::CallOutBox&, juce::Graphics&, const juce::Path&, juce::Image&) override;
+        float getCallOutBoxCornerSize (const juce::CallOutBox&) override      { return 4.0f; }
         void drawPopupMenuItem (juce::Graphics&, const juce::Rectangle<int>&, bool isSeparator, bool isActive, bool isHighlighted,
                                 bool isTicked, bool hasSubMenu, const juce::String& text, const juce::String& shortcut,
                                 const juce::Drawable*, const juce::Colour*) override;

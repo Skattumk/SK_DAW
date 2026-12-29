@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /*  The open song as the panels see it: playback on a simulated sound card, undo, and selection. */
 #include "SessionRig.h"
+#include "ui/Actions.h"
+#include "ui/Recorder.h"
+#include "ui/TypingKeyboard.h"
+
+#include <deque>
 
 using namespace test;
 
@@ -276,9 +281,546 @@ namespace
     }
 }
 
+namespace
+{
+    /** Playing along on a MIDI keyboard and on the computer's keyboard. */
+    void testLiveInput (te::Engine& engine, Player& player)
+    {
+        std::cout << "\nPlaying along" << std::endl;
+        SessionRig rig (engine);
+        auto& session = rig.session;
+        auto& live = session.getLiveInput();
+        const int keys = 9, lead = 10;
+        const auto send = [&] (juce::MidiMessage m) { live.handleMessage (m); };
+
+        session.selectChannel (keys);
+        player.run (0.2);
+        send (juce::MidiMessage::noteOn (5, 60, (juce::uint8) 100));
+        const auto one = player.run (0.3);
+        send (juce::MidiMessage::noteOn (5, 64, (juce::uint8) 100));
+        send (juce::MidiMessage::noteOn (5, 67, (juce::uint8) 100));
+        const auto three = player.run (0.3);
+        check ("A MIDI keyboard is heard, on any MIDI channel", one > 0.01f, juce::String (one, 3));
+        check ("... with several notes at once", three > one * 1.5f, juce::String (three, 3));
+
+        // The hand is still down when another channel is chosen.
+        session.selectChannel (lead);
+        send (juce::MidiMessage::noteOff (5, 60));
+        send (juce::MidiMessage::noteOff (5, 64));
+        send (juce::MidiMessage::noteOn (5, 67, (juce::uint8) 0));         // some keyboards end a note like this
+        player.run (1.2);
+        check ("Notes end where they began, also after another channel is chosen", player.run (0.2) < 1.0e-3f);
+
+        const auto events = live.takeEvents();
+        check ("Every note is remembered with its channel", events.size() == 6 && std::all_of (events.begin(), events.end(), [&] (auto& e) { return e.channel == keys; })
+                                                               && events[0].velocity == 100 && events[5].velocity == 0, juce::String ((int) events.size()));
+
+        session.playNote (lead, 60);
+        send (juce::MidiMessage::noteOn (1, 72, (juce::uint8) 100));
+        player.run (0.2);
+        session.openSong (ui::createDemoSong());
+        player.run (0.5);
+        check ("Nothing hangs when another song is opened", player.run (0.3) < 1.0e-3f);
+
+        // The computer's keyboard
+        ui::TypingKeyboard typing (session);
+        std::set<int> down;
+        typing.isDown = [&] (int code) { return down.count (code) > 0; };
+        const auto press = [&] (int code) { down.insert (code); return typing.handleKey (juce::KeyPress (code)); };
+        live.takeEvents();
+        check ("Letters are letters until it is turned on", ! press ('Z'));
+        typing.setOn (true);
+        press ('Z');
+        press ('Q');
+        press ('Q');            // it repeats while it is held
+        press ('2');
+        player.run (0.1);
+        auto played = live.takeEvents();
+        check ("Z, Q and 2 are C4, C5 and C sharp 5", played.size() == 3 && played[0].pitch == 48 && played[1].pitch == 60 && played[2].pitch == 61, juce::String ((int) played.size()));
+        check ("Other keys and shortcuts are left alone", ! typing.handleKey (juce::KeyPress (juce::KeyPress::F5Key)) && ! typing.handleKey (juce::KeyPress ('Z', juce::ModifierKeys::ctrlModifier, 0)));
+        down = { 'Q' };
+        player.run (0.1);
+        played = live.takeEvents();
+        check ("Keys that are up end their notes", played.size() == 2 && played[0].velocity == 0 && typing.isPitchHeld (60) && ! typing.isPitchHeld (48));
+        typing.setOn (false);
+        played = live.takeEvents();
+        check ("... and so does turning it off", played.size() == 1 && played[0].pitch == 60 && played[0].velocity == 0);
+    }
+
+    /** The loudest place in a file, in seconds. */
+    double findPeak (const juce::File& file, int channel, double from = 0.0)
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+
+        if (reader == nullptr)
+            return -1.0;
+
+        juce::AudioBuffer<float> audio ((int) reader->numChannels, (int) reader->lengthInSamples);
+        reader->read (&audio, 0, audio.getNumSamples(), 0, true, true);
+        int best = 0;
+
+        for (int i = (int) (from * reader->sampleRate); i < audio.getNumSamples() && channel < audio.getNumChannels(); ++i)
+            if (std::abs (audio.getSample (channel, i)) > std::abs (audio.getSample (channel, best)))
+                best = i;
+
+        return best / reader->sampleRate;
+    }
+
+    /** Sound cards that are not there. Like real ones, they have separate buffers for input and output, an input that has to be
+        opened, and a device for the inputs that can fail. */
+    struct FakeCards : juce::AudioIODeviceType
+    {
+        FakeCards() : AudioIODeviceType ("Fake") {}
+
+        struct Card : juce::AudioIODevice
+        {
+            Card (FakeCards& t, const juce::String& in) : AudioIODevice ("Speakers", "Fake"), type (t), input (in)     { type.current = this; }
+
+            ~Card() override
+            {
+                close();
+
+                if (type.current == this)
+                    type.current = nullptr;
+            }
+
+            juce::StringArray getOutputChannelNames() override                  { return { "L", "R" }; }
+            juce::StringArray getInputChannelNames() override                   { return input.isEmpty() ? juce::StringArray() : juce::StringArray { "1", "2" }; }
+            juce::Array<double> getAvailableSampleRates() override              { return { sampleRate }; }
+            juce::Array<int> getAvailableBufferSizes() override                 { return { 480 }; }
+            int getDefaultBufferSize() override                                 { return 480; }
+
+            juce::String open (const juce::BigInteger& in, const juce::BigInteger& out, double, int) override
+            {
+                inputs = in;
+                inputs.setRange (getInputChannelNames().size(), 64, false);
+                outputs = out;
+                opened = input != "Broken";
+                return opened ? juce::String() : juce::String ("No permission");
+            }
+
+            void close() override                                               { stop(); opened = false; }
+            bool isOpen() override                                              { return opened; }
+            void start (juce::AudioIODeviceCallback* c) override                { callback = c; c->audioDeviceAboutToStart (this); }
+            void stop() override                                                { if (auto* c = std::exchange (callback, nullptr)) c->audioDeviceStopped(); }
+            bool isPlaying() override                                           { return callback != nullptr; }
+            juce::String getLastError() override                                { return {}; }
+            int getCurrentBufferSizeSamples() override                          { return 480; }
+            double getCurrentSampleRate() override                              { return sampleRate; }
+            int getCurrentBitDepth() override                                   { return 24; }
+            juce::BigInteger getActiveOutputChannels() const override           { return outputs; }
+            juce::BigInteger getActiveInputChannels() const override            { return inputs; }
+            int getOutputLatencyInSamples() override                            { return 700; }
+            int getInputLatencyInSamples() override                             { return 500; }
+
+            FakeCards& type;
+            const juce::String input;
+            juce::BigInteger inputs, outputs;
+            juce::AudioIODeviceCallback* callback = nullptr;
+            bool opened = false;
+        };
+
+        void scanForDevices() override                                                      {}
+        juce::StringArray getDeviceNames (bool isInput) const override                      { return isInput ? juce::StringArray { "Mic", "Broken" } : juce::StringArray { "Speakers" }; }
+        int getDefaultDeviceIndex (bool) const override                                     { return 0; }
+        int getIndexOfDevice (juce::AudioIODevice* d, bool isInput) const override          { return d == nullptr ? -1 : isInput ? getDeviceNames (true).indexOf (static_cast<Card*> (d)->input) : 0; }
+        bool hasSeparateInputsAndOutputs() const override                                   { return true; }
+        juce::AudioIODevice* createDevice (const juce::String&, const juce::String& in) override    { return new Card (*this, in); }
+
+        Card* current = nullptr;
+    };
+
+    /** The microphone hears what comes out of the speakers. */
+    struct Room
+    {
+        static constexpr int delay = 1217;       // 17 more than the card says
+
+        explicit Room (te::Engine& e) : engine (e)
+        {
+            auto type = std::make_unique<FakeCards>();
+            cards = type.get();
+            auto& devices = engine.getDeviceManager();
+            devices.deviceManager.addAudioDeviceType (std::move (type));
+            devices.deviceManager.setCurrentAudioDeviceType ("Fake", true);
+            devices.setCpuLimitBeforeMuting (1000.0);
+            devices.initialise (0, 2);
+            devices.dispatchPendingUpdates();
+            devices.rescanMidiDeviceList();         // as the app does, or it comes in the middle of a recording
+            pump (200);
+            devices.dispatchPendingUpdates();
+        }
+
+        void run (double seconds)
+        {
+            const auto start = juce::Time::getMillisecondCounterHiRes();
+
+            for (int i = 0; i < seconds * sampleRate / 480; ++i)
+            {
+                if (auto* card = cards->current; card != nullptr && card->callback != nullptr)
+                {
+                    for (int s = 0; s < 480; ++s)
+                    {
+                        input.setSample (0, s, heard.front());
+                        input.setSample (1, s, -0.5f * heard.front());
+                        heard.pop_front();
+                        heard.push_back (0.0f);
+                    }
+
+                    // Only the channels that are open, as real cards do.
+                    std::vector<const float*> in;
+
+                    for (int c = 0; c < 2; ++c)
+                        if (card->inputs[c])
+                            in.push_back (input.getReadPointer (c));
+
+                    output.clear();
+                    card->callback->audioDeviceIOCallbackWithContext (in.data(), (int) in.size(), output.getArrayOfWritePointers(), 2, 480, {});
+
+                    for (int s = 0; s < 480; ++s)
+                        heard[(size_t) (delay - 480 + s)] = output.getSample (0, s);
+                }
+
+                while (juce::Time::getMillisecondCounterHiRes() - start < (i + 1) * 480000.0 / sampleRate)
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (1);
+            }
+        }
+
+        te::Engine& engine;
+        FakeCards* cards = nullptr;
+        juce::AudioBuffer<float> input { 2, 480 }, output { 2, 480 };
+        std::deque<float> heard = std::deque<float> ((size_t) delay, 0.0f);
+    };
+
+    void testRecordingAudio (te::Engine& engine, Room& player)
+    {
+        std::cout << "\nRecording audio" << std::endl;
+        SessionRig rig (engine);
+        TemporaryFolder folder;
+        auto& session = rig.session;
+        ui::Recorder recorder (session, rig.settings);
+        juce::String problem;
+        recorder.getFolder = [&] { return folder.getChildFile ("Opptak"); };
+        recorder.onProblem = [&] (const juce::String& text) { problem = text; };
+
+        // One click, at 2.5 beats
+        const auto click = folder.getChildFile ("click.wav");
+        {
+            juce::AudioBuffer<float> sound (1, 48000);
+            sound.clear();
+            sound.setSample (0, 0, 0.9f);
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream (click.createOutputStream());
+            format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (48000.0).withNumChannels (1).withBitsPerSample (16))->writeFromAudioSampleBuffer (sound, 0, 48000);
+        }
+        auto song = song::createEmptySong();
+        song.bpm = 120.0;
+        session.openSong (song);
+        ui::actions::addAudio (session, click.getFullPathName().toStdString(), "click", 2.5, 0);
+        const auto before = session.getSong();
+        player.run (0.2);
+
+        // Where in the song a clip has the click, in beats
+        const auto getClickBeat = [&] (const song::Placement& p, int channel = 0)
+        {
+            const auto& s = session.getSong();
+            const auto file = session.getSoundFile (s.audio[(size_t) p.item].sound);
+            return p.startBeat + (findPeak (file, channel, p.offset) - p.offset) * s.bpm / 60.0;
+        };
+        const auto wanted = 2.5 + 17.0 / 24000.0;        // the card says that it is 1200 samples late, and it is 1217
+
+        session.setSongMode (false);
+        recorder.setWhat (ui::Recorder::What::audio);
+        recorder.setArmed (true);
+        check ("The input can be opened", recorder.isArmed() && recorder.getAudio().isOpen(), problem);
+        recorder.play();
+        player.run (1.0);
+        check ("Audio is recorded in the song, with a count-in", session.isSongMode() && ! recorder.isRecording() && session.getPosition() < 0.0 && ! session.liveClip);
+        player.run (2.5);
+        check ("What comes in is shown at once", recorder.isRecording() && session.liveClip && session.liveClip->peaks.size() > 50 && session.liveClip->startBeat == 0.0
+                                                    && std::any_of (session.liveClip->peaks.begin(), session.liveClip->peaks.end(), [&] (auto& p) { return p.second > 0.3f && std::abs (p.first - wanted) < 0.2; }));
+        recorder.stop();
+        const auto after = session.getSong();
+        const auto clip = after.playlist.back();
+        const auto file = after.audio.empty() ? juce::File() : session.getSoundFile (after.audio.back().sound);
+        check ("The recording becomes a clip on a mixer track of its own", after.playlist.size() == before.playlist.size() + 1 && clip.kind == song::Placement::Kind::audio && clip.track == 1
+                                                                              && after.inserts[(size_t) after.audio.back().insert].name == "Opptak" && ! session.liveClip && ! recorder.isArmed());
+        check ("... of a file with a name of its own", file.existsAsFile() && file.getFileName() == "Opptak 1.wav" && file.getParentDirectory() == folder.getChildFile ("Opptak"));
+        const auto found = getClickBeat (clip);
+        check ("The sound is where it was played, to the sample", std::abs (found - wanted) * 24000.0 < 1.5, juce::String ((found - wanted) * 24000.0, 2) + " samples off");
+        check ("The clip begins where the recording did, and the count-in is left in the file", clip.startBeat == 0.0 && clip.offset > 1.9 && clip.offset < 2.2, juce::String (clip.offset, 3));
+        session.undo();
+        check ("It is one step to undo, and the file stays", session.getSong() == before && file.existsAsFile());
+        session.redo();
+        check ("... and to do again", session.getSong() == after);
+        session.undo();
+
+        // From the middle, without a count-in, in stereo
+        rig.settings.setValue ("recordCountIn", false);
+        recorder.setInput ({ {}, 0, true });
+        session.setPosition (2.0);
+        recorder.setArmed (true);
+        recorder.play();
+        player.run (0.8);
+        recorder.setArmed (false);
+        check ("Recording can end while the song goes on", session.isPlaying() && session.getSong().playlist.size() == before.playlist.size() + 1);
+        const auto stereo = session.getSong().playlist.back();
+        const auto left = getClickBeat (stereo, 0), right = getClickBeat (stereo, 1);
+        check ("Stereo has both sides, in the same place", std::abs (left - wanted) * 24000.0 < 1.5 && std::abs (right - wanted) * 24000.0 < 1.5 && stereo.startBeat == 2.0,
+               juce::String (left, 4) + ", " + juce::String (right, 4) + " for " + juce::String (wanted, 4));
+        session.stop();
+        session.undo();
+
+        // Stopped in the count-in: nothing is left
+        rig.settings.setValue ("recordCountIn", true);
+        session.setPosition (0.0);
+        const auto numFiles = [&] { return folder.getChildFile ("Opptak").getNumberOfChildFiles (juce::File::findFiles); };
+        const auto filesBefore = numFiles();
+        recorder.setArmed (true);
+        recorder.play();
+        player.run (0.7);
+        recorder.stop();
+        check ("Stopping in the count-in leaves nothing behind", session.getSong() == before && numFiles() == filesBefore);
+
+        // Playback jumps while it records
+        rig.settings.setValue ("recordCountIn", false);
+        recorder.setArmed (true);
+        recorder.play();
+        player.run (0.6);
+        session.setPosition (16.0);
+        player.run (0.6);
+        recorder.stop();
+        const auto& jumped = session.getSong();
+        check ("After a jump, each part is a clip where it was played", jumped.playlist.size() == before.playlist.size() + 2 && jumped.playlist[jumped.playlist.size() - 2].startBeat == 0.0
+                                                                          && std::abs (jumped.playlist.back().startBeat - 16.0) < 0.15 && numFiles() == filesBefore + 1,
+               juce::String (jumped.playlist.back().startBeat, 3));
+        session.undo();
+
+        // The sound card is taken away and comes back
+        recorder.setArmed (true);
+        recorder.play();
+        player.run (1.6);
+        auto& manager = engine.getDeviceManager().deviceManager;
+        const auto setup = manager.getAudioDeviceSetup();
+        problem = {};
+        manager.closeAudioDevice();
+        waitFor ([&] { return ! recorder.isArmed(); }, 1000);
+        check ("Without its sound card the recording stops, and says so", ! recorder.isArmed() && problem.isNotEmpty());
+        const auto rescued = session.getSong().playlist.back();
+        check ("... and what there was is kept", session.getSong().playlist.size() == before.playlist.size() + 1 && std::abs (getClickBeat (rescued) - wanted) * 24000.0 < 1.5);
+        manager.setAudioDeviceSetup (setup, true);
+        engine.getDeviceManager().dispatchPendingUpdates();
+        player.run (0.3);
+        session.undo();
+
+        // Another song in the middle
+        recorder.setArmed (true);
+        recorder.play();
+        player.run (0.5);
+        session.openSong (song);
+        check ("Another song ends it", ! recorder.isArmed() && ! recorder.isBusy() && session.getSong() == song && ! session.liveClip);
+
+        recorder.setWhat (ui::Recorder::What::notes);
+        check ("The input is closed again for notes", ! recorder.getAudio().isOpen());
+        player.run (0.2);
+
+        // An input that does not work
+        recorder.setInput ({ "Broken", 0, false });
+        recorder.setWhat (ui::Recorder::What::audio);
+        problem = {};
+        recorder.setArmed (true);
+        check ("An input that cannot be opened gives a message", ! recorder.isArmed() && problem.contains ("No permission"));
+        session.play();
+        player.run (0.3);
+        check ("... and the speakers still work", session.isPlaying() && session.getPosition() > 0.2 && player.cards->current != nullptr && player.cards->current->input.isEmpty());
+        session.stop();
+    }
+
+    /** Notes that are played while the song runs. */
+    void testRecordingNotes (te::Engine& engine, Player& player)
+    {
+        std::cout << "\nRecording notes" << std::endl;
+        SessionRig rig (engine);
+        auto& session = rig.session;
+        auto& live = session.getLiveInput();
+        ui::Recorder recorder (session, rig.settings);
+        auto song = song::createEmptySong();
+        song.bpm = 120.0;
+        session.openSong (song);
+        player.run (0.2);
+
+        const auto waitForBeat = [&] (double beat, bool after)
+        {
+            // Past `beat`, and for the next round of the pattern: first until it has started again.
+            for (int i = 0; i < 800 && after && session.getPosition() >= beat; ++i)
+                player.run (0.01);
+
+            for (int i = 0; i < 800 && session.getPosition() < beat; ++i)
+                player.run (0.01);
+
+            return session.getPosition();
+        };
+        const auto getNotes = [&]() -> std::vector<song::Note>
+        {
+            const auto& notes = session.getSong().patterns[(size_t) session.getPattern()].notesByChannel;
+            const auto it = notes.find (0);
+            return it != notes.end() ? it->second : std::vector<song::Note>();
+        };
+        const auto play = [&] (int pitch, double beats)
+        {
+            const auto start = session.getPosition();
+            live.noteOn (0, pitch, 90);
+            player.run (beats * 0.5);
+            live.noteOff (0, pitch);
+            return start;
+        };
+
+        // The metronome alone, and a silent song
+        session.play();
+        check ("An empty pattern is silent", player.run (0.7) < 1.0e-5f);
+        session.setMetronome (true);
+        player.run (0.3);
+        check ("The metronome is heard", player.run (1.2) > 0.02f);
+        session.setMetronome (false);
+        player.run (0.5);
+        check ("... until it is off", player.run (0.8) < 1.0e-5f);
+        recorder.stop();
+
+        // With a count-in, which must not be recorded
+        recorder.setArmed (true);
+        check ("Arming does not start anything", ! session.isPlaying() && ! recorder.isRecording());
+        recorder.play();
+        const auto clicks = player.run (0.8);
+        play (61, 0.25);
+        check ("One bar is counted in, and heard", clicks > 0.02f && ! recorder.isRecording(), juce::String (clicks, 3));
+
+        waitForBeat (1.0, true);
+        check ("Then it records", recorder.isRecording());
+        const auto first = play (62, 0.5), second = play (63, 0.25);
+        player.run (0.4);
+        auto notes = getNotes();
+        check ("What is played ends up in the pattern", notes.size() == 2 && notes[0].pitch == 62 && notes[1].pitch == 63 && notes[0].velocity == 90, juce::String ((int) notes.size()));
+
+        if (notes.size() == 2)
+        {
+            check ("... where it was played", std::abs (notes[0].startBeat - first) < 0.07 && std::abs (notes[1].startBeat - second) < 0.07,
+                   juce::String (notes[0].startBeat, 3) + " for " + juce::String (first, 3) + ", " + juce::String (notes[1].startBeat, 3) + " for " + juce::String (second, 3));
+            check ("... and as long", std::abs (notes[0].lengthBeats - 0.5) < 0.07 && std::abs (notes[1].lengthBeats - 0.25) < 0.07,
+                   juce::String (notes[0].lengthBeats, 3) + ", " + juce::String (notes[1].lengthBeats, 3));
+        }
+
+        // The next round adds to it. One note is held past the end of the pattern.
+        waitForBeat (3.5, true);
+        play (65, 1.0);
+        player.run (0.4);
+        notes = getNotes();
+        check ("The next round adds more", notes.size() == 3);
+
+        if (notes.size() == 3)
+            check ("A note stops at the end of the pattern", std::abs (notes[2].startBeat + notes[2].lengthBeats - 4.0) < 1.0e-6, juce::String (notes[2].startBeat + notes[2].lengthBeats, 3));
+
+        live.noteOn (0, 70, 90);
+        player.run (0.3);
+        recorder.stop();
+        notes = getNotes();
+        check ("A key that is down when it stops is kept too", notes.size() == 4 && ! session.isPlaying() && ! recorder.isArmed());
+        live.noteOff (0, 70);
+        session.undo();
+        check ("All of it is one step to undo", session.getSong() == song && ! session.canUndo());
+        session.redo();
+        check ("... and to do again", getNotes().size() == 4);
+        session.undo();
+
+        // Something else is changed in the middle
+        recorder.setArmed (true);
+        session.play();
+        recorder.setArmed (false);
+        recorder.setArmed (true);
+        check ("It can begin while the song plays, without a count-in", recorder.isArmed());
+        waitForBeat (1.0, false);
+        play (62, 0.25);
+        player.run (0.3);
+        session.change ([] (song::Song& s) { s.masterDb = -7.0; });
+        const auto withFader = session.getSong();
+        play (64, 0.25);
+        player.run (0.3);
+        recorder.stop();
+        check ("A change in between is a step of its own", getNotes().size() == 2);
+        session.undo();
+        check ("... first the notes after it", session.getSong() == withFader);
+        session.undo();
+        check ("... then the change", getNotes().size() == 1 && session.getSong().masterDb != -7.0);
+        session.undo();
+        check ("... then the notes before it", session.getSong() == song);
+
+        // Fixed to the grid. Just before the end means the first beat.
+        recorder.setQuantising (true);
+        rig.settings.setValue ("recordCountIn", false);
+        recorder.setArmed (true);
+        recorder.play();
+        waitForBeat (1.1, false);
+        play (60, 0.3);
+        waitForBeat (3.93, false);
+        play (61, 0.3);
+        player.run (0.5);
+        recorder.stop();
+        notes = getNotes();
+        check ("Notes can go to the nearest step", notes.size() == 2 && notes[0].startBeat == 1.0 && notes[0].lengthBeats == 0.25 && notes[1].startBeat == 0.0,
+               notes.size() == 2 ? juce::String (notes[0].startBeat) + ", " + juce::String (notes[1].startBeat) : juce::String ((int) notes.size()));
+        recorder.setQuantising (false);
+
+        // In the song: a pattern of its own in the playlist
+        auto demo = ui::createDemoSong();
+        demo.bpm = 120.0;
+        session.openSong (demo);
+        rig.settings.setValue ("recordCountIn", true);
+        session.setPosition (1.0);
+        recorder.setArmed (true);
+        recorder.play();
+        player.run (0.1);
+        check ("The count-in begins before the song", session.getPosition() < 0.0, juce::String (session.getPosition(), 2));
+        waitForBeat (6.0, false);
+        const auto inSong = play (62, 0.5);
+        player.run (0.4);
+        recorder.stop();
+        const auto& after = session.getSong();
+        const auto clip = after.playlist.back();
+        const auto& recorded = after.patterns[(size_t) clip.item].notesByChannel;
+        check ("A recording in the song gets a pattern and a clip of its own", after.playlist.size() == demo.playlist.size() + 1 && after.patterns.size() == demo.patterns.size() + 1
+                                                                                  && session.getPattern() == clip.item);
+        check ("... at the bar where it began", clip.startBeat == 0.0 && recorded.count (0) == 1 && recorded.at (0).size() == 1
+                                                   && std::abs (recorded.at (0)[0].startBeat - inSong) < 0.07,
+               recorded.count (0) == 1 ? juce::String (recorded.at (0)[0].startBeat, 3) + " for " + juce::String (inSong, 3) : juce::String());
+        session.undo();
+        check ("... and is one step to undo", session.getSong() == demo);
+
+        // Past the end of the song, which otherwise starts again
+        session.setPosition (song::getLength (demo) - 1.0);
+        rig.settings.setValue ("recordCountIn", false);
+        recorder.setArmed (true);
+        recorder.play();
+        player.run (1.5);
+        check ("The song goes on past its end while it records", session.getPosition() > song::getLength (demo) + 1.0, juce::String (session.getPosition(), 1));
+        recorder.stop();
+        session.setPosition (song::getLength (demo) - 1.0);
+        session.play();
+        player.run (1.5);
+        check ("... and starts again when it does not", session.getPosition() < 8.0, juce::String (session.getPosition(), 1));
+        session.stop();
+    }
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
+
+    {
+        te::Engine engine ("SkDawRecordingTest", nullptr, std::make_unique<Behaviour>());
+        Room room (engine);
+        testRecordingAudio (engine, room);
+    }
+
     te::Engine engine ("SkDawSessionTest", nullptr, std::make_unique<Behaviour>());
     Player player (engine);
 
@@ -292,5 +834,7 @@ int main()
     testPlayback (engine, rig.session, player);
     testMeters (engine, player);
     testLargePlugins (engine);
+    testLiveInput (engine, player);
+    testRecordingNotes (engine, player);
     return finish();
 }

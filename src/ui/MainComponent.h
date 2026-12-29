@@ -76,6 +76,9 @@ namespace ui
         Session session;
         Project project;
         PluginWindows windows;
+        Recorder recorder;
+        TypingKeyboard typing;
+        juce::MidiDeviceListConnection midiDevices;
         TransportBar transport;
         DockManager dock;
         std::string layoutBeforeClosing;

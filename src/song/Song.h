@@ -79,14 +79,32 @@ namespace song
         bool operator== (const Pattern&) const = default;
     };
 
-    /** A pattern placed in the playlist. It refers to the pattern, it never copies it. */
+    /** A recording, a loop or another sound file that is used in the playlist. */
+    struct Audio
+    {
+        std::string name;
+        std::string sound;          ///< a file, like the sound of a channel
+        double seconds = 1.0;       ///< how long the file is
+        int insert = 0;
+        double volumeDb = 0.0, pan = 0.0;
+        int colour = 0;
+
+        bool operator== (const Audio&) const = default;
+    };
+
+    /** A clip in the playlist. It refers to what it plays, it never copies it. */
     struct Placement
     {
+        enum class Kind { pattern, audio };
+
         int id = 0;
-        int pattern = 0;
+        int item = 0;               ///< which pattern or which audio
         double startBeat = 0.0;
         int track = 0;
         bool mute = false;
+        Kind kind = Kind::pattern;
+        double offset = 0.0;        ///< how much is cut off at the start: beats of a pattern, seconds of audio
+        double length = 0.0;        ///< how much is played, in the same unit. 0 is the rest of it.
 
         bool operator== (const Placement&) const = default;
     };
@@ -108,6 +126,7 @@ namespace song
         std::vector<Pattern> patterns;
         std::vector<Placement> playlist;
         std::vector<Track> tracks;
+        std::vector<Audio> audio;
         double loopStart = 0.0, loopEnd = 0.0;      ///< in beats. No loop range if they are equal.
         double masterDb = 0.0;
         std::vector<Plugin> masterEffects;
@@ -129,6 +148,18 @@ namespace song
 
         for (auto& p : s.masterEffects)
             f (p);
+    }
+
+    /** Calls a function with every sound in the song: a built-in one, or a file. */
+    template <typename AnySong, typename Function>
+    void forEachSound (AnySong& s, Function&& f)
+    {
+        for (auto& c : s.channels)
+            if (! c.instrument)
+                f (c.sound);
+
+        for (auto& a : s.audio)
+            f (a.sound);
     }
 
     /** With a solo anywhere, only the soloed ones are heard. Mute always wins. */
@@ -153,13 +184,30 @@ namespace song
         return s;
     }
 
-    /** The end of the last pattern in the playlist, in beats. */
+    /** How long a clip can be, in the unit of its offset and length. */
+    inline double getFullLength (const Song& s, const Placement& p)
+    {
+        return p.kind == Placement::Kind::audio ? s.audio[(size_t) p.item].seconds : s.patterns[(size_t) p.item].lengthBeats;
+    }
+
+    /** From the unit of a clip's offset and length to beats, and back. Audio does not follow the tempo. */
+    inline double toBeats (const Song& s, const Placement& p, double v)     { return p.kind == Placement::Kind::audio ? v * s.bpm / 60.0 : v; }
+    inline double fromBeats (const Song& s, const Placement& p, double b)   { return p.kind == Placement::Kind::audio ? b * 60.0 / s.bpm : b; }
+
+    /** How long a clip is, in beats. 0 if what it plays has become shorter than what is cut off. */
+    inline double getLength (const Song& s, const Placement& p)
+    {
+        const auto rest = std::max (0.0, getFullLength (s, p) - p.offset);
+        return toBeats (s, p, p.length > 0.0 ? std::min (p.length, rest) : rest);
+    }
+
+    /** The end of the last clip in the playlist, in beats. */
     inline double getLength (const Song& s)
     {
         double end = 0.0;
 
         for (auto& p : s.playlist)
-            end = std::max (end, p.startBeat + s.patterns[(size_t) p.pattern].lengthBeats);
+            end = std::max (end, p.startBeat + getLength (s, p));
 
         return end;
     }

@@ -11,7 +11,8 @@ namespace song
 {
 namespace
 {
-    constexpr size_t maxPatterns = 5000, maxTracks = 1000, maxNotes = 1000000,
+    constexpr double maxSeconds = 100000.0;
+    constexpr size_t maxAudio = 20000, maxPatterns = 5000, maxTracks = 1000, maxNotes = 1000000,
                      maxName = 400, maxSound = 4000, maxState = 128 * 1024 * 1024, maxSettings = 200, maxValues = 2500000;
     constexpr int maxDepth = 12;
 
@@ -484,11 +485,36 @@ namespace
             s.tracks.push_back (std::move (t));
         }
 
+        if (v.find ("audio") != nullptr)
+            for (auto& item : needObjects (v, "audio"))
+            {
+                Audio a;
+                take (item, "name", a.name);
+                take (item, "sound", a.sound);
+                take (item, "seconds", a.seconds);
+                take (item, "insert", a.insert);
+                take (item, "volumeDb", a.volumeDb);
+                take (item, "pan", a.pan);
+                take (item, "colour", a.colour);
+                s.audio.push_back (std::move (a));
+            }
+
         for (auto& item : need (v, "playlist", Value::Type::list).items)
         {
             const auto& row = toRow (item, 3, "a clip");
-            s.playlist.push_back ({ (int) s.playlist.size() + 1, toInt (row[0], "a pattern number"), row[1], toInt (row[2], "a track number"),
-                                    row.size() > 3 && row[3] != 0.0 });
+            Placement p { (int) s.playlist.size() + 1, toInt (row[0], "what a clip plays"), row[1], toInt (row[2], "a track number"), row.size() > 3 && row[3] != 0.0 };
+
+            if (row.size() > 4)
+            {
+                if (row.size() < 7 || (row[4] != 0.0 && row[4] != 1.0))
+                    fail ("an unknown kind of clip");
+
+                p.kind = row[4] == 1.0 ? Placement::Kind::audio : Placement::Kind::pattern;
+                p.offset = row[5];
+                p.length = row[6];
+            }
+
+            s.playlist.push_back (p);
         }
 
         int id = 0;
@@ -653,10 +679,19 @@ bool isValid (const Song& s, std::string* why, States states)
         if (! check (isName (t.name), "a track"))
             return false;
 
+    if (! check (s.audio.size() <= maxAudio, "the number of sound files"))
+        return false;
+
+    for (auto& a : s.audio)
+        if (! check (isName (a.name) && isLevel (a.volumeDb, a.pan) && a.sound.size() <= maxSound && isUtf8 (a.sound) && isIndex (a.insert, s.inserts.size())
+                      && inRange (a.seconds, 1.0e-3, maxSeconds) && inRange (a.colour, 0, 1.0e6), "a sound file"))
+            return false;
+
     std::set<int> ids;
 
     for (auto& p : s.playlist)
-        if (! check (isIndex (p.pattern, s.patterns.size()) && isIndex (p.track, s.tracks.size()) && inRange (p.startBeat, 0.0, maxSongBeats), "a clip")
+        if (! check (isIndex (p.item, p.kind == Placement::Kind::audio ? s.audio.size() : s.patterns.size()) && isIndex (p.track, s.tracks.size())
+                       && inRange (p.startBeat, 0.0, maxSongBeats) && inRange (p.offset, 0.0, maxSeconds) && inRange (p.length, 0.0, maxSeconds), "a clip")
              || ! check (ids.insert (p.id).second, "the number of a clip"))
             return false;
 
@@ -793,7 +828,27 @@ std::string toText (const Song& s)
     });
 
     w.text += ",\n  ";
-    w.list ("playlist", s.playlist, [&] (const Placement& p) { row ({ (double) p.pattern, p.startBeat, (double) p.track }, p.mute); });
+    w.list ("audio", s.audio, [&] (const Audio& a)
+    {
+        w.text += "{";
+        w.field ("name", a.name);
+        w.field ("sound", a.sound);
+        w.field ("seconds", a.seconds);
+        w.field ("insert", a.insert);
+        w.field ("volumeDb", a.volumeDb);
+        w.field ("pan", a.pan);
+        w.field ("colour", a.colour);
+        w.text += "}";
+    });
+
+    w.text += ",\n  ";
+    w.list ("playlist", s.playlist, [&] (const Placement& p)
+    {
+        if (p.kind == Placement::Kind::pattern && p.offset == 0.0 && p.length == 0.0)
+            row ({ (double) p.item, p.startBeat, (double) p.track }, p.mute);
+        else
+            row ({ (double) p.item, p.startBeat, (double) p.track, p.mute ? 1.0 : 0.0, p.kind == Placement::Kind::audio ? 1.0 : 0.0, p.offset, p.length }, false);
+    });
     w.text += "\n}\n";
     return w.text;
 }

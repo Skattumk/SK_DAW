@@ -12,6 +12,7 @@ using namespace song;
 
 namespace
 {
+    constexpr auto audio = Placement::Kind::audio, pattern = Placement::Kind::pattern;
     int failures = 0;
 
     void check (const std::string& name, bool ok, const std::string& detail = {})
@@ -37,7 +38,8 @@ namespace
         s.patterns[0].notesByChannel[3] = { { 3.75, 0.25, 0, 127 } };
         s.patterns.push_back ({ "Tomt", 32.0, {}, 7 });
         s.tracks[4] = { "Spor", true, true };
-        s.playlist = { { 1, 0, 0.0, 0 }, { 2, 1, 4.0 / 3.0, 19, true } };
+        s.audio = { { "Vokal \"1\"", "Opptak/vokal æ.wav", 12.0 + 1.0 / 3.0, 1, -3.3, 0.7, 4 }, { "Loop", "C:\\Lyder\\loop.wav", 2.0, 0, 0.0, 0.0, 5 } };
+        s.playlist = { { 1, 0, 0.0, 0 }, { 2, 1, 4.0 / 3.0, 19, true }, { 3, 1, 8.0, 2, false, audio, 0.1, 1.0 / 3.0 }, { 4, 0, 9.0, 3, true, audio }, { 5, 1, 12.0, 0, false, pattern, 1.5, 7.0 } };
         return s;
     }
 
@@ -61,7 +63,7 @@ namespace
 
         const auto kindOf = [] (const std::string& t) { const auto r = fromText (t); const auto* e = std::get_if<FileError> (&r); return e != nullptr ? (int) e->kind : -1; };
         check ("Another kind of file is recognised", kindOf ("{\"format\": \"something\", \"version\": 1}") == (int) FileError::Kind::notASong);
-        check ("A file from a newer version is recognised", kindOf ("{\"format\": \"skdaw-song\", \"version\": 2, \"news\": {}}") == (int) FileError::Kind::newer);
+        check ("A file from a newer version is recognised", kindOf ("{\"format\": \"skdaw-song\", \"version\": 3, \"news\": {}}") == (int) FileError::Kind::newer);
 
         // A later version 1.x may add keys. A file that leaves some out still opens.
         const auto sparse = fromText ("{\"format\":\"skdaw-song\",\"version\":1,\"mood\":[\"a\",{\"b\":null}],\"inserts\":[{}],\"channels\":[{\"name\":\"\\u00e6\\ud83c\\udfa9\"}],"
@@ -87,7 +89,7 @@ namespace
             { "a note without length", [] (Song& s) { s.patterns[0].notesByChannel[0][0].lengthBeats = 0.0; } },
             { "a pattern without length", [] (Song& s) { s.patterns[0].lengthBeats = 0.0; } },
             { "an endless pattern", [] (Song& s) { s.patterns[0].lengthBeats = 1.0e9; } },
-            { "a clip of a pattern that is not there", [] (Song& s) { s.playlist[0].pattern = 2; } },
+            { "a clip of a pattern that is not there", [] (Song& s) { s.playlist[0].item = 2; } },
             { "a clip on a track that is not there", [] (Song& s) { s.playlist[0].track = 20; } },
             { "a loop that ends before it starts", [] (Song& s) { s.loopEnd = 1.0; } },
             { "a pan of 2", [] (Song& s) { s.inserts[0].pan = 2.0; } },
@@ -214,9 +216,9 @@ namespace
 
         const auto clone = clonePattern (s, 0);
         check ("A copy of a pattern comes right after it, and clips keep their pattern",
-               clone == 1 && s.patterns[1].name == "Pattern 2" && s.patterns[1].notesByChannel == s.patterns[0].notesByChannel && s.playlist[1].pattern == 2 && isValid (s));
+               clone == 1 && s.patterns[1].name == "Pattern 2" && s.patterns[1].notesByChannel == s.patterns[0].notesByChannel && s.playlist[1].item == 2 && isValid (s));
         removePattern (s, 0);
-        check ("A removed pattern takes its clips along", s.patterns.size() == 2 && s.playlist.size() == 1 && s.playlist[0].pattern == 1 && isValid (s));
+        check ("A removed pattern takes its clips along", s.patterns.size() == 2 && s.playlist.size() == 4 && s.playlist[0].item == 1 && isValid (s));
         check ("The next empty pattern is found", findEmptyPattern (s, 0) == 1 && s.patterns.size() == 2);
         check ("... or made", findEmptyPattern (s, 1) == 2 && s.patterns.size() == 3 && isValid (s));
         s.patterns.resize (1);
@@ -299,10 +301,67 @@ namespace
         s.playlist = { { 1, 0, 0.0, 0 }, { 2, 0, 4.0, 0 }, { 3, 1, 8.0, 0 }, { 4, 1, 40.0, 0 } };
         const auto before = s;
         const auto last = makeUnique (s, { 2, 4 });
-        const auto sounds = [] (const Song& x, int clip) { return x.patterns[(size_t) x.playlist[(size_t) clip].pattern].notesByChannel; };
-        check ("Clips can be made independent", s.patterns.size() == 4 && isValid (s) && last == s.playlist[3].pattern
-                                                    && s.playlist[0].pattern != s.playlist[1].pattern && s.playlist[2].pattern != s.playlist[3].pattern);
+        const auto sounds = [] (const Song& x, int clip) { return x.patterns[(size_t) x.playlist[(size_t) clip].item].notesByChannel; };
+        check ("Clips can be made independent", s.patterns.size() == 4 && isValid (s) && last == s.playlist[3].item
+                                                    && s.playlist[0].item != s.playlist[1].item && s.playlist[2].item != s.playlist[3].item);
         check ("... and play the same as before", sounds (s, 0) == sounds (before, 0) && sounds (s, 1) == sounds (before, 1) && sounds (s, 2) == sounds (before, 2) && sounds (s, 3) == sounds (before, 3));
+    }
+
+    void testAudioClips()
+    {
+        std::cout << "\nAudio clips, and parts of clips" << std::endl;
+        auto s = createEmptySong();
+        s.bpm = 120.0;          // two beats a second
+        s.patterns[0].lengthBeats = 8.0;
+        s.audio = { { "a", "a.wav", 10.0 }, { "b", "b.wav", 3.0 } };
+        s.playlist = { { 1, 0, 4.0, 0, false, audio }, { 2, 0, 0.0, 1 } };
+        const auto clip = [&s] (int id) { return *std::find_if (s.playlist.begin(), s.playlist.end(), [id] (auto& p) { return p.id == id; }); };
+        check ("Audio is as long as its file, whatever the tempo", getLength (s, clip (1)) == 20.0 && (s.bpm = 60.0, getLength (s, clip (1)) == 10.0));
+        s.bpm = 120.0;
+
+        const bool sliced = sliceClip (s, 1, 7.0) && sliceClip (s, 2, 3.0);
+        const auto second = clip (3), fourth = clip (4);
+        check ("A slice leaves two clips that go on after each other", sliced && isValid (s) && getLength (s, clip (1)) == 3.0 && second.startBeat == 7.0 && second.offset == 1.5
+                                                                         && getLength (s, second) == 17.0 && getLength (s, clip (2)) == 3.0 && fourth.offset == 3.0 && getLength (s, fourth) == 5.0);
+        check ("A slice outside a clip does nothing", ! sliceClip (s, 1, 4.0) && ! sliceClip (s, 1, 7.0) && ! sliceClip (s, 1, 99.0) && ! sliceClip (s, 77, 5.0) && s.playlist.size() == 4);
+
+        trimClips (s, { 3 }, 1.0, -2.0);
+        check ("A clip can be cut at both ends", clip (3).startBeat == 8.0 && clip (3).offset == 2.0 && getLength (s, clip (3)) == 14.0);
+        trimClips (s, { 3 }, -100.0, 100.0);
+        check ("... and pulled out again, but not longer than the file", clip (3).startBeat == 4.0 && clip (3).offset == 0.0 && clip (3).length == 0.0 && getLength (s, clip (3)) == 20.0);
+        trimClips (s, { 1, 2, 3 }, 100.0, 0.0);
+        check ("Something is always left", isValid (s) && getLength (s, clip (1)) >= shortestClip - 1.0e-9 && getLength (s, clip (2)) >= shortestClip - 1.0e-9 && getLength (s, clip (3)) >= shortestClip - 1.0e-9);
+
+        s.playlist = { { 1, 0, 0.0, 0, false, audio, 1.0, 9.0 }, { 2, 0, 0.0, 1, false, pattern, 6.0, 0.0 } };
+        trimClips (s, { 1, 2 }, -100.0, 0.0);
+        check ("The start of the song is a limit too", clip (1).startBeat == 0.0 && clip (1).offset == 1.0 && clip (2).startBeat == 0.0 && clip (2).offset == 6.0);
+
+        // The pattern becomes shorter than what is cut off the clip.
+        setLength (s.patterns[0], 4.0);
+        check ("A clip of something that is gone has no length, and does no harm", getLength (s, clip (2)) == 0.0 && isValid (s) && ! sliceClip (s, 2, 0.5)
+                                                                                    && std::holds_alternative<Song> (fromText (toText (s))));
+
+        s.playlist = { { 1, 1, 0.0, 0, false, audio }, { 2, 0, 0.0, 1 }, { 3, 1, 8.0, 0, false, audio } };
+        const auto unique = makeUnique (s, { 3 });
+        check ("Audio can be made independent", s.audio.size() == 3 && clip (3).item == 2 && clip (1).item == 1 && clip (2).item == 0 && s.audio[2].sound == "b.wav" && unique == -1);
+        removeUnusedAudio (s);
+        check ("Audio that no clip plays can be taken out", s.audio.size() == 2 && s.audio[0].name == "b" && clip (1).item == 0 && clip (3).item == 1 && clip (2).item == 0 && isValid (s));
+
+        s.audio[1].insert = 1;
+        s.inserts.push_back ({ "x" });
+        const auto numInserts = s.inserts.size();
+        removeInsert (s, 1);
+        check ("Without its mixer track, audio goes to the first", s.inserts.size() == numInserts - 1 && s.audio[1].insert == 0 && isValid (s));
+        removePattern (s, 0);
+        check ("Removing a pattern leaves the audio with the same number", s.playlist.size() == 2 && isValid (s));
+
+        const auto refused = [] (Song x) { return ! isValid (x) && std::holds_alternative<FileError> (fromText (toText (x))); };
+        auto a = s, b = s, c = s, d = s;
+        a.playlist[0].item = 2;
+        b.playlist[0].offset = -1.0;
+        c.audio[0].seconds = 0.0;
+        d.audio[0].insert = 40;
+        check ("Audio that is not there, and numbers that make no sense, are refused", refused (a) && refused (b) && refused (c) && refused (d));
     }
 
     void testRandomEdits()
@@ -329,7 +388,7 @@ namespace
                 if (random() % 3 == 0)
                     ids.insert (c.id);
 
-            switch (random() % 24)
+            switch (random() % 28)
             {
                 case 0:     if (s.channels.size() < 12) addChannel (s, "New", "kick", (int) (random() % 9)); break;
                 case 1:     if (s.channels.size() < 12) cloneChannel (s, channel, getFreePluginId (s)); break;
@@ -354,10 +413,23 @@ namespace
                 case 20:    if (s.patterns.size() < 12) makeUnique (s, ids); break;
                 case 21:    removeInsert (s, (int) (random() % 9)); break;
                 case 22:    if (s.inserts.size() < 8) s.inserts.push_back ({ "New" }); break;
+                case 23:    trimClips (s, ids, (double) (random() % 200) / 10.0 - 10.0, (double) (random() % 200) / 10.0 - 10.0); break;
+                case 24:    if (! s.playlist.empty() && s.playlist.size() < 200) sliceClip (s, s.playlist[random() % s.playlist.size()].id, (double) (random() % 1600) / 16.0); break;
+                case 25:    removeUnusedAudio (s); break;
+                case 26:
+                    if (s.audio.size() < 12)
+                        s.audio.push_back ({ "New", "x.wav", 0.1 + (double) (random() % 100), (int) (random() % s.inserts.size()) });
+
+                    s.playlist.push_back ({ getFreeId (s.playlist), (int) (random() % s.audio.size()), (double) (random() % 100), (int) (random() % s.tracks.size()), false, audio });
+                    break;
                 default:    notes.push_back ({ (double) (random() % 400) / 100.0, 0.25, (int) (random() % 128), 1 + (int) (random() % 127) }); growToFit (p); break;
             }
 
             isValid (s, &why);
+
+            for (auto& c : s.playlist)
+                if (why.empty() && (getLength (s, c) < 0.0 || getLength (s, c) > toBeats (s, c, getFullLength (s, c)) + 1.0e-6))
+                    why = "a clip that is longer than what it plays";
         }
 
         check ("30000 random edits keep every rule", why.empty(), why.empty() ? "" : why + " after step " + std::to_string (step));
@@ -382,6 +454,7 @@ int main()
     testPatterns();
     testChannels();
     testClips();
+    testAudioClips();
     testRandomEdits();
     std::cout << (failures == 0 ? "\nALL PASSED" : "\nFAILED: " + std::to_string (failures)) << std::endl;
     return failures == 0 ? 0 : 1;

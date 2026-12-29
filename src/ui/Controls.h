@@ -28,6 +28,17 @@ namespace ui
         juce::Colour litColour;         ///< lights the whole key when it is on. Transparent: the key is sunk instead.
         bool hasMenuArrow = false;
 
+        /** Without this, a right click is the same as a left click. */
+        std::function<void()> onRightClick;
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu() && onRightClick != nullptr)
+                onRightClick();
+            else
+                Button::mouseDown (e);
+        }
+
         int getIdealWidth() const
         {
             const auto textWidth = getButtonText().isEmpty() ? 0 : theme::textWidth (theme::font (13.0f, true), getButtonText());

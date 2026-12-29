@@ -904,8 +904,8 @@ namespace
 
             const auto beat = session.getPositionInPattern();
 
-            // Keys light up while their notes play.
-            std::bitset<128> now;
+            // Keys light up while their notes play, or are played on a keyboard.
+            auto now = session.getLiveInput().getHeldNotes();
 
             if (session.isPlaying() && beat >= 0.0)
                 for (auto& n : getNotes())

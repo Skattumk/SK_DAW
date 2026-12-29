@@ -211,15 +211,15 @@ int clonePattern (Song& s, int pattern)
     s.patterns.insert (s.patterns.begin() + pattern + 1, std::move (copy));
 
     for (auto& p : s.playlist)
-        if (p.pattern > pattern)
-            ++p.pattern;
+        if (p.kind == Placement::Kind::pattern && p.item > pattern)
+            ++p.item;
 
     return pattern + 1;
 }
 
 void removePattern (Song& s, int pattern)
 {
-    std::erase_if (s.playlist, [&] (auto& p) { return p.pattern == pattern; });
+    std::erase_if (s.playlist, [&] (auto& p) { return p.kind == Placement::Kind::pattern && p.item == pattern; });
 
     if (s.patterns.size() == 1)
     {
@@ -230,8 +230,8 @@ void removePattern (Song& s, int pattern)
     s.patterns.erase (s.patterns.begin() + pattern);
 
     for (auto& p : s.playlist)
-        if (p.pattern > pattern)
-            --p.pattern;
+        if (p.kind == Placement::Kind::pattern && p.item > pattern)
+            --p.item;
 }
 
 void rotateSteps (Pattern& p, int channel, int steps)
@@ -388,10 +388,68 @@ std::vector<Placement> copyClips (const std::vector<Placement>& clips, const Ids
     return result;
 }
 
+static bool hasItem (const Song& s, const Placement& p)
+{
+    return p.item >= 0 && p.item < (int) (p.kind == Placement::Kind::audio ? s.audio.size() : s.patterns.size());
+}
+
+bool sliceClip (Song& s, int id, double beat)
+{
+    const auto it = std::find_if (s.playlist.begin(), s.playlist.end(), [id] (auto& p) { return p.id == id; });
+
+    if (it == s.playlist.end() || beat > maxSongBeats || beat <= it->startBeat + shortestNote || beat >= it->startBeat + getLength (s, *it) - shortestNote)
+        return false;
+
+    auto second = *it;
+    const auto first = fromBeats (s, *it, beat - it->startBeat), whole = fromBeats (s, *it, getLength (s, *it));
+    second.id = getFreeId (s.playlist);
+    second.startBeat = beat;
+    second.offset += first;
+    second.length = second.length > 0.0 ? whole - first : 0.0;
+    it->length = first;
+    s.playlist.push_back (second);
+    return true;
+}
+
+void trimClips (Song& s, const Ids& selected, double startBeats, double endBeats)
+{
+    for (auto& p : s.playlist)
+    {
+        if (selected.count (p.id) == 0)
+            continue;
+
+        const auto offset = toBeats (s, p, p.offset), length = getLength (s, p), full = toBeats (s, p, getFullLength (s, p));
+
+        // Something is always left of it, and it never gets longer than what it plays.
+        const auto start = std::clamp (startBeats, std::max (-offset, -p.startBeat), std::clamp (length - shortestClip, 0.0, maxSongBeats - p.startBeat));
+        const auto end = std::clamp (length + endBeats, start + shortestClip, std::max (start + shortestClip, full - offset));
+        p.startBeat += start;
+        p.offset = std::max (0.0, fromBeats (s, p, offset + start));
+        p.length = isAt (offset + end, full) ? 0.0 : fromBeats (s, p, end - start);
+    }
+}
+
+void removeUnusedAudio (Song& s)
+{
+    for (int i = (int) s.audio.size(); --i >= 0;)
+    {
+        const auto isAudio = [] (auto& p) { return p.kind == Placement::Kind::audio; };
+
+        if (std::any_of (s.playlist.begin(), s.playlist.end(), [&] (auto& p) { return isAudio (p) && p.item == i; }))
+            continue;
+
+        s.audio.erase (s.audio.begin() + i);
+
+        for (auto& p : s.playlist)
+            if (isAudio (p) && p.item > i)
+                --p.item;
+    }
+}
+
 Ids pasteClips (Song& s, const std::vector<Placement>& all)
 {
     auto copied = all;
-    std::erase_if (copied, [&] (auto& c) { return c.pattern < 0 || c.pattern >= (int) s.patterns.size() || c.track < 0 || c.track >= (int) s.tracks.size(); });
+    std::erase_if (copied, [&] (auto& c) { return ! hasItem (s, c) || c.track < 0 || c.track >= (int) s.tracks.size(); });
 
     if (copied.empty())
         return {};
@@ -401,7 +459,7 @@ Ids pasteClips (Song& s, const std::vector<Placement>& all)
     for (auto& c : copied)
     {
         start = std::min (start, c.startBeat);
-        end = std::max (end, c.startBeat + s.patterns[(size_t) c.pattern].lengthBeats);
+        end = std::max (end, c.startBeat + getLength (s, c));
     }
 
     // The copy starts at the same place in a bar as the original.
@@ -414,7 +472,7 @@ Ids pasteClips (Song& s, const std::vector<Placement>& all)
         {
             return std::any_of (s.playlist.begin(), s.playlist.end(), [&] (auto& p)
             {
-                return p.track == c.track && p.pattern == c.pattern && isAt (p.startBeat, c.startBeat + offset);
+                return p.track == c.track && p.kind == c.kind && p.item == c.item && isAt (p.startBeat, c.startBeat + offset);
             });
         });
     };
@@ -444,23 +502,35 @@ Ids pasteClips (Song& s, const std::vector<Placement>& all)
 //==============================================================================
 int makeUnique (Song& s, const Ids& ids)
 {
-    std::set<int> used;
+    std::set<int> patterns, audio;
 
     for (auto& p : s.playlist)
         if (ids.count (p.id) > 0)
-            used.insert (p.pattern);
+            (p.kind == Placement::Kind::audio ? audio : patterns).insert (p.item);
+
+    const auto use = [&] (Placement::Kind kind, int old, int copy)
+    {
+        for (auto& p : s.playlist)
+            if (p.kind == kind && p.item == old && ids.count (p.id) > 0)
+                p.item = copy;
+    };
+
+    for (auto i : audio)
+    {
+        auto copy = s.audio[(size_t) i];
+        copy.name = makeCopyName (copy.name);
+        s.audio.push_back (std::move (copy));
+        use (Placement::Kind::audio, i, (int) s.audio.size() - 1);
+    }
 
     int result = -1;
 
     // From the end, because a copy moves the patterns after it.
-    for (auto it = used.rbegin(); it != used.rend(); ++it)
+    for (auto it = patterns.rbegin(); it != patterns.rend(); ++it)
     {
         const auto copy = clonePattern (s, *it);
         result = result < 0 ? copy : result + 1;
-
-        for (auto& p : s.playlist)
-            if (p.pattern == *it && ids.count (p.id) > 0)
-                p.pattern = copy;
+        use (Placement::Kind::pattern, *it, copy);
     }
 
     return result;
@@ -473,8 +543,9 @@ void removeInsert (Song& s, int insert)
 
     s.inserts.erase (s.inserts.begin() + insert);
 
-    for (auto& c : s.channels)
-        c.insert = c.insert == insert ? 0 : c.insert > insert ? c.insert - 1 : c.insert;
+    const auto update = [insert] (auto& item) { item.insert = item.insert == insert ? 0 : item.insert > insert ? item.insert - 1 : item.insert; };
+    std::for_each (s.channels.begin(), s.channels.end(), update);
+    std::for_each (s.audio.begin(), s.audio.end(), update);
 }
 
 std::vector<Plugin>& getEffects (Song& s, int insert)

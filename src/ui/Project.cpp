@@ -126,12 +126,12 @@ bool Project::mayOpenSound (const juce::String& path, const juce::File& projectF
 
 void Project::resolveSounds (song::Song& song, const juce::File& projectFolder) const
 {
-    for (auto& c : song.channels)
+    song::forEachSound (song, [&] (std::string& sound)
     {
-        if (c.sound.empty() || isBuiltIn (c.sound))
-            continue;
+        if (sound.empty() || isBuiltIn (sound))
+            return;
 
-        auto path = juce::String::fromUTF8 (c.sound.c_str());
+        auto path = juce::String::fromUTF8 (sound.c_str());
         path = path.startsWith (missingPrefix) ? path.substring ((int) std::strlen (missingPrefix)) : path;
 
         // Stored next to the project, where it was, or moved together with the project.
@@ -156,18 +156,20 @@ void Project::resolveSounds (song::Song& song, const juce::File& projectFolder) 
                 break;
             }
 
-        c.sound = found.toStdString();
-    }
+        sound = found.toStdString();
+    });
 }
 
 void Project::makeSoundsRelative (song::Song& song, const juce::File& projectFolder)
 {
     // Sounds next to the project stay with it when the folder is moved or shared.
-    for (auto& c : song.channels)
-        if (const auto path = juce::String::fromUTF8 (c.sound.c_str()); juce::File::isAbsolutePath (path) && juce::File (path).isAChildOf (projectFolder))
-            c.sound = juce::File (path).getRelativePathFrom (projectFolder).replaceCharacter ('\\', '/').toStdString();
+    song::forEachSound (song, [&] (std::string& sound)
+    {
+        if (const auto path = juce::String::fromUTF8 (sound.c_str()); juce::File::isAbsolutePath (path) && juce::File (path).isAChildOf (projectFolder))
+            sound = juce::File (path).getRelativePathFrom (projectFolder).replaceCharacter ('\\', '/').toStdString();
         else if (path.startsWith (missingPrefix))
-            c.sound = path.substring ((int) std::strlen (missingPrefix)).toStdString();
+            sound = path.substring ((int) std::strlen (missingPrefix)).toStdString();
+    });
 }
 
 juce::Result Project::open (const juce::File& f)
@@ -186,8 +188,7 @@ juce::Result Project::open (const juce::File& f)
 
 juce::Result Project::save (const juce::File& f)
 {
-    session.updatePluginStates();
-    auto song = session.getSong();
+    auto song = session.getSongForFile();
     makeSoundsRelative (song, f.getParentDirectory());
 
     const auto text = song::toText (song);
@@ -206,6 +207,8 @@ juce::Result Project::save (const juce::File& f)
     if (const auto result = writeSafely (f, text); result.failed())
         return result;
 
+    // Not before it is saved: a plugin that remembers too much would make the open song break the rules, and stop every edit.
+    session.updatePluginStates();
     setClean (f);
     addRecent (f);
     discardRecovery();

@@ -29,7 +29,8 @@ struct SongEngineBehaviour : te::EngineBehaviour
 
     Channel -> audio track with an instrument, routed to its insert's track.
     Volume, pan and mute -> the track's own volume plugin and mute. Solo becomes mute on the others.
-    Placement x channel -> one MIDI clip.
+    Pattern placement x channel -> one MIDI clip.
+    Audio placement -> one audio clip on the track of its insert, before the effects.
     Effects -> plugins on the insert's track, before its fader. A VST3 instrument replaces the channel's sound.
 
     It holds references to clips in the edit, so destroy it before the edit.
@@ -47,6 +48,12 @@ public:
 
         /** Writes the settings of one of our own effects. A VST3 keeps its own. */
         std::function<void (te::Plugin&, const song::Plugin&)> apply;
+
+        /** The file with a sound, for audio in the playlist. */
+        std::function<juce::File (const std::string& sound)> getFile;
+
+        /** Makes what goes before the instrument of a channel, for playing along. Not needed for an export. */
+        std::function<te::Plugin::Ptr (te::Edit&, int channel)> createInput;
     };
 
     SongCompiler (te::Edit&, InstrumentFactory, PluginFactory = {});
@@ -71,7 +78,14 @@ private:
     {
         te::MidiClip::Ptr clip;
         std::vector<song::Note> notes;
-        double startBeat = 0.0, lengthBeats = 0.0;
+        double startBeat = 0.0, lengthBeats = 0.0, offset = 0.0;
+    };
+
+    struct CompiledAudio
+    {
+        te::WaveAudioClip::Ptr clip;
+        song::Audio audio;
+        double startBeat = 0.0, offset = 0.0, lengthBeats = 0.0, bpm = 0.0, fadeIn = 0.0, fadeOut = 0.0;
     };
 
     /** The strip settings a track has now. New tracks start with these values. */
@@ -85,6 +99,8 @@ private:
     static void apply (te::AudioTrack&, Strip& current, const Strip& wanted);
     void removeOldInstruments (const song::Song&);
     void addInstrument (const song::Song&, size_t channel);
+    void syncPatternClips (const song::Song&);
+    void syncAudioClips (const song::Song&);
     void syncChain (te::PluginList&, const std::vector<song::Plugin>&);
     te::Plugin* updatePlugin (const song::Plugin&);
 
@@ -104,5 +120,6 @@ private:
     std::vector<te::Plugin::Ptr> instruments;
     std::vector<std::string> sounds;
     std::map<std::pair<int, int>, CompiledClip> clips;   // key: placement id, channel
+    std::map<int, CompiledAudio> audioClips;             // key: placement id
     int clipsTouched = 0;
 };

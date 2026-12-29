@@ -4,6 +4,8 @@
 #include "Controls.h"
 #include "DockManager.h"
 #include "PluginWindows.h"
+#include "Recorder.h"
+#include "TypingKeyboard.h"
 
 namespace ui
 {
@@ -18,11 +20,14 @@ namespace ui
                          private Session::Listener
     {
     public:
-        explicit TransportBar (Session&);
+        TransportBar (Session&, Recorder&, TypingKeyboard&);
         ~TransportBar() override;
 
         /** Menus from the left. Each one is built when it is opened. */
         void addMenu (const juce::String& name, std::function<juce::PopupMenu()> build);
+
+        /** Asks what to record the first time. */
+        void toggleRecord();
 
         void paint (juce::Graphics&) override;
         void resized() override;
@@ -37,11 +42,17 @@ namespace ui
         void selectionChanged() override;
         void playheadMoved() override;
 
+        void updateButtons();
+        void showRecordMenu();
+        void showTypingMenu();
+
         Session& session;
+        Recorder& recorder;
+        TypingKeyboard& typing;
         std::vector<std::unique_ptr<KeyButton>> menus;
         std::vector<std::pair<juce::String, std::function<juce::PopupMenu()>>> builders;
         KeyButton allMenus { "Meny", KeyButton::Style::flat };
-        std::unique_ptr<KeyButton> stopButton, playButton, loopButton;
+        std::unique_ptr<KeyButton> stopButton, playButton, recordButton, loopButton, metronomeButton, typingButton;
         KeyButton patternMode { "Pattern", KeyButton::Style::flat }, songMode { theme::utf8 ("Låt"), KeyButton::Style::flat };
         Knob master { session, "Hovedvolum", -60.0, 6.0, 0.0, false };
         juce::Rectangle<int> display, tempoArea, meterArea, modeArea;

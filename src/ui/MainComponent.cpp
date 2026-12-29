@@ -26,7 +26,8 @@ namespace
 
 MainComponent::MainComponent (te::Engine& e, juce::PropertiesFile& f)
     : engine (e), settings (f), library (e, f), session (e, library),
-      project (session, f, f.getFile().getParentDirectory()), windows (session, f, *this), transport (session), dock (makePanels())
+      project (session, f, f.getFile().getParentDirectory()), windows (session, f, *this),
+      recorder (session, f), typing (session), transport (session, recorder, typing), dock (makePanels())
 {
     setWantsKeyboardFocus (true);
     addAndMakeVisible (transport);
@@ -40,8 +41,15 @@ MainComponent::MainComponent (te::Engine& e, juce::PropertiesFile& f)
     transport.addMenu ("Valg", [this] { return makeOptionsMenu(); });
     transport.addMenu ("Hjelp", [this] { return makeHelpMenu(); });
 
+    // Beside the project once it has a place, so that they can be moved together.
+    recorder.getFolder = [this] { return project.getFile() == juce::File() ? getDefaultFolder().getChildFile ("Opptak") : project.getFile().getSiblingFile ("Opptak"); };
+    recorder.onProblem = [this] (const juce::String& text) { dialogs::showMessage (this, "Opptak", text); };
+
     dock.onKey = [this] (const juce::KeyPress& k) { return handleKey (k); };
     windows.onKey = dock.onKey;
+    dock.onKeyUp = [this] { typing.update(); };
+    session.getLiveInput().updateDevices (settings);
+    midiDevices = juce::MidiDeviceListConnection::make ([this] { session.getLiveInput().updateDevices (settings); });
     dock.setLocked (settings.getBoolValue ("layoutLocked"));
     applyStoredLayout();
     dock.activate ("playlist");
@@ -156,6 +164,10 @@ void MainComponent::handleAsyncUpdate()
 /** Goes on when there is nothing to lose, or when the user has decided. */
 void MainComponent::saveChangesThen (std::function<void()> next)
 {
+    // What is being recorded is not in the song yet.
+    if (recorder.isBusy())
+        recorder.stop();
+
     if (! project.isModified())
         return next();
 
@@ -492,8 +504,8 @@ void MainComponent::showAudioSettings()
     if (audioDialog != nullptr)
         return audioDialog->toFront (true);
 
-    auto selector = std::make_unique<juce::AudioDeviceSelectorComponent> (engine.getDeviceManager().deviceManager, 0, 2, 2, 2, false, false, true, false);
-    selector->setSize (480, 340);
+    auto selector = std::make_unique<juce::AudioDeviceSelectorComponent> (engine.getDeviceManager().deviceManager, 0, 2, 2, 2, true, false, true, false);
+    selector->setSize (480, 460);
     juce::DialogWindow::LaunchOptions options;
     options.content.setOwned (selector.release());
     options.dialogTitle = "Lydenhet";
@@ -532,6 +544,10 @@ bool MainComponent::handleKey (const juce::KeyPress& k)
     // In the middle of a drag, a key must not change what is being dragged. Only playback can be started and stopped.
     if ((session.isInGesture() || juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
          && ! isKey (k, KeyPress::spaceKey) && ! isKey (k, KeyPress::spaceKey, ctrl))
+        return true;
+
+    // While the keyboard is a piano, its letters and digits are nothing else.
+    if (typing.handleKey (k))
         return true;
 
     if (auto* panel = dock.getActivePanel(); panel != nullptr && panel->handleKey (k))
@@ -579,8 +595,11 @@ bool MainComponent::handleKey (const juce::KeyPress& k)
         }
 
     // Playback
-    if (isKey (k, KeyPress::spaceKey))                                      return session.isPlaying() ? session.stop() : session.play(), true;
-    if (isKey (k, KeyPress::spaceKey, ctrl))                                return session.togglePlay(), true;
+    if (isKey (k, KeyPress::spaceKey))                                      return session.isPlayWanted() ? recorder.stop() : recorder.play(), true;
+    if (isKey (k, KeyPress::spaceKey, ctrl))                                return recorder.togglePlay(), true;
+    if (isKey (k, 'r'))                                                     return transport.toggleRecord(), true;
+    if (isKey (k, 'm', ctrl))                                               return session.setMetronome (! session.hasMetronome()), true;
+    if (isKey (k, 't', ctrl))                                               return typing.setOn (! typing.isOn()), true;
     if (isKey (k, 'l'))                                                     return session.setSongMode (! session.isSongMode()), true;
     if (k.getTextCharacter() == '*')                                        return moveBars (1), true;       // Windows has no key codes for these two
     if (k.getTextCharacter() == '/')                                        return moveBars (-1), true;

@@ -86,6 +86,9 @@ namespace
             case Icon::eraser:    return { "M11.3 4.6 L15.9 9.2 L10.2 14.9 H7 L4.1 12 Z M7.7 8.2 L12.3 12.8 M10.2 14.9 H16", "" };
             case Icon::mute:      return { "M3.8 8 H6.3 L9.8 5 V15 L6.3 12 H3.8 Z M12.8 8 L16.4 12 M16.4 8 L12.8 12", "" };
             case Icon::slice:     return { "M4 16 L11.5 8.5 M11.5 8.5 L15.6 3.9 C17 6.4 16.3 9.2 14 11 Z", "" };
+            case Icon::record:    return { "", "M10 5 A5 5 0 1 0 10 15 A5 5 0 1 0 10 5 Z" };
+            case Icon::metronome: return { "M7.6 3.8 H12.4 L15.4 16.2 H4.6 Z M5.6 12.4 H14.4 M10 12.4 L14.6 4.6", "" };
+            case Icon::keyboard:  return { "M3.5 5.5 H16.5 V14.5 H3.5 Z M7.8 5.5 V10.5 M12.2 5.5 V10.5 M7.8 10.5 V14.5 M12.2 10.5 V14.5", "M6.8 5.5 H8.8 V10.6 H6.8 Z M11.2 5.5 H13.2 V10.6 H11.2 Z" };
             case Icon::select:    return { "M4 7 V5.2 A1.2 1.2 0 0 1 5.2 4 H7 M9 4 H11 M13 4 H14.8 A1.2 1.2 0 0 1 16 5.2 V7 M16 9 V11 M16 13 V14.8 A1.2 1.2 0 0 1 14.8 16 H13 M11 16 H9 M7 16 H5.2 A1.2 1.2 0 0 1 4 14.8 V13 M4 11 V9", "" };
         }
 
@@ -401,6 +404,14 @@ void Look::drawPopupMenuBackgroundWithOptions (juce::Graphics& g, int w, int h, 
     g.fillAll (Colour (0xff232427));
     g.setColour (Colour (0xff3a3b3f));
     g.drawRect (0, 0, w, h);
+}
+
+void Look::drawCallOutBoxBackground (juce::CallOutBox&, juce::Graphics& g, const juce::Path& path, juce::Image&)
+{
+    g.setColour (Colour (0xff232427));
+    g.fillPath (path);
+    g.setColour (Colour (0xff3a3b3f));
+    g.strokePath (path, juce::PathStrokeType (1.0f));
 }
 
 void Look::getIdealPopupMenuItemSize (const juce::String& itemText, bool isSeparator, int, int& w, int& h)

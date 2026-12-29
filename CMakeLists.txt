@@ -150,10 +150,13 @@ add_library(daw_ui STATIC
     src/ui/DockManager.cpp
     src/ui/Effects.cpp
     src/ui/Export.cpp
+    src/ui/LiveInput.cpp
     src/ui/MainComponent.cpp
     src/ui/PluginLibrary.cpp
     src/ui/PluginWindows.cpp
     src/ui/Project.cpp
+    src/ui/Recorder.cpp
+    src/ui/AudioRecorder.cpp
     src/ui/Session.cpp
     src/ui/Sounds.cpp
     src/ui/Theme.cpp

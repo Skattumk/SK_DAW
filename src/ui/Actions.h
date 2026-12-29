@@ -7,6 +7,14 @@
 namespace ui::actions
 {
     //==============================================================================
+    // Audio in the playlist
+    /** Puts a sound in the playlist, on a mixer track with this name. Returns the id of the clip, or 0 if the file cannot be read. */
+    int addAudio (Session&, const std::string& sound, const juce::String& name, double beat, int track, const juce::String& insertName = "Lyd");
+    void renameAudio (Session&, int audio, juce::Component* owner);
+
+    /** The first track in the playlist with nothing on it, or the last one. */
+    int getFreeTrack (const song::Song&);
+
     // Channels. A drum goes to the selected mixer track, and an instrument gets a track of its own.
     void addChannel (Session&, const std::string& sound, const juce::String& name);
     void addChannel (Session&, const juce::PluginDescription&);
