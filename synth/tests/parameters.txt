@@ -1,0 +1,271 @@
+volume -60 6 0 0.35 0
+tune -100 100 0 1 0
+voices 0 2 0 1 0 | Poly | Mono | Legato
+glide 0 2000 0 3 0
+unison 1 8 1 1 0
+detune 0 100 15 2 0
+spread 0 1 0.7 1 0
+phase 0 1 0 1 0 | Lik | Tilfeldig
+bend 0 24 2 1 0
+lowcut 10 1000 10 1 1
+m_bright -1 1 0 1 0
+m_weird 0 1 0 1 0
+m_fat -1 1 0 1 0
+m_tail -1 1 0 1 0
+m_room -1 1 0 1 0
+m_battery 0 1 1 1 0
+k1_type 0 1 0 1 0 | Toner | Støy
+k1_ratio 0.125 32 1 1 1
+k1_fine -100 100 0 1 0
+k1_track 0 1 1 1 0 | Av | På
+k1_out 0 1 0.8 1 0
+k1_pan -1 1 0 1 0
+k1_tilt -24 0 -6 1 0
+k1_oddeven -1 1 0 1 0
+k1_comb 0 1 0 1 0
+k1_combsize 2 24 3 2 0
+k1_formant 0 1 0 1 0
+k1_formantat 1 64 6 1 1
+k1_sharp 0 1 1 1 0
+k1_stretch 0 1 0 1 0
+k1_skew 0 1 0 1 0
+k1_a 0 10000 0 4 0
+k1_d 1 20000 600 4 0
+k1_s 0 1 1 1 0
+k1_r 1 20000 600 4 0
+k1_vel 0 1 0 1 0
+k1_p1 0 1 1 1 0
+k1_p2 0 1 1 1 0
+k1_p3 0 1 1 1 0
+k1_p4 0 1 1 1 0
+k1_p5 0 1 1 1 0
+k1_p6 0 1 1 1 0
+k1_p7 0 1 1 1 0
+k1_p8 0 1 1 1 0
+k1_p9 0 1 1 1 0
+k1_p10 0 1 1 1 0
+k1_p11 0 1 1 1 0
+k1_p12 0 1 1 1 0
+k1_p13 0 1 1 1 0
+k1_p14 0 1 1 1 0
+k1_p15 0 1 1 1 0
+k1_p16 0 1 1 1 0
+k2_type 0 1 0 1 0 | Toner | Støy
+k2_ratio 0.125 32 1 1 1
+k2_fine -100 100 0 1 0
+k2_track 0 1 1 1 0 | Av | På
+k2_out 0 1 0 1 0
+k2_pan -1 1 0 1 0
+k2_tilt -24 0 -6 1 0
+k2_oddeven -1 1 0 1 0
+k2_comb 0 1 0 1 0
+k2_combsize 2 24 3 2 0
+k2_formant 0 1 0 1 0
+k2_formantat 1 64 6 1 1
+k2_sharp 0 1 1 1 0
+k2_stretch 0 1 0 1 0
+k2_skew 0 1 0 1 0
+k2_a 0 10000 0 4 0
+k2_d 1 20000 600 4 0
+k2_s 0 1 1 1 0
+k2_r 1 20000 600 4 0
+k2_vel 0 1 0 1 0
+k2_p1 0 1 1 1 0
+k2_p2 0 1 1 1 0
+k2_p3 0 1 1 1 0
+k2_p4 0 1 1 1 0
+k2_p5 0 1 1 1 0
+k2_p6 0 1 1 1 0
+k2_p7 0 1 1 1 0
+k2_p8 0 1 1 1 0
+k2_p9 0 1 1 1 0
+k2_p10 0 1 1 1 0
+k2_p11 0 1 1 1 0
+k2_p12 0 1 1 1 0
+k2_p13 0 1 1 1 0
+k2_p14 0 1 1 1 0
+k2_p15 0 1 1 1 0
+k2_p16 0 1 1 1 0
+k3_type 0 1 0 1 0 | Toner | Støy
+k3_ratio 0.125 32 1 1 1
+k3_fine -100 100 0 1 0
+k3_track 0 1 1 1 0 | Av | På
+k3_out 0 1 0 1 0
+k3_pan -1 1 0 1 0
+k3_tilt -24 0 -6 1 0
+k3_oddeven -1 1 0 1 0
+k3_comb 0 1 0 1 0
+k3_combsize 2 24 3 2 0
+k3_formant 0 1 0 1 0
+k3_formantat 1 64 6 1 1
+k3_sharp 0 1 1 1 0
+k3_stretch 0 1 0 1 0
+k3_skew 0 1 0 1 0
+k3_a 0 10000 0 4 0
+k3_d 1 20000 600 4 0
+k3_s 0 1 1 1 0
+k3_r 1 20000 600 4 0
+k3_vel 0 1 0 1 0
+k3_p1 0 1 1 1 0
+k3_p2 0 1 1 1 0
+k3_p3 0 1 1 1 0
+k3_p4 0 1 1 1 0
+k3_p5 0 1 1 1 0
+k3_p6 0 1 1 1 0
+k3_p7 0 1 1 1 0
+k3_p8 0 1 1 1 0
+k3_p9 0 1 1 1 0
+k3_p10 0 1 1 1 0
+k3_p11 0 1 1 1 0
+k3_p12 0 1 1 1 0
+k3_p13 0 1 1 1 0
+k3_p14 0 1 1 1 0
+k3_p15 0 1 1 1 0
+k3_p16 0 1 1 1 0
+k4_type 0 1 0 1 0 | Toner | Støy
+k4_ratio 0.125 32 1 1 1
+k4_fine -100 100 0 1 0
+k4_track 0 1 1 1 0 | Av | På
+k4_out 0 1 0 1 0
+k4_pan -1 1 0 1 0
+k4_tilt -24 0 -6 1 0
+k4_oddeven -1 1 0 1 0
+k4_comb 0 1 0 1 0
+k4_combsize 2 24 3 2 0
+k4_formant 0 1 0 1 0
+k4_formantat 1 64 6 1 1
+k4_sharp 0 1 1 1 0
+k4_stretch 0 1 0 1 0
+k4_skew 0 1 0 1 0
+k4_a 0 10000 0 4 0
+k4_d 1 20000 600 4 0
+k4_s 0 1 1 1 0
+k4_r 1 20000 600 4 0
+k4_vel 0 1 0 1 0
+k4_p1 0 1 1 1 0
+k4_p2 0 1 1 1 0
+k4_p3 0 1 1 1 0
+k4_p4 0 1 1 1 0
+k4_p5 0 1 1 1 0
+k4_p6 0 1 1 1 0
+k4_p7 0 1 1 1 0
+k4_p8 0 1 1 1 0
+k4_p9 0 1 1 1 0
+k4_p10 0 1 1 1 0
+k4_p11 0 1 1 1 0
+k4_p12 0 1 1 1 0
+k4_p13 0 1 1 1 0
+k4_p14 0 1 1 1 0
+k4_p15 0 1 1 1 0
+k4_p16 0 1 1 1 0
+fm_11 0 1 0 1 0
+fm_12 0 1 0 1 0
+fm_13 0 1 0 1 0
+fm_14 0 1 0 1 0
+fm_21 0 1 0 1 0
+fm_22 0 1 0 1 0
+fm_23 0 1 0 1 0
+fm_24 0 1 0 1 0
+fm_31 0 1 0 1 0
+fm_32 0 1 0 1 0
+fm_33 0 1 0 1 0
+fm_34 0 1 0 1 0
+fm_41 0 1 0 1 0
+fm_42 0 1 0 1 0
+fm_43 0 1 0 1 0
+fm_44 0 1 0 1 0
+ring_11 0 1 0 1 0
+ring_12 0 1 0 1 0
+ring_13 0 1 0 1 0
+ring_14 0 1 0 1 0
+ring_21 0 1 0 1 0
+ring_22 0 1 0 1 0
+ring_23 0 1 0 1 0
+ring_24 0 1 0 1 0
+ring_31 0 1 0 1 0
+ring_32 0 1 0 1 0
+ring_33 0 1 0 1 0
+ring_34 0 1 0 1 0
+ring_41 0 1 0 1 0
+ring_42 0 1 0 1 0
+ring_43 0 1 0 1 0
+ring_44 0 1 0 1 0
+f_type 0 6 0 1 0 | Av | Lavpass 24 | Lavpass 12 | Båndpass | Høypass | Notch | Vokal
+f_cutoff 20 20000 20000 1 1
+f_res 0 1 0.1 1 0
+f_drive 0 1 0 1 0
+f_env -1 1 0 1 0
+f_key 0 1 0 1 0
+amp_a 0 10000 1 4 0
+amp_d 1 20000 600 4 0
+amp_s 0 1 1 1 0
+amp_r 1 20000 150 4 0
+amp_vel 0 1 0.6 1 0
+e1_a 0 10000 0 4 0
+e1_d 1 20000 500 4 0
+e1_s 0 1 0 1 0
+e1_r 1 20000 300 4 0
+e2_a 0 10000 0 4 0
+e2_d 1 20000 500 4 0
+e2_s 0 1 0 1 0
+e2_r 1 20000 300 4 0
+l1_shape 0 6 0 1 0 | Sinus | Trekant | Sag ned | Sag opp | Firkant | Trapp | Vandring
+l1_rate 0.02 40 5 1 1
+l1_sync 0 15 0 1 0 | Fri | 4 takter | 2 takter | 1 takt | 1/2 | 1/2T | 1/4. | 1/4 | 1/4T | 1/8. | 1/8 | 1/8T | 1/16. | 1/16 | 1/16T | 1/32
+l1_fade 0 5000 0 3 0
+l1_common 0 1 0 1 0 | Av | På
+l1_depth 0 1 1 1 0
+l2_shape 0 6 0 1 0 | Sinus | Trekant | Sag ned | Sag opp | Firkant | Trapp | Vandring
+l2_rate 0.02 40 5 1 1
+l2_sync 0 15 0 1 0 | Fri | 4 takter | 2 takter | 1 takt | 1/2 | 1/2T | 1/4. | 1/4 | 1/4T | 1/8. | 1/8 | 1/8T | 1/16. | 1/16 | 1/16T | 1/32
+l2_fade 0 5000 0 3 0
+l2_common 0 1 0 1 0 | Av | På
+l2_depth 0 1 1 1 0
+w1_from 0 10 0 1 0 | Ingen | Konvolutt 1 | Konvolutt 2 | Volumkonvolutt | LFO 1 | LFO 2 | Anslag | Tangent | Modhjul | Trykk | Tilfeldig
+w1_to 0 24 0 1 0 | Ingen | Tonehøyde | Tone kloss 1 | Tone kloss 2 | Tone kloss 3 | Tone kloss 4 | Nivå kloss 1 | Nivå kloss 2 | Nivå kloss 3 | Nivå kloss 4 | Skarphet | Skarphet kloss 1 | Skarphet kloss 2 | Skarphet kloss 3 | Skarphet kloss 4 | FM-mengde | Cutoff | Resonans | Volum | Panorering | Ustemt | LFO 1 fart | LFO 2 fart | LFO 1 dybde | LFO 2 dybde
+w1_amount -1 1 0 1 0
+w2_from 0 10 0 1 0 | Ingen | Konvolutt 1 | Konvolutt 2 | Volumkonvolutt | LFO 1 | LFO 2 | Anslag | Tangent | Modhjul | Trykk | Tilfeldig
+w2_to 0 24 0 1 0 | Ingen | Tonehøyde | Tone kloss 1 | Tone kloss 2 | Tone kloss 3 | Tone kloss 4 | Nivå kloss 1 | Nivå kloss 2 | Nivå kloss 3 | Nivå kloss 4 | Skarphet | Skarphet kloss 1 | Skarphet kloss 2 | Skarphet kloss 3 | Skarphet kloss 4 | FM-mengde | Cutoff | Resonans | Volum | Panorering | Ustemt | LFO 1 fart | LFO 2 fart | LFO 1 dybde | LFO 2 dybde
+w2_amount -1 1 0 1 0
+w3_from 0 10 0 1 0 | Ingen | Konvolutt 1 | Konvolutt 2 | Volumkonvolutt | LFO 1 | LFO 2 | Anslag | Tangent | Modhjul | Trykk | Tilfeldig
+w3_to 0 24 0 1 0 | Ingen | Tonehøyde | Tone kloss 1 | Tone kloss 2 | Tone kloss 3 | Tone kloss 4 | Nivå kloss 1 | Nivå kloss 2 | Nivå kloss 3 | Nivå kloss 4 | Skarphet | Skarphet kloss 1 | Skarphet kloss 2 | Skarphet kloss 3 | Skarphet kloss 4 | FM-mengde | Cutoff | Resonans | Volum | Panorering | Ustemt | LFO 1 fart | LFO 2 fart | LFO 1 dybde | LFO 2 dybde
+w3_amount -1 1 0 1 0
+w4_from 0 10 0 1 0 | Ingen | Konvolutt 1 | Konvolutt 2 | Volumkonvolutt | LFO 1 | LFO 2 | Anslag | Tangent | Modhjul | Trykk | Tilfeldig
+w4_to 0 24 0 1 0 | Ingen | Tonehøyde | Tone kloss 1 | Tone kloss 2 | Tone kloss 3 | Tone kloss 4 | Nivå kloss 1 | Nivå kloss 2 | Nivå kloss 3 | Nivå kloss 4 | Skarphet | Skarphet kloss 1 | Skarphet kloss 2 | Skarphet kloss 3 | Skarphet kloss 4 | FM-mengde | Cutoff | Resonans | Volum | Panorering | Ustemt | LFO 1 fart | LFO 2 fart | LFO 1 dybde | LFO 2 dybde
+w4_amount -1 1 0 1 0
+w5_from 0 10 0 1 0 | Ingen | Konvolutt 1 | Konvolutt 2 | Volumkonvolutt | LFO 1 | LFO 2 | Anslag | Tangent | Modhjul | Trykk | Tilfeldig
+w5_to 0 24 0 1 0 | Ingen | Tonehøyde | Tone kloss 1 | Tone kloss 2 | Tone kloss 3 | Tone kloss 4 | Nivå kloss 1 | Nivå kloss 2 | Nivå kloss 3 | Nivå kloss 4 | Skarphet | Skarphet kloss 1 | Skarphet kloss 2 | Skarphet kloss 3 | Skarphet kloss 4 | FM-mengde | Cutoff | Resonans | Volum | Panorering | Ustemt | LFO 1 fart | LFO 2 fart | LFO 1 dybde | LFO 2 dybde
+w5_amount -1 1 0 1 0
+w6_from 0 10 0 1 0 | Ingen | Konvolutt 1 | Konvolutt 2 | Volumkonvolutt | LFO 1 | LFO 2 | Anslag | Tangent | Modhjul | Trykk | Tilfeldig
+w6_to 0 24 0 1 0 | Ingen | Tonehøyde | Tone kloss 1 | Tone kloss 2 | Tone kloss 3 | Tone kloss 4 | Nivå kloss 1 | Nivå kloss 2 | Nivå kloss 3 | Nivå kloss 4 | Skarphet | Skarphet kloss 1 | Skarphet kloss 2 | Skarphet kloss 3 | Skarphet kloss 4 | FM-mengde | Cutoff | Resonans | Volum | Panorering | Ustemt | LFO 1 fart | LFO 2 fart | LFO 1 dybde | LFO 2 dybde
+w6_amount -1 1 0 1 0
+w7_from 0 10 0 1 0 | Ingen | Konvolutt 1 | Konvolutt 2 | Volumkonvolutt | LFO 1 | LFO 2 | Anslag | Tangent | Modhjul | Trykk | Tilfeldig
+w7_to 0 24 0 1 0 | Ingen | Tonehøyde | Tone kloss 1 | Tone kloss 2 | Tone kloss 3 | Tone kloss 4 | Nivå kloss 1 | Nivå kloss 2 | Nivå kloss 3 | Nivå kloss 4 | Skarphet | Skarphet kloss 1 | Skarphet kloss 2 | Skarphet kloss 3 | Skarphet kloss 4 | FM-mengde | Cutoff | Resonans | Volum | Panorering | Ustemt | LFO 1 fart | LFO 2 fart | LFO 1 dybde | LFO 2 dybde
+w7_amount -1 1 0 1 0
+w8_from 0 10 0 1 0 | Ingen | Konvolutt 1 | Konvolutt 2 | Volumkonvolutt | LFO 1 | LFO 2 | Anslag | Tangent | Modhjul | Trykk | Tilfeldig
+w8_to 0 24 0 1 0 | Ingen | Tonehøyde | Tone kloss 1 | Tone kloss 2 | Tone kloss 3 | Tone kloss 4 | Nivå kloss 1 | Nivå kloss 2 | Nivå kloss 3 | Nivå kloss 4 | Skarphet | Skarphet kloss 1 | Skarphet kloss 2 | Skarphet kloss 3 | Skarphet kloss 4 | FM-mengde | Cutoff | Resonans | Volum | Panorering | Ustemt | LFO 1 fart | LFO 2 fart | LFO 1 dybde | LFO 2 dybde
+w8_amount -1 1 0 1 0
+w9_from 0 10 0 1 0 | Ingen | Konvolutt 1 | Konvolutt 2 | Volumkonvolutt | LFO 1 | LFO 2 | Anslag | Tangent | Modhjul | Trykk | Tilfeldig
+w9_to 0 24 0 1 0 | Ingen | Tonehøyde | Tone kloss 1 | Tone kloss 2 | Tone kloss 3 | Tone kloss 4 | Nivå kloss 1 | Nivå kloss 2 | Nivå kloss 3 | Nivå kloss 4 | Skarphet | Skarphet kloss 1 | Skarphet kloss 2 | Skarphet kloss 3 | Skarphet kloss 4 | FM-mengde | Cutoff | Resonans | Volum | Panorering | Ustemt | LFO 1 fart | LFO 2 fart | LFO 1 dybde | LFO 2 dybde
+w9_amount -1 1 0 1 0
+w10_from 0 10 0 1 0 | Ingen | Konvolutt 1 | Konvolutt 2 | Volumkonvolutt | LFO 1 | LFO 2 | Anslag | Tangent | Modhjul | Trykk | Tilfeldig
+w10_to 0 24 0 1 0 | Ingen | Tonehøyde | Tone kloss 1 | Tone kloss 2 | Tone kloss 3 | Tone kloss 4 | Nivå kloss 1 | Nivå kloss 2 | Nivå kloss 3 | Nivå kloss 4 | Skarphet | Skarphet kloss 1 | Skarphet kloss 2 | Skarphet kloss 3 | Skarphet kloss 4 | FM-mengde | Cutoff | Resonans | Volum | Panorering | Ustemt | LFO 1 fart | LFO 2 fart | LFO 1 dybde | LFO 2 dybde
+w10_amount -1 1 0 1 0
+w11_from 0 10 0 1 0 | Ingen | Konvolutt 1 | Konvolutt 2 | Volumkonvolutt | LFO 1 | LFO 2 | Anslag | Tangent | Modhjul | Trykk | Tilfeldig
+w11_to 0 24 0 1 0 | Ingen | Tonehøyde | Tone kloss 1 | Tone kloss 2 | Tone kloss 3 | Tone kloss 4 | Nivå kloss 1 | Nivå kloss 2 | Nivå kloss 3 | Nivå kloss 4 | Skarphet | Skarphet kloss 1 | Skarphet kloss 2 | Skarphet kloss 3 | Skarphet kloss 4 | FM-mengde | Cutoff | Resonans | Volum | Panorering | Ustemt | LFO 1 fart | LFO 2 fart | LFO 1 dybde | LFO 2 dybde
+w11_amount -1 1 0 1 0
+w12_from 0 10 0 1 0 | Ingen | Konvolutt 1 | Konvolutt 2 | Volumkonvolutt | LFO 1 | LFO 2 | Anslag | Tangent | Modhjul | Trykk | Tilfeldig
+w12_to 0 24 0 1 0 | Ingen | Tonehøyde | Tone kloss 1 | Tone kloss 2 | Tone kloss 3 | Tone kloss 4 | Nivå kloss 1 | Nivå kloss 2 | Nivå kloss 3 | Nivå kloss 4 | Skarphet | Skarphet kloss 1 | Skarphet kloss 2 | Skarphet kloss 3 | Skarphet kloss 4 | FM-mengde | Cutoff | Resonans | Volum | Panorering | Ustemt | LFO 1 fart | LFO 2 fart | LFO 1 dybde | LFO 2 dybde
+w12_amount -1 1 0 1 0
+x_drive 0 1 0 1 0
+x_drivetype 0 2 0 1 0 | Myk | Hard | Brett
+x_chorus 0 1 0 1 0
+x_chorusrate 0.05 8 0.6 1 1
+x_delay 0 1 0 1 0
+x_delaysync 0 15 9 1 0 | Fri | 4 takter | 2 takter | 1 takt | 1/2 | 1/2T | 1/4. | 1/4 | 1/4T | 1/8. | 1/8 | 1/8T | 1/16. | 1/16 | 1/16T | 1/32
+x_delaytime 10 2000 350 2 0
+x_delayfb 0 0.95 0.4 1 0
+x_delaytone 0 1 0.6 1 0
+x_reverb 0 1 0 1 0
+x_reverbsize 0 1 0.5 1 0
+x_reverbtone 0 1 0.5 1 0

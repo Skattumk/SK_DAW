@@ -1,2 +1,4 @@
 * text=auto
 patches/*.patch -text
+synth/presets/*.txt text eol=lf
+synth/tests/*.txt text eol=lf

@@ -27,3 +27,17 @@ jobs:
           name: SK_DAW-windows
           path: build/SkDaw_artefacts/Release/SK_DAW.exe
           if-no-files-found: error
+
+  # SURR as a plugin of its own, for other programs too
+  synth:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S synth -B synth-build -A x64
+      - run: cmake --build synth-build --config Release --parallel
+      - run: ctest --test-dir synth-build -C Release --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SURR-windows-vst3
+          path: synth-build/SurrPlugin_artefacts/Release/VST3
+          if-no-files-found: error
