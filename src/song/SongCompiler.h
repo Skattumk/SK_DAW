@@ -3,6 +3,7 @@
 
 #include "Song.h"
 #include "SongFile.h"
+#include "WheelPlayer.h"
 #include <functional>
 #include <map>
 #include <optional>
@@ -46,7 +47,7 @@ struct SongEngineBehaviour : te::EngineBehaviour
 
     Channel -> audio track with an instrument, routed to its insert's track.
     Volume, pan and mute -> the track's own volume plugin and mute. Solo becomes mute on the others.
-    Pattern placement x channel -> one MIDI clip.
+    Pattern placement x channel -> one MIDI clip. The wheels of all of them -> the channel's WheelPlayer.
     Audio placement -> one audio clip on the track of its insert, before the effects.
     Automation placements with the same target -> the curve of one parameter.
     Effects -> plugins on the insert's track, before its fader. A VST3 instrument replaces the channel's sound.
@@ -99,6 +100,9 @@ public:
     /** True if a knob with automation was turned in the window of a VST3. It counts before the first clip, after the next sync(). */
     bool hasUserTurnedKnob() const;
 
+    /** From 0 to 1, where automation has a knob at this beat of the song from the last sync(). Nothing if it does not turn it. */
+    std::optional<double> getAutomatedValue (const song::Song&, const song::Target&, double beat) const;
+
     /** The running plugin with this id, or nullptr if it could not be made. */
     te::Plugin* getPlugin (int id) const;
 
@@ -128,6 +132,10 @@ private:
         te::Plugin::Ptr owner;                              ///< first, because it has to live longer than the parameter in `knob`
         PluginFactory::Knob knob;
         std::vector<std::pair<double, float>> points;       ///< seconds and the value of the parameter
+
+        /** Where one clip decides, in beats. In order. */
+        struct Piece { int item = 0; double toSong = 0.0, from = 0.0, to = 0.0; };
+        std::vector<Piece> pieces;
     };
 
     /** The strip settings a track has now. New tracks start with these values. */
@@ -145,6 +153,7 @@ private:
     void removeOldInstruments (const song::Song&);
     void addInstrument (const song::Song&, size_t channel);
     void syncPatternClips (const song::Song&);
+    void syncWheels (const song::Song&);
     void syncAudioClips (const song::Song&);
     void syncAutomation (const song::Song&);
     void syncChain (te::PluginList&, const std::vector<song::Plugin>&);
@@ -163,6 +172,7 @@ private:
     std::vector<te::AudioTrack*> insertTracks, channelTracks;
     std::vector<Strip> insertStrips, channelStrips;
     std::optional<double> masterDb;         ///< empty until the first sync, because the engine has a default of its own
+    std::vector<te::Plugin::Ptr> wheelPlayers;              ///< a WheelPlayer for each channel
     std::vector<te::Plugin::Ptr> instruments;
     std::vector<std::string> sounds;
     std::map<std::pair<int, int>, CompiledClip> clips;   // key: placement id, channel

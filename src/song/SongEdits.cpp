@@ -31,6 +31,13 @@ namespace
                     moved[to] = std::move (notes);
 
             p.notesByChannel = std::move (moved);
+            decltype (p.wheels) movedWheels;
+
+            for (auto& [key, moves] : p.wheels)
+                if (const int to = newIndex (key.first); to >= 0)
+                    movedWheels[{ to, key.second }] = std::move (moves);
+
+            p.wheels = std::move (movedWheels);
         }
 
         for (auto& a : s.automation)
@@ -221,6 +228,10 @@ void growToFit (Pattern& p)
         for (auto& n : notes)
             if (const auto end = n.startBeat + n.lengthBeats; end > p.lengthBeats + tiny)
                 p.lengthBeats = std::min (maxPatternBeats, std::ceil (end / beatsPerBar - tiny) * beatsPerBar);
+
+    for (auto& [key, moves] : p.wheels)
+        if (! moves.empty() && moves.back().beat > p.lengthBeats + tiny)
+            p.lengthBeats = std::min (maxPatternBeats, std::ceil (moves.back().beat / beatsPerBar - tiny) * beatsPerBar);
 }
 
 void setLength (Pattern& p, double beats)
@@ -234,11 +245,97 @@ void setLength (Pattern& p, double beats)
         for (auto& n : notes)
             n.lengthBeats = std::min (n.lengthBeats, p.lengthBeats - n.startBeat);
     }
+
+    for (auto& [key, moves] : p.wheels)
+        std::erase_if (moves, [&] (auto& m) { return m.beat > p.lengthBeats - tiny; });
+
+    std::erase_if (p.wheels, [] (auto& entry) { return entry.second.empty(); });
 }
 
 bool isEmpty (const Pattern& p)
 {
-    return std::all_of (p.notesByChannel.begin(), p.notesByChannel.end(), [] (auto& entry) { return entry.second.empty(); });
+    const auto isEmptyRow = [] (auto& entry) { return entry.second.empty(); };
+    return std::all_of (p.notesByChannel.begin(), p.notesByChannel.end(), isEmptyRow) && std::all_of (p.wheels.begin(), p.wheels.end(), isEmptyRow);
+}
+
+//==============================================================================
+double getWheel (const std::vector<WheelMove>& moves, double beat)
+{
+    const auto next = std::upper_bound (moves.begin(), moves.end(), beat, [] (double b, auto& m) { return b < m.beat; });
+    return next != moves.begin() ? std::prev (next)->value : 0.0;
+}
+
+double getWheel (const Pattern& p, int channel, Wheel wheel, double beat)
+{
+    const auto it = p.wheels.find ({ channel, wheel });
+    return it != p.wheels.end() ? getWheel (it->second, beat) : 0.0;
+}
+
+namespace
+{
+    double limitWheel (Wheel wheel, double value)      { return std::clamp (value, wheel == Wheel::bend ? -1.0 : 0.0, 1.0); }
+
+    /** Takes out moves that go nowhere, and the whole list if nothing is left. */
+    void tidyWheel (Pattern& p, const Pattern::WheelKey& key)
+    {
+        const auto it = p.wheels.find (key);
+
+        if (it == p.wheels.end())
+            return;
+
+        auto last = 0.0;
+        std::erase_if (it->second, [&last] (auto& m) { return std::exchange (last, m.value) == m.value; });
+
+        if (it->second.empty())
+            p.wheels.erase (it);
+    }
+}
+
+void drawWheel (Pattern& p, int channel, Wheel wheel, WheelMove from, WheelMove to)
+{
+    const auto newest = to;
+
+    if (from.beat > to.beat)
+        std::swap (from, to);
+
+    const auto first = (long long) std::floor (std::clamp (from.beat, 0.0, p.lengthBeats) / wheelStep + tiny);
+    const auto last = std::max (first, std::min ((long long) std::floor (std::max (0.0, to.beat) / wheelStep + tiny), (long long) std::ceil (p.lengthBeats / wheelStep - tiny) - 1));
+
+    if (first * wheelStep > p.lengthBeats - tiny)
+        return;
+
+    auto& moves = p.wheels[{ channel, wheel }];
+    const auto start = first * wheelStep, end = (last + 1) * wheelStep;
+    const auto after = getWheel (moves, end);
+    std::vector<WheelMove> drawn;
+
+    for (auto i = first; i <= last; ++i)
+    {
+        const auto t = to.beat > from.beat ? std::clamp ((i * wheelStep - from.beat) / (to.beat - from.beat), 0.0, 1.0) : 1.0;
+        drawn.push_back ({ i * wheelStep, limitWheel (wheel, from.value + (to.value - from.value) * t) });
+    }
+
+    // Where the mouse is now, the step has just that value.
+    const auto now = std::clamp ((long long) std::floor (std::max (0.0, newest.beat) / wheelStep + tiny), first, last);
+    drawn[(size_t) (now - first)].value = limitWheel (wheel, newest.value);
+
+    // Only what was drawn over is changed.
+    if (end < p.lengthBeats - tiny)
+        drawn.push_back ({ end, after });
+
+    std::erase_if (moves, [&] (auto& m) { return m.beat > start - tiny && m.beat < end + tiny; });
+    moves.insert (std::lower_bound (moves.begin(), moves.end(), start, [] (auto& m, double b) { return m.beat < b; }), drawn.begin(), drawn.end());
+    tidyWheel (p, { channel, wheel });
+}
+
+void recordWheel (Pattern& p, int channel, Wheel wheel, WheelMove move, std::optional<double> since)
+{
+    auto& moves = p.wheels[{ channel, wheel }];
+    move.value = limitWheel (wheel, move.value);
+
+    // What was there while the wheel was turned is replaced.
+    std::erase_if (moves, [&] (auto& m) { return std::abs (m.beat - move.beat) < tiny || (since && m.beat > *since + tiny && m.beat < move.beat); });
+    moves.insert (std::upper_bound (moves.begin(), moves.end(), move.beat, [] (double b, auto& m) { return b < m.beat; }), move);
 }
 
 int findEmptyPattern (Song& s, int from)
@@ -369,6 +466,14 @@ int cloneChannel (Song& s, int channel, int pluginId)
             const auto notes = it->second;
             p.notesByChannel[channel + 1] = notes;
         }
+
+    for (auto& p : s.patterns)
+        for (auto wheel : { Wheel::bend, Wheel::modulation })
+            if (const auto it = p.wheels.find ({ channel, wheel }); it != p.wheels.end())
+            {
+                const auto moves = it->second;
+                p.wheels[{ channel + 1, wheel }] = moves;
+            }
 
     return channel + 1;
 }
@@ -594,7 +699,10 @@ Ids pasteClips (Song& s, Clipboard clipboard)
 
     // A pattern can have notes for channels that are gone.
     for (auto& p : clipboard.patterns)
+    {
         std::erase_if (p.notesByChannel, [&] (auto& entry) { return entry.first >= (int) s.channels.size(); });
+        std::erase_if (p.wheels, [&] (auto& entry) { return entry.first.first >= (int) s.channels.size(); });
+    }
 
     for (auto& a : clipboard.audio)
         a.insert = a.insert < (int) s.inserts.size() ? a.insert : 0;

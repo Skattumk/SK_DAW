@@ -60,6 +60,7 @@ TransportBar::TransportBar (Session& s, Recorder& r, TypingKeyboard& t) : sessio
     addAndMakeVisible (master);
     master.setNormalisableRange (knobVolumeRange());
     master.setDoubleClickReturnValue (true, 0.0);
+    master.target = song::Target { song::Target::Kind::masterVolume, 0, {} };
     master.textFromValueFunction = [] (double v) { return theme::describeDb (v) + " dB"; };
     master.onValueChange = [this] { session.change ([v = master.getValue()] (song::Song& s) { s.masterDb = v; }); };
     songChanged();

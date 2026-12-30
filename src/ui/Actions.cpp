@@ -584,6 +584,21 @@ void renameChannel (Session& session, int channel, juce::Component* owner)
 
 namespace ui
 {
+double toKnobValue (const Session& session, const song::Target& t, double value)
+{
+    using Kind = song::Target::Kind;
+
+    if (t.kind == Kind::insertPan || t.kind == Kind::channelPan)
+        return value * 2.0 - 1.0;
+
+    if (t.kind != Kind::plugin)
+        return song::fromFader (value);
+
+    const auto* p = song::findPlugin (session.getSong(), t.index);
+    const auto* control = p != nullptr ? effects::findControl (*p, t.parameter) : nullptr;
+    return control != nullptr ? effects::getRange (*control).convertFrom0to1 (value) : value;
+}
+
 void showKnobMenu (Knob& knob, Session& session)
 {
     juce::PopupMenu menu;

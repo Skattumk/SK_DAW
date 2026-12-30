@@ -33,8 +33,11 @@ namespace
                        private juce::ScrollBar::Listener
     {
     public:
-        explicit NotesPanel (Session& s) : session (s)
+        NotesPanel (Session& s, std::function<void (juce::PopupMenu)> show) : session (s), showMenu (std::move (show))
         {
+            if (showMenu == nullptr)
+                showMenu = [this] (juce::PopupMenu menu) { menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this)); };
+
             for (auto* bar : { &vertical, &horizontal })
             {
                 addAndMakeVisible (bar);
@@ -158,7 +161,7 @@ namespace
                 drawPiano (g);
             }
 
-            drawVelocities (g);
+            drawLane (g);
 
             g.setColour (theme::ruler);
             g.fillRect (0, 0, getWidth(), rulerHeight - 1);
@@ -180,11 +183,14 @@ namespace
 
         void mouseMove (const juce::MouseEvent& e) override
         {
+            setLaneHover (e.getPosition());
             const auto i = findNote (e.getPosition());
             setMouseCursor (i < 0 || tools.get() == Tool::remove || tools.get() == Tool::mute ? juce::MouseCursor::NormalCursor
                                   : tools.get() == Tool::slice ? juce::MouseCursor::IBeamCursor
                                   : isOnEnd (i, e.x) ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::DraggingHandCursor);
         }
+
+        void mouseExit (const juce::MouseEvent&) override       { setLaneHover ({ -1, -1 }); }
 
         void mouseDown (const juce::MouseEvent& e) override
         {
@@ -199,11 +205,15 @@ namespace
                 return;
             }
 
-            if (getVelocityLane().contains (e.getPosition()) && e.x >= keysWidth)
+            if (getLane().contains (e.getPosition()))
             {
-                action = Action::velocity;
+                if (e.x < keysWidth)
+                    return showMenu (createLaneMenu());
+
+                action = wheel ? Action::wheel : Action::velocity;
+                isResting = e.mods.isPopupMenu();
                 session.beginGesture();
-                return dragVelocity (e.getPosition(), e.getPosition());
+                return wheel ? dragWheel (e.getPosition(), e.getPosition()) : dragVelocity (e.getPosition(), e.getPosition());
             }
 
             if (e.x < keysWidth && getGrid().withLeft (0).contains (e.getPosition()))
@@ -303,6 +313,7 @@ namespace
                 case Action::erase:     return eraseAt (e.getPosition());
                 case Action::mute:      return muteAt (e.getPosition());
                 case Action::velocity:  return dragVelocity (lastMouse, e.getPosition());
+                case Action::wheel:     return dragWheel (lastMouse, e.getPosition());
 
                 case Action::pan:
                     fit = fit && e.getDistanceFromDragStartX() == 0;
@@ -469,7 +480,7 @@ namespace
         }
 
     private:
-        enum class Action { none, move, resize, erase, play, select, mute, velocity, paint, pan, done };
+        enum class Action { none, move, resize, erase, play, select, mute, velocity, wheel, paint, pan, done };
 
         /** Sounds a key until the next one, or until -1. */
         void press (int pitch, int velocity = 100)
@@ -587,17 +598,17 @@ namespace
             g.fillRect (keysWidth - 1, rulerHeight, 1, getHeight());
         }
 
-        int getVelocityHeight() const               { return getHeight() > 260 ? 64 : 0; }
+        int getLaneHeight() const               { return getHeight() > 260 ? 64 : 0; }
 
         juce::Rectangle<int> getGrid() const
         {
-            return getLocalBounds().withTrimmedLeft (keysWidth).withTrimmedRight (barSize).withTrimmedTop (rulerHeight).withTrimmedBottom (barSize + getVelocityHeight());
+            return getLocalBounds().withTrimmedLeft (keysWidth).withTrimmedRight (barSize).withTrimmedTop (rulerHeight).withTrimmedBottom (barSize + getLaneHeight());
         }
 
-        juce::Rectangle<int> getVelocityLane() const
+        juce::Rectangle<int> getLane() const
         {
             const auto grid = getGrid();
-            return { 0, grid.getBottom(), grid.getRight(), getVelocityHeight() };
+            return { 0, grid.getBottom(), grid.getRight(), getLaneHeight() };
         }
         const song::Pattern& getPattern() const     { return session.getSong().patterns[(size_t) session.getPattern()]; }
 
@@ -728,7 +739,7 @@ namespace
         void dragVelocity (juce::Point<int> from, juce::Point<int> to)
         {
             lastMouse = to;
-            const auto lane = getVelocityLane().reduced (0, 6);
+            const auto lane = getLane().reduced (0, 6);
             const auto left = juce::jmin (from.x, to.x) - 4, right = juce::jmax (from.x, to.x) + 4;
 
             change ([&, this] (auto& notes)
@@ -749,9 +760,125 @@ namespace
             });
         }
 
-        void drawVelocities (juce::Graphics& g)
+        //==============================================================================
+        const std::vector<song::WheelMove>& getMoves (song::Wheel w) const
         {
-            const auto lane = getVelocityLane();
+            static const std::vector<song::WheelMove> none;
+            const auto it = getPattern().wheels.find ({ session.getChannel(), w });
+            return it != getPattern().wheels.end() ? it->second : none;
+        }
+
+        static juce::String getName (song::Wheel w)     { return w == song::Wheel::bend ? "Pitch bend" : "Mod-hjul"; }
+
+        /** The middle of the lane is at rest for the bend, and the bottom for the modulation. */
+        float wheelToY (double value) const
+        {
+            const auto lane = getLane().reduced (0, 6).toFloat();
+            return *wheel == song::Wheel::bend ? lane.getCentreY() - (float) value * lane.getHeight() / 2.0f : lane.getBottom() - (float) value * lane.getHeight();
+        }
+
+        double yToWheel (int y) const
+        {
+            const auto lane = getLane().reduced (0, 6).toFloat();
+            const auto low = *wheel == song::Wheel::bend ? -1.0 : 0.0;
+            const auto value = low + (1.0 - low) * (lane.getBottom() - (float) y) / lane.getHeight();
+
+            // Rest is easy to hit.
+            return std::abs ((float) y - wheelToY (0.0)) < 3.0f ? 0.0 : juce::jlimit (low, 1.0, value);
+        }
+
+        /** The left button draws, and the right one puts the wheel at rest. */
+        void dragWheel (juce::Point<int> from, juce::Point<int> to)
+        {
+            lastMouse = to;
+            const auto toMove = [this] (juce::Point<int> p) { return song::WheelMove { xToBeat (p.x), isResting ? 0.0 : yToWheel (p.y) }; };
+
+            // Outside the pattern there is nothing to draw on, and it should not get longer from this.
+            if (juce::jmin (xToBeat (from.x), xToBeat (to.x)) < getPattern().lengthBeats)
+            {
+                const juce::ScopedValueSetter<bool> own (ownChange, true);
+                session.change ([&, this] (song::Song& s) { song::drawWheel (s.patterns[(size_t) session.getPattern()], session.getChannel(), *wheel, toMove (from), toMove (to)); });
+            }
+
+            setLaneHover (to);
+        }
+
+        juce::PopupMenu createLaneMenu()
+        {
+            juce::PopupMenu menu;
+            const auto choose = [this] (std::optional<song::Wheel> w) { return [safe = SafePointer<NotesPanel> (this), w] { if (safe != nullptr) { safe->wheel = w; safe->repaint(); } }; };
+            menu.addItem ("Velocity", true, ! wheel, choose ({}));
+
+            for (auto w : { song::Wheel::bend, song::Wheel::modulation })
+                menu.addItem (getName (w) + (getMoves (w).empty() ? "" : theme::utf8 (" •")), true, wheel == w, choose (w));
+
+            menu.addSeparator();
+
+            for (auto w : { song::Wheel::bend, song::Wheel::modulation })
+                menu.addItem ("Fjern " + getName (w).toLowerCase(), ! getMoves (w).empty(), false, [safe = SafePointer<NotesPanel> (this), w]
+                {
+                    if (safe != nullptr)
+                        safe->session.change ([&] (song::Song& s) { s.patterns[(size_t) safe->session.getPattern()].wheels.erase ({ safe->session.getChannel(), w }); });
+                });
+
+            return menu;
+        }
+
+        /** What the wheel is at the mouse, under the name of the lane. */
+        void setLaneHover (juce::Point<int> at)
+        {
+            const auto lane = getLane();
+            juce::String text;
+
+            if (wheel && at.x >= keysWidth && lane.contains (at))
+            {
+                const auto value = song::getWheel (getMoves (*wheel), xToBeat (at.x));
+                text = juce::String (juce::roundToInt (value * 100.0)).replace ("-", theme::utf8 ("−")) + " %";
+            }
+
+            if (std::exchange (hoverText, text) != text)
+                repaint (lane.withWidth (keysWidth));
+        }
+
+        void drawWheelCurve (juce::Graphics& g, juce::Rectangle<int> lane)
+        {
+            const auto& moves = getMoves (*wheel);
+            const auto& tone = theme::tone (getPattern().colour);
+            const auto rest = wheelToY (0.0), end = (float) beatToX (getPattern().lengthBeats);
+            g.setColour (juce::Colours::white.withAlpha (0.14f));
+            g.fillRect ((float) lane.getX(), std::floor (rest), (float) lane.getWidth(), 1.0f);
+
+            // Only what is in view, from the move before it
+            const auto left = xToBeat (lane.getX()), right = xToBeat (lane.getRight());
+            auto it = std::upper_bound (moves.begin(), moves.end(), left, [] (double b, auto& m) { return b < m.beat; });
+            juce::Path line;
+            auto y = wheelToY (it != moves.begin() ? std::prev (it)->value : 0.0);
+            line.startNewSubPath ((float) beatToX (left), y);
+
+            for (; it != moves.end() && it->beat <= right; ++it)
+            {
+                const auto x = juce::jmin (end, (float) beatToX (it->beat));
+                line.lineTo (x, y);
+                y = wheelToY (it->value);
+                line.lineTo (x, y);
+            }
+
+            const auto last = juce::jmin (end, (float) beatToX (right));
+            line.lineTo (last, y);
+
+            auto filled = line;
+            filled.lineTo (last, rest);
+            filled.lineTo ((float) beatToX (left), rest);
+            filled.closeSubPath();
+            g.setColour (tone.noteHigh.withAlpha (0.28f));
+            g.fillPath (filled);
+            g.setColour (tone.noteHigh);
+            g.strokePath (line, juce::PathStrokeType (1.5f));
+        }
+
+        void drawLane (juce::Graphics& g)
+        {
+            const auto lane = getLane();
 
             if (lane.isEmpty())
                 return;
@@ -762,11 +889,30 @@ namespace
             g.fillRect (lane);
             g.setColour (theme::satinBottom);
             g.fillRect (lane.withWidth (keysWidth));
-            g.setColour (theme::textDim);
+            auto label = lane.withWidth (keysWidth - 4).withTrimmedLeft (6);
+            g.setColour (theme::textSoft);
             g.setFont (theme::font (12.0f));
-            g.drawText ("Velocity", lane.withWidth (keysWidth - 8), juce::Justification::centredRight, false);
+            g.drawText (wheel ? getName (*wheel) : "Velocity", label.withHeight (24), juce::Justification::centredLeft, false);
+            theme::drawIcon (g, theme::Icon::down, label.withHeight (24).removeFromRight (10).toFloat(), theme::textDim);
+            g.setColour (theme::textDim);
+            g.drawText (hoverText, label.withTrimmedTop (22).withHeight (18), juce::Justification::centredLeft, false);
+
+            // Another lane has something too.
+            if (const auto isThere = [this] (song::Wheel w) { return wheel != w && ! getMoves (w).empty(); }; isThere (song::Wheel::bend) || isThere (song::Wheel::modulation))
+            {
+                g.setColour (theme::accent());
+                g.fillEllipse (juce::Rectangle<int> (label.getX(), lane.getBottom() - 14, 5, 5).toFloat());
+            }
+
             g.reduceClipRegion (lane.withLeft (keysWidth));
             drawGridLines (g, lane.withLeft (keysWidth));
+
+            if (wheel)
+            {
+                drawWheelCurve (g, lane.withLeft (keysWidth));
+                g.setColour (theme::wellEdge);
+                return g.fillRect (lane.withHeight (1));
+            }
 
             const auto area = lane.reduced (0, 6);
             const auto& tone = theme::tone (getPattern().colour);
@@ -941,6 +1087,7 @@ namespace
         };
 
         Session& session;
+        std::function<void (juce::PopupMenu)> showMenu;
         juce::ScrollBar vertical { true }, horizontal { false };
         KeyButton channel { juce::String(), KeyButton::Style::flat };
         ToolButtons tools { Tool::draw, Tool::paint, Tool::remove, Tool::mute, Tool::slice, Tool::select };
@@ -951,7 +1098,9 @@ namespace
         std::bitset<128> sounding;
         double scroll = 0.0, scrollX = 0.0, beatWidth = 80.0, grab = 0.0, lastLength = 1.0, lengthBefore = 4.0;
         int lastVelocity = 100;
-        bool fit = true, muteTo = true, ownChange = false;
+        std::optional<song::Wheel> wheel;               ///< what the lane under the notes shows. Empty: the velocities.
+        juce::String hoverText;
+        bool fit = true, muteTo = true, ownChange = false, isResting = false;
         Marquee marquee;
         song::Indices selected, selectedBefore, moving;
         std::vector<song::Note> original, clipboard, knownNotes;
@@ -962,5 +1111,5 @@ namespace
     };
 }
 
-std::unique_ptr<Panel> createNotesPanel (Session& s)    { return std::make_unique<NotesPanel> (s); }
+std::unique_ptr<Panel> createNotesPanel (Session& s, std::function<void (juce::PopupMenu)> showMenu)     { return std::make_unique<NotesPanel> (s, std::move (showMenu)); }
 }

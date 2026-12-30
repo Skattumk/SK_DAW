@@ -8,8 +8,8 @@ En gratis, open source DAW for Windows, bygget rundt patterns. Den er i en tidli
 - **Kanaler:** Steps, velocity, volum, pan, demp, solo og valg av mixer-spor. Legg til innebygde lyder, egne lydfiler eller VST3-instrumenter. Et instrument får sitt eget mixer-spor.
 - **Noter:** Tegn, mal, del, lim, demp, kopier og flytt noter. Klikk på pianoet for å høre en tone.
 - **Playlist:** Plasser patterns på spor, og dra inn lydfiler fra biblioteket eller Utforsker. Klipp kan forkortes i kantene, deles, kopieres og dempes. Dobbeltklikk på et klipp for å redigere det, og på et spornavn for å endre det.
-- **Spill og ta opp noter:** Bruk et MIDI-keyboard, eller PC-tastaturet med **Ctrl+T**. I pattern-modus legger hver runde til mer. Pedalen gjør tonene lengre, men pitch bend og modulasjon blir ikke tatt opp.
-- **Automation:** Høyreklikk på en knott eller fader og velg **Lag automation-klipp**. Klippet legges i playlisten, og kurven redigeres i et eget vindu. Høyreklikk på et punkt for å holde verdien til neste punkt, som en trapp. Ligger to klipp for samme knott oppå hverandre, gjelder det som startet sist. For VST3-plugins ligger valget i menyen til pluginen, med knotten du rørte sist øverst.
+- **Spill og ta opp noter:** Bruk et MIDI-keyboard, eller PC-tastaturet med **Ctrl+T**. I pattern-modus legger hver runde til mer. Pedalen gjør tonene lengre. Pitch bend og mod-hjul blir med i opptaket, og kan tegnes under notene: Klikk på **Velocity** til venstre for å bytte. Lydfiler på en kanal følger ikke hjulene.
+- **Automation:** Høyreklikk på en knott eller fader og velg **Lag automation-klipp**. Klippet legges i playlisten, og kurven redigeres i et eget vindu. Høyreklikk på et punkt for å holde verdien til neste punkt, som en trapp. Ligger to klipp for samme knott oppå hverandre, gjelder det som startet sist. For VST3-plugins ligger valget i menyen til pluginen, med knotten du rørte sist øverst. Knotter og fadere beveger seg mens låten spiller.
 - **Ta opp lyd:** Fra mikrofon eller lydkort, rett inn i playlisten på et eget mixer-spor. Trykk **R**, velg **Lyd**, og start.
 - **SURR:** Vår egen synth, et leketøy som ble reparert med teip. 64 presets, FM, ringmodulasjon og alt under lokket. Finnes både i appen og som en VST3 du kan bruke i andre programmer.
 - **Mixer:** Volum, pan, målere og en effektkjede per spor og på master.
@@ -19,7 +19,7 @@ En gratis, open source DAW for Windows, bygget rundt patterns. Den er i en tidli
 
 ## Hva som mangler
 
-- Chorus, phaser og tiden i ekkoet kan ikke automatiseres. Det kan heller ikke tempoet, demping, effekter av og på, og volum og pan for et lydklipp. Knotter beveger seg ikke på skjermen mens automation styrer dem, og du kan ikke ta opp bevegelser.
+- Chorus, phaser og tiden i ekkoet kan ikke automatiseres. Det kan heller ikke tempoet, demping, effekter av og på, og volum og pan for et lydklipp. Du kan heller ikke ta opp at du skrur på en knott.
 - Lyd følger ikke tempoet. En loop i et annet tempo passer ikke, og endrer du tempoet, glir delte klipp fra hverandre. Bestem tempoet før du tar opp. Du kan heller ikke høre deg selv gjennom mixeren mens du tar opp, eller måle forsinkelsen i lydkortet. Ligger et opptak litt feil, dra det med Alt.
 - De tre enkle synthene (Bass, Keys og Lead) har fast lyd, og samples kan ikke klippes eller stemmes.
 - Limiter, sends og sidechain. Ekko stilles i millisekunder, ikke i steps.

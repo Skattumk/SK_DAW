@@ -401,6 +401,9 @@ te::Plugin::Ptr Session::createInstrument (te::Edit& ed, const std::string& soun
             synth->ampDecay->setParameter (bass ? 0.25f : 0.6f, juce::sendNotification);
             synth->ampSustain->setParameter (bass ? 60.0f : 45.0f, juce::sendNotification);
             synth->ampRelease->setParameter (keys ? 0.25f : 0.08f, juce::sendNotification);
+
+            // The modulation wheel opens the filter.
+            synth->setModulationDepth ((te::FourOscPlugin::ModSource) (te::FourOscPlugin::ccBankSelect + 1), synth->filterFreq, keys ? 0.6f : 0.25f);
         }
 
         return plugin;
@@ -540,6 +543,11 @@ bool Session::isAutomated (const song::Target& t) const
     {
         return p.kind == song::Placement::Kind::automation && song.automation[(size_t) p.item].target == t;
     });
+}
+
+std::optional<double> Session::getAutomatedValue (const song::Target& t) const
+{
+    return isPlaying() ? compiler->getAutomatedValue (song, t, getPosition()) : std::nullopt;
 }
 
 SongCompiler::PluginFactory::Knob Session::getKnob (const song::Target& t) const

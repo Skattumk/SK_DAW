@@ -71,7 +71,7 @@ void SongCompiler::addInstrument (const song::Song& s, size_t channel)
     sounds[channel] = describeInstrument (c);
 
     if (instruments[channel] != nullptr)
-        channelTracks[channel]->pluginList.insertPlugin (instruments[channel], factory.createInput != nullptr ? 1 : 0, nullptr);
+        channelTracks[channel]->pluginList.insertPlugin (instruments[channel], factory.createInput != nullptr ? 2 : 1, nullptr);
 }
 
 te::Plugin* SongCompiler::getPlugin (int id) const
@@ -183,6 +183,9 @@ void SongCompiler::sync (const song::Song& s)
         instruments.emplace_back();
         sounds.emplace_back();
 
+        SilentPlugin::create<WheelPlayer> (edit, wheelPlayers.emplace_back());
+        channelTracks.back()->pluginList.insertPlugin (wheelPlayers.back(), 0, nullptr);
+
         if (factory.createInput != nullptr)
             channelTracks.back()->pluginList.insertPlugin (factory.createInput (edit, (int) i), 0, nullptr);
     }
@@ -209,8 +212,109 @@ void SongCompiler::sync (const song::Song& s)
 
     syncChain (edit.getMasterPluginList(), s.masterEffects);
     syncPatternClips (s);
+    syncWheels (s);
     syncAudioClips (s);
     syncAutomation (s);
+}
+
+namespace
+{
+    /** A piece of the song where one clip decides. */
+    struct Part
+    {
+        const song::Placement* clip = nullptr;
+        double from = 0.0, to = 0.0;
+    };
+
+    /** Beats that are added and subtracted can land a hair beside a point. */
+    constexpr double tolerance = 1.0e-6;
+
+    /** From whole clips. Where they lie on top of each other, the one that began last decides. When it ends, the one below goes on. */
+    std::vector<Part> findParts (std::vector<Part> clips)
+    {
+        std::sort (clips.begin(), clips.end(), [] (auto& a, auto& b) { return std::pair (a.from, a.clip->id) < std::pair (b.from, b.clip->id); });
+        std::vector<double> edges;
+
+        for (auto& p : clips)
+        {
+            edges.push_back (p.from);
+            edges.push_back (p.to);
+        }
+
+        std::sort (edges.begin(), edges.end());
+        std::vector<Part> parts, running;
+        auto next = clips.begin();
+
+        for (size_t i = 0; i + 1 < edges.size(); ++i)
+        {
+            const auto from = edges[i], to = edges[i + 1];
+
+            if (to <= from)
+                continue;
+
+            // The last one that began is on top. One that ends below another is taken away when it gets to the top.
+            for (; next != clips.end() && next->from <= from; ++next)
+                running.push_back (*next);
+
+            while (! running.empty() && running.back().to <= from)
+                running.pop_back();
+
+            if (running.empty())
+                continue;
+
+            if (auto* clip = running.back().clip; ! parts.empty() && parts.back().clip == clip && parts.back().to == from)
+                parts.back().to = to;
+            else
+                parts.push_back ({ clip, from, to });
+        }
+
+        return parts;
+    }
+}
+
+void SongCompiler::syncWheels (const song::Song& s)
+{
+    std::map<song::Pattern::WheelKey, std::vector<Part>> clipsOfWheel;
+
+    for (auto& p : s.playlist)
+        if (p.kind == song::Placement::Kind::pattern && ! s.patterns[(size_t) p.item].wheels.empty())
+            for (auto& [key, moves] : s.patterns[(size_t) p.item].wheels)
+                if (const auto length = song::getLength (s, p); ! moves.empty() && length > 0.0)
+                    clipsOfWheel[key].push_back ({ &p, p.startBeat, p.startBeat + length });
+
+    std::vector<WheelPlayer::Moves> all (channelTracks.size());
+
+    for (auto& [key, clipsOfKey] : clipsOfWheel)
+    {
+        auto& moves = all[(size_t) key.first][(size_t) key.second];
+        const auto add = [&] (double beat, double value)
+        {
+            const auto seconds = beat * 60.0 / s.bpm;
+
+            // The last one at a place counts.
+            if (! moves.empty() && seconds <= moves.back().first)
+                moves.back().second = (float) value;
+            else if (value != (moves.empty() ? 0.0 : (double) moves.back().second))
+                moves.push_back ({ seconds, (float) value });
+        };
+
+        for (const auto& [clip, from, to] : findParts (std::move (clipsOfKey)))
+        {
+            const auto& pattern = s.patterns[(size_t) clip->item].wheels.at (key);
+            const auto toSong = clip->startBeat - clip->offset;
+            add (from, song::getWheel (pattern, from - toSong + tolerance));
+
+            for (auto it = std::upper_bound (pattern.begin(), pattern.end(), from - toSong + tolerance, [] (double b, auto& m) { return b < m.beat; });
+                 it != pattern.end() && it->beat + toSong < to - tolerance; ++it)
+                add (it->beat + toSong, it->value);
+
+            add (to, 0.0);
+        }
+    }
+
+    for (size_t i = 0; i < all.size(); ++i)
+        if (auto* player = dynamic_cast<WheelPlayer*> (wheelPlayers[i].get()))
+            player->setMoves (std::move (all[i]));
 }
 
 void SongCompiler::syncPatternClips (const song::Song& s)
@@ -431,58 +535,22 @@ SongCompiler::PluginFactory::Knob SongCompiler::findKnob (const song::Song& s, c
     return { volume->volParam, [] (double v) { return (float) v; }, true, normal };
 }
 
-namespace
+std::optional<double> SongCompiler::getAutomatedValue (const song::Song& s, const song::Target& target, double beat) const
 {
-    /** A piece of the song where one clip decides. */
-    struct Part
-    {
-        const song::Placement* clip = nullptr;
-        double from = 0.0, to = 0.0;
-    };
+    const auto curve = curves.find (target);
 
-    /** Of clips on top of each other, the one that began last decides. When it ends, the one below goes on. */
-    std::vector<Part> findParts (std::vector<const song::Placement*> clips)
-    {
-        const auto order = [] (const song::Placement* a, const song::Placement* b) { return std::pair (a->startBeat, a->id) < std::pair (b->startBeat, b->id); };
-        std::sort (clips.begin(), clips.end(), order);
-        std::vector<double> edges;
+    if (curve == curves.end() || curve->second.pieces.empty())
+        return {};
 
-        for (auto* p : clips)
-        {
-            edges.push_back (p->startBeat);
-            edges.push_back (p->startBeat + p->length);
-        }
+    // As in syncAutomation(): the knob itself until the first clip, and after a clip its last value.
+    const auto& pieces = curve->second.pieces;
+    const auto next = std::upper_bound (pieces.begin(), pieces.end(), beat, [] (double b, auto& p) { return b < p.from; });
 
-        std::sort (edges.begin(), edges.end());
-        std::vector<Part> parts;
-        std::vector<const song::Placement*> running;
-        auto next = clips.begin();
+    if (next == pieces.begin())
+        return curve->second.knob.normal;
 
-        for (size_t i = 0; i + 1 < edges.size(); ++i)
-        {
-            const auto from = edges[i], to = edges[i + 1];
-
-            if (to <= from)
-                continue;
-
-            // The last one that began is on top. One that ends below another is taken away when it gets to the top.
-            for (; next != clips.end() && (*next)->startBeat <= from; ++next)
-                running.push_back (*next);
-
-            while (! running.empty() && running.back()->startBeat + running.back()->length <= from)
-                running.pop_back();
-
-            if (running.empty())
-                continue;
-
-            if (auto* clip = running.back(); ! parts.empty() && parts.back().clip == clip && parts.back().to == from)
-                parts.back().to = to;
-            else
-                parts.push_back ({ clip, from, to });
-        }
-
-        return parts;
-    }
+    const auto& piece = *std::prev (next);
+    return piece.item < (int) s.automation.size() ? std::optional (song::getValue (s.automation[(size_t) piece.item].points, std::min (beat, piece.to) - piece.toSong + tolerance)) : std::nullopt;
 }
 
 bool SongCompiler::hasUserTurnedKnob() const
@@ -496,11 +564,11 @@ bool SongCompiler::hasUserTurnedKnob() const
 
 void SongCompiler::syncAutomation (const song::Song& s)
 {
-    std::map<song::Target, std::vector<const song::Placement*>> wanted;
+    std::map<song::Target, std::vector<Part>> wanted;
 
     for (const auto& p : s.playlist)
         if (p.kind == song::Placement::Kind::automation)
-            wanted[s.automation[(size_t) p.item].target].push_back (&p);
+            wanted[s.automation[(size_t) p.item].target].push_back ({ &p, p.startBeat, p.startBeat + p.length });
 
     const auto setPoints = [] (CompiledCurve& c, std::vector<std::pair<double, float>> points)
     {
@@ -555,9 +623,12 @@ void SongCompiler::syncAutomation (const song::Song& s)
         // The knob itself decides until the first clip. After a clip, its last value stays until the next one.
         auto last = knob.normal;
 
-        // Beats that are added and subtracted can land a hair beside a point.
-        constexpr double close = 1.0e-6;
         const auto parts = findParts (clipsOfTarget);
+
+        compiled.pieces.clear();
+
+        for (const auto& [clip, start, end] : parts)
+            compiled.pieces.push_back ({ clip->item, clip->startBeat - clip->offset, start, end });
 
         if (! parts.empty() && parts.front().from > 0.0)
             add (0.0, last);
@@ -571,13 +642,13 @@ void SongCompiler::syncAutomation (const song::Song& s)
             if (start > 0.0)
                 add (start, last);
 
-            add (start, valueAt (start + close));
+            add (start, valueAt (start + tolerance));
 
             for (size_t j = 0; j < curve.size(); ++j)
             {
                 const auto to = curve[j].beat + toSong;
 
-                if (j > 0 && to > start + close)
+                if (j > 0 && to > start + tolerance)
                 {
                     const auto& before = curve[j - 1];
                     const auto from = before.beat + toSong;
@@ -593,16 +664,16 @@ void SongCompiler::syncAutomation (const song::Song& s)
                         if (const auto t = (double) k / pieces, beat = from + (to - from) * t; beat > start && beat < end)
                             add (beat, before.value + (curve[j].value - before.value) * song::bendLine (t, before.bend));
 
-                    if (before.bend == song::hold && to <= end + close)
+                    if (before.bend == song::hold && to <= end + tolerance)
                         add (std::min (to, end), before.value);
                 }
 
-                if (to > start + close && to <= end + close)
+                if (to > start + tolerance && to <= end + tolerance)
                     add (std::min (to, end), curve[j].value);
             }
 
             // With a point at the very end, also the last of two in the same place
-            last = valueAt (end + close);
+            last = valueAt (end + tolerance);
             add (end, last);
         }
 

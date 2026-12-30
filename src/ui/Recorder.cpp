@@ -213,7 +213,7 @@ void Recorder::finish()
     else
     {
         endHeldNotes();
-        whenFree ([this, destination = take->destination, notes = std::move (take->done)] () mutable { insert (destination, notes); });
+        whenFree ([this, destination = take->destination, done = std::move (take->done)] () mutable { insert (destination, done); });
     }
 
     take = nullptr;
@@ -303,8 +303,11 @@ void Recorder::selectionChanged()
 
     // What was played belongs to the pattern it was played in.
     endHeldNotes();
-    whenFree ([this, destination = to, notes = std::exchange (take->done, {})] () mutable { insert (destination, notes); });
+    whenFree ([this, destination = to, done = std::exchange (take->done, {})] () mutable { insert (destination, done); });
     recordInto (session.getPattern());
+
+    if (take->hasBegun)
+        startWheels();
 }
 
 void Recorder::update()
@@ -337,6 +340,7 @@ void Recorder::update()
     if (! take->hasBegun && (take->destination.isSong ? position >= take->start - 0.01 : take->pass >= take->firstPass))
     {
         take->hasBegun = true;
+        startWheels();
         session.setCountIn (0.0, 0.0);
         changed();
     }
@@ -362,6 +366,9 @@ void Recorder::handleEvent (const LiveInput::Event& e, const LiveClock::Reading&
         while (beat >= length)  { beat -= length; ++pass; }
     }
 
+    if (e.wheel)
+        return handleWheel (e, beat, pass);
+
     if (e.velocity == 0)
         return endNote (e.channel, e.pitch, beat, pass, length);
 
@@ -381,6 +388,7 @@ void Recorder::handleEvent (const LiveInput::Event& e, const LiveClock::Reading&
         pass = take->firstPass;
     }
 
+    addStart();
     endNote (e.channel, e.pitch, beat, pass, length);
     take->held[{ e.channel, e.pitch }] = { beat, pass, e.velocity };
 }
@@ -418,7 +426,7 @@ void Recorder::endNote (int channel, int pitch, double beat, int pass, double le
     }
 
     note.lengthBeats = juce::jlimit (song::shortestNote, song::maxPatternBeats / 2.0, note.lengthBeats);
-    take->done.push_back ({ channel, notePass, note });
+    take->done.notes.push_back ({ channel, notePass, note });
 }
 
 /** Keys that are still down when it stops. */
@@ -426,6 +434,80 @@ void Recorder::endHeldNotes()
 {
     for (const auto held = take->held; auto& [key, note] : held)
         endNote (key.first, key.second, take->lastPosition, take->pass, getPatternLength());
+
+    for (auto& [key, turning] : take->wheels)
+        endMove (turning);
+}
+
+/** A wheel sends far more than anybody hears, and trembles a little when nobody touches it. */
+void Recorder::handleWheel (const LiveInput::Event& e, double beat, int pass)
+{
+    auto& turning = take->wheels[{ e.channel, *e.wheel }];
+    const auto value = std::abs (e.value) < 0.01 ? 0.0 : e.value;
+
+    if (std::abs (value - turning.value) < (value == 0.0 ? 1.0e-6 : 0.004))
+        return;
+
+    turning.value = value;
+
+    // Before it begins, only where the wheel ends up is needed.
+    if (! take->hasBegun || (take->destination.isSong ? beat < take->start : pass < take->firstPass))
+        return;
+
+    const auto shortest = 0.01 * session.getSong().bpm / 60.0;
+
+    if (auto& waiting = turning.waiting; waiting && waiting->pass == pass && beat - waiting->move.beat < shortest)
+    {
+        waiting->move.value = value;
+        return;
+    }
+
+    addStart();
+    endMove (turning);
+
+    // Moves right after each other are one turn, and replace what was there from before.
+    const bool goesOn = turning.lastPass == pass && beat - turning.lastBeat < 1.0;
+    turning.waiting = DoneMove { e.channel, pass, *e.wheel, { beat, value }, goesOn ? std::optional (turning.lastBeat) : std::nullopt };
+    turning.lastBeat = beat;
+    turning.lastPass = pass;
+}
+
+void Recorder::endMove (Turning& turning)
+{
+    if (turning.waiting)
+        take->done.moves.push_back (*turning.waiting);
+
+    turning.waiting.reset();
+}
+
+/** A wheel that is already turned when the recording begins, unless there is something for it in the pattern. */
+void Recorder::startWheels()
+{
+    if (take->isAudio)
+        return;
+
+    take->atStart.clear();
+    const auto channel = session.getChannel();
+
+    for (auto wheel : { song::Wheel::bend, song::Wheel::modulation })
+    {
+        auto& turning = take->wheels[{ channel, wheel }] = {};
+        const auto value = std::abs (session.getLiveInput().getWheel (wheel)) < 0.01 ? 0.0 : session.getLiveInput().getWheel (wheel);
+        turning.value = value;
+
+        const auto& to = take->destination;
+        const bool isTaken = ! to.isSong && to.pattern >= 0 && session.getSong().patterns[(size_t) to.pattern].wheels.count ({ channel, wheel }) > 0;
+
+        if (value != 0.0 && ! isTaken)
+            take->atStart.push_back ({ channel, juce::jmax (take->pass, take->firstPass), wheel, { to.isSong ? take->start : 0.0, value }, {} });
+    }
+}
+
+void Recorder::addStart()
+{
+    auto& moves = take->done.moves;
+    const auto first = std::exchange (take->atStart, {});
+    moves.insert (moves.end(), first.begin(), first.end());
 }
 
 /** Puts notes into the song once the playhead is well past them. Earlier, they would be heard a second time. */
@@ -435,37 +517,46 @@ void Recorder::writeNotes (double position)
     if (session.isInGesture())
         return;
 
-    const auto isPast = [&] (const Done& d) { return d.pass < take->pass || position > d.note.startBeat + 0.2; };
-    std::vector<Done> ready;
-    std::copy_if (take->done.begin(), take->done.end(), std::back_inserter (ready), isPast);
+    for (auto& [key, turning] : take->wheels)
+        if (turning.waiting && (turning.waiting->pass < take->pass || position > turning.waiting->move.beat + 0.1))
+            endMove (turning);
 
-    if (! ready.empty())
+    Done ready;
+    const auto takeOut = [&] (auto& from, auto& to, auto&& getBeat)
     {
+        const auto isPast = [&] (const auto& d) { return d.pass < take->pass || position > getBeat (d) + 0.2; };
+        std::copy_if (from.begin(), from.end(), std::back_inserter (to), isPast);
+        std::erase_if (from, isPast);
+    };
+    takeOut (take->done.notes, ready.notes, [] (auto& d) { return d.note.startBeat; });
+    takeOut (take->done.moves, ready.moves, [] (auto& d) { return d.move.beat; });
+
+    if (! ready.isEmpty())
         insert (take->destination, ready);
-        std::erase_if (take->done, isPast);
-    }
 }
 
-bool Recorder::insert (Destination& to, const std::vector<Done>& notes)
+bool Recorder::insert (Destination& to, const Done& done)
 {
+    if (done.isEmpty())
+        return true;
+
     auto next = to;
     const auto isWritten = session.record ([&] (song::Song& s)
     {
-        for (auto& d : notes)
+        /** The pattern for something at this place, which then counts from the start of the pattern. */
+        const auto getPattern = [&] (double& beat, double length) -> song::Pattern*
         {
-            auto note = d.note;
-
             if (to.isSong)
             {
                 const auto findClip = [&] { return std::find_if (s.playlist.begin(), s.playlist.end(), [&] (auto& p) { return p.id == next.clip && p.kind == song::Placement::Kind::pattern; }); };
                 auto clip = findClip();
 
                 // The first note, or the clip has been removed, or the pattern is full.
-                if (clip == s.playlist.end() || note.startBeat < next.start || note.startBeat + note.lengthBeats - next.start > song::maxPatternBeats)
+                if (clip == s.playlist.end() || beat < next.start || beat + length - next.start > song::maxPatternBeats)
                 {
                     // From the bar where the recording began, but later when that has been done already
-                    const auto from = next.clip == 0 && take != nullptr && note.startBeat - take->start < song::maxPatternBeats / 2.0 ? take->start : note.startBeat;
-                    next.start = std::floor (juce::jmin (from, note.startBeat) / song::beatsPerBar) * song::beatsPerBar;
+                    const auto from = next.clip == 0 && take != nullptr && beat - take->start < song::maxPatternBeats / 2.0 ? take->start : beat;
+                    next.start = std::floor (juce::jmin (from, beat) / song::beatsPerBar) * song::beatsPerBar;
                     next.clip = song::getFreeId (s.playlist);
                     const auto selected = session.getPattern();
                     const auto pattern = song::isEmpty (s.patterns[(size_t) selected]) ? selected : song::findEmptyPattern (s, selected);
@@ -474,17 +565,34 @@ bool Recorder::insert (Destination& to, const std::vector<Done>& notes)
                 }
 
                 next.pattern = clip->item;
-                note.startBeat -= next.start;
+                beat -= next.start;
             }
 
-            if (d.channel < (int) s.channels.size() && next.pattern >= 0 && next.pattern < (int) s.patterns.size())
-            {
-                auto& target = s.patterns[(size_t) next.pattern];
+            // The pattern can have been made shorter while it was recorded.
+            beat = juce::jlimit (0.0, song::maxPatternBeats - song::shortestNote, beat);
+            return next.pattern >= 0 && next.pattern < (int) s.patterns.size() ? &s.patterns[(size_t) next.pattern] : nullptr;
+        };
 
-                // The pattern can have been made shorter while it was recorded.
-                note.startBeat = juce::jlimit (0.0, song::maxPatternBeats - song::shortestNote, note.startBeat);
-                target.notesByChannel[d.channel].push_back (note);
-                song::growToFit (target);
+        for (auto& d : done.notes)
+        {
+            auto note = d.note;
+
+            if (auto* pattern = getPattern (note.startBeat, note.lengthBeats); pattern != nullptr && d.channel < (int) s.channels.size())
+            {
+                pattern->notesByChannel[d.channel].push_back (note);
+                song::growToFit (*pattern);
+            }
+        }
+
+        for (auto& d : done.moves)
+        {
+            auto move = d.move;
+
+            if (auto* pattern = getPattern (move.beat, 0.0); pattern != nullptr && d.channel < (int) s.channels.size())
+            {
+                const auto toPattern = move.beat - d.move.beat;
+                song::recordWheel (*pattern, d.channel, d.wheel, move, d.since ? std::optional (*d.since + toPattern) : std::nullopt);
+                song::growToFit (*pattern);
             }
         }
     });

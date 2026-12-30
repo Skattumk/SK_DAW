@@ -589,6 +589,65 @@ namespace
         check ("... and one undo removes it", ! session.isNotePlaying() && (session.undo(), session.getSong() == notes));
     }
 
+    /** The lane under the notes, with the wheels of a keyboard */
+    void testWheelLane (te::Engine& engine)
+    {
+        std::cout << "\nWheels under the notes" << std::endl;
+        SessionRig sessionRig (engine);
+        auto& session = sessionRig.session;
+        session.openSong (song::createEmptySong());
+        juce::PopupMenu menu;
+        auto panel = ui::createNotesPanel (session, [&] (juce::PopupMenu m) { menu = std::move (m); });
+        panel->setSize (78 + 12 + 802, 500);           // one bar is 800 pixels, and the lane is 64 high with 6 above and below
+        const auto at = [] (double beat, double height) { return juce::Point<float> ((float) (78.0 + beat * 200.0), (float) (500.0 - 12.0 - 6.0 - height * 52.0)); };
+        auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        const auto event = [&] (juce::Point<float> p, juce::ModifierKeys mods) { return juce::MouseEvent (source, p, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, panel.get(), panel.get(), now, p, now, 1, true); };
+        const auto drag = [&] (std::vector<juce::Point<float>> way, juce::ModifierKeys mods = left())
+        {
+            panel->mouseDown (event (way.front(), mods));
+
+            for (auto& p : way)
+                panel->mouseDrag (event (p, mods));
+
+            panel->mouseUp (event (way.back(), {}));
+        };
+        const auto choose = [&] (const juce::String& item)
+        {
+            menu = {};
+            drag ({ { 30.0f, 460.0f } });
+
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                if (it.getItem().text == item && it.getItem().isEnabled && it.getItem().action != nullptr)
+                    return it.getItem().action(), true;
+
+            return false;
+        };
+        const auto getAt = [&] (song::Wheel w, double beat) { return song::getWheel (session.getSong().patterns[0], session.getChannel(), w, beat); };
+        constexpr auto bend = song::Wheel::bend, modulation = song::Wheel::modulation;
+        const auto before = session.getSong();
+        const juce::ModifierKeys right (juce::ModifierKeys::rightButtonModifier);
+
+        check ("The lane has a menu, with nothing to remove yet", choose ("Pitch bend") && ! choose ("Fjern pitch bend"));
+        drag ({ at (1.0, 0.5), at (1.5, 0.75), at (2.0, 1.0) });
+        check ("A bend is drawn from the middle", std::abs (getAt (bend, 1.5) - 0.5) < 0.05 && getAt (bend, 2.0) > 0.95 && getAt (bend, 2.1) == 0.0 && getAt (bend, 0.9) == 0.0, juce::String (getAt (bend, 1.5), 2));
+        drag ({ at (1.6, 0.0), at (1.4, 0.0) }, right);
+        check ("The right button puts it at rest", getAt (bend, 1.5) == 0.0 && getAt (bend, 1.3) > 0.2 && getAt (bend, 1.7) > 0.6);
+        session.undo();
+        session.undo();
+        check ("Each stroke is one step to undo", session.getSong() == before);
+        drag ({ at (3.0, 0.2), at (4.5, 0.2) });
+        check ("A stroke past the end does not make the pattern longer", session.getSong().patterns[0].lengthBeats == 4.0 && getAt (bend, 3.9) < -0.5);
+        check ("The other wheel has a lane of its own", choose ("Mod-hjul"));
+        drag ({ at (0.0, 1.0), at (1.0, 1.0) });
+        check ("... from the bottom", getAt (modulation, 0.5) == 1.0 && getAt (bend, 0.5) == 0.0 && getAt (modulation, 1.5) == 0.0);
+        check ("A dot shows which ones are used", choose (juce::String::fromUTF8 ("Pitch bend •")));
+        const auto picture = panel->createComponentSnapshot (panel->getLocalBounds());
+        check ("Both can be removed", choose ("Fjern pitch bend") && choose ("Fjern mod-hjul") && session.getSong() == before);
+        check ("... and it is drawn", picture.isValid());
+        check ("The velocities are still there", choose ("Velocity"));
+    }
+
     void testPlaylist (te::Engine& engine)
     {
         std::cout << "\nPlaylist" << std::endl;
@@ -989,6 +1048,7 @@ int main (int argc, char* argv[])
         te::Engine engine ("SkDawUiTest", nullptr, std::make_unique<ScanningBehaviour>());
         testTransport (engine);
         testPiano (engine);
+        testWheelLane (engine);
         testPlaylist (engine);
         testCopiedSteps (engine);
         testCurve (engine);

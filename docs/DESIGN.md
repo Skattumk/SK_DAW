@@ -29,6 +29,7 @@ Geist, regular and semibold, comes with the app. Digits have the same width, so 
 - Panels have square corners. Controls have a radius of 3 to 5 px.
 - Icons are our own: one colour, a 20 px grid, 1.5 px round strokes. Do not copy icons from other programs.
 - What looks raised can be clicked, and what can be clicked looks raised or lights up under the mouse.
+- A knob or fader that automation turns moves while the song plays, and goes back to the user's own position when it stops. The dot shows which ones.
 - A step is on or off. Its velocity is shown only while the Velocity button is on.
 
 ## Windows

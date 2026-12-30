@@ -27,7 +27,7 @@ target_link_libraries(SongTest PRIVATE daw_song)
 
 # JUCE modules are compiled as part of whatever links them. Collecting them in one
 # static library means the app and the tests share a single, slow engine build.
-add_library(daw_engine STATIC src/song/SongCompiler.cpp)
+add_library(daw_engine STATIC src/song/SongCompiler.cpp src/song/WheelPlayer.cpp)
 target_link_libraries(daw_engine PUBLIC daw_song)
 target_include_directories(daw_engine PUBLIC src)
 target_link_libraries(daw_engine

@@ -2,6 +2,8 @@
 /*  The open song as the panels see it: playback on a simulated sound card, undo, and selection. */
 #include "SessionRig.h"
 #include "ui/Actions.h"
+#include "ui/Controls.h"
+#include "ui/Effects.h"
 #include "ui/Recorder.h"
 #include "ui/TypingKeyboard.h"
 
@@ -298,6 +300,106 @@ namespace
         check ("A fader is not slowed down by what a plugin remembers", each < 5.0, juce::String (each, 2) + " ms for each step");
     }
 }
+
+    /** Knobs follow automation on the screen, as the engine hears it. */
+    void testMovingKnobs (te::Engine& engine, Player& player)
+    {
+        std::cout << "\nMoving knobs" << std::endl;
+        using Kind = song::Target::Kind;
+        SessionRig rig (engine);
+        auto& session = rig.session;
+        const auto id = session.makePluginId();
+        const song::Target filter { Kind::plugin, id, "frequency" }, volume { Kind::insertVolume, 0, {} }, pan { Kind::insertPan, 0, {} };
+
+        auto song = song::createEmptySong();
+        song.bpm = 120.0;
+        song.inserts[0].volumeDb = -9.0;
+        song.inserts[0].effects.push_back ({ id, "lowpass", "Filter" });
+        song.inserts[0].effects[0].settings["frequency"] = 500.0;
+        song.automation = { { "Filter", filter, { { 0.0, 0.2 }, { 2.0, 0.9, song::hold }, { 3.0, 0.4, 0.6 }, { 4.0, 0.7 } } },
+                            { "Volume", volume, { { 0.0, 0.0 }, { 4.0, 1.0 } } } };
+        song.playlist = { { 1, 0, 1.0, 0, false, song::Placement::Kind::automation, 0.0, 4.0 }, { 2, 1, 1.0, 1, false, song::Placement::Kind::automation, 0.0, 4.0 } };
+        session.openSong (song);
+        session.setSongMode (true);
+        check ("The song is one that can be saved", session.getSong().automation.size() == 2 && song::isValid (session.getSong()));
+
+        ui::Knob knob (session, "Volume", -90.0, 6.0, 0.0, false), other (session, "Pan", -1.0, 1.0, 0.0, true);
+        knob.target = volume;
+        other.target = pan;
+        juce::Component window;
+        window.setSize (120, 60);
+        window.addAndMakeVisible (knob);
+        window.addAndMakeVisible (other);
+        knob.setBounds (0, 0, 60, 60);
+        other.setBounds (60, 0, 60, 60);
+        window.addToDesktop (0);
+        window.setVisible (true);
+        knob.setValue (-9.0, juce::dontSendNotification);
+        int numMoves = 0;
+        knob.onShownValueChange = [&] { ++numMoves; };
+        knob.onValueChange = [] { check ("Automation does not touch the user's value", false); };
+
+        player.run (0.1);
+        check ("Nothing moves while the song stands still", ! session.getAutomatedValue (filter) && ! session.getAutomatedValue (volume) && knob.getShownValue() == -9.0 && numMoves == 0);
+
+        const auto parameter = session.getKnob (filter).parameter;
+        const auto range = effects::getRange (*effects::findControl (song.inserts[0].effects[0], "frequency"));
+        double worst = 0.0, worstKnob = 0.0, atStart = -1.0;
+        bool follows = true, sawAll = false;
+        session.play();
+
+        while (session.getPosition() < 6.0 && session.isPlaying())
+        {
+            player.run (0.05);
+            const auto beat = session.getPosition();
+            const auto value = session.getAutomatedValue (filter);
+            follows = follows && value && ! session.getAutomatedValue (pan);
+
+            if (beat < 0.9)
+                atStart = value.value_or (-1.0);
+
+            // The step at 4.0 can be on either side in the two.
+            if (value && std::abs (beat - 4.0) > 0.15 && std::abs (beat - 1.0) > 0.15)
+                worst = std::max (worst, std::abs (range.convertTo0to1 (parameter->getCurrentValue()) - *value));
+
+            if (beat > 1.3 && beat < 4.8)
+                worstKnob = std::max (worstKnob, std::abs (song::toFader (knob.getShownValue()) - (beat - 1.0) / 4.0));
+
+            sawAll = beat > 5.3;
+        }
+
+        check ("The song was played to the end of the clips", sawAll);
+        check ("Only what automation turns has a value from it", follows);
+        check ("... the user's own until the first clip", std::abs (atStart - range.convertTo0to1 (500.0)) < 1.0e-6, juce::String (atStart, 3));
+        check ("... and then where the engine has it", worst < 0.15, juce::String (worst, 3));
+        check ("The fader moves", worstKnob < 0.1 && numMoves > 50, juce::String (worstKnob, 3) + ", " + juce::String (numMoves) + " times");
+        check ("... and stays where the clip ended", std::abs (song::toFader (knob.getShownValue()) - 1.0) < 1.0e-6);
+        check ("The user's value and the song are as before", knob.getValue() == -9.0 && session.getSong() == song);
+        check ("A knob without automation stands still", other.getShownValue() == other.getValue());
+
+        knob.startedDragging();
+        player.run (0.1);
+        check ("The hand on it decides", knob.getShownValue() == -9.0);
+        knob.stoppedDragging();
+        player.run (0.1);
+        check ("... until it lets go", knob.getShownValue() > 5.0);
+        session.setSongMode (false);
+        player.run (0.1);
+        check ("A pattern alone has no automation", session.isPlaying() && ! session.getAutomatedValue (volume) && knob.getShownValue() == -9.0);
+        session.setSongMode (true);
+        session.setPosition (3.0);
+        player.run (0.1);
+        check ("... the song has", knob.getShownValue() > -40.0 && knob.getShownValue() != -9.0);
+        session.stop();
+        player.run (0.1);
+        check ("Stop puts it back", knob.getShownValue() == -9.0);
+        session.play();
+        player.run (0.1);
+        session.change ([] (song::Song& s) { s.playlist.clear(); });
+        player.run (0.1);
+        check ("... and so does removing the clip", ! session.getAutomatedValue (volume) && knob.getShownValue() == -9.0);
+        session.stop();
+    }
 
 namespace
 {
@@ -847,6 +949,105 @@ namespace
         check ("... and to do again", getNotes().size() == 4);
         session.undo();
 
+        // The wheels, on whatever MIDI channel the keyboard sends
+        {
+            const auto turn = [&] (song::Wheel w, double value)
+            {
+                auto m = WheelPlayer::toMessage (w, value);
+                m.setChannel (3);
+                live.handleMessage (m);
+            };
+            const auto getMoves = [&] (song::Wheel w) -> std::vector<song::WheelMove>
+            {
+                const auto& wheels = session.getSong().patterns[(size_t) session.getPattern()].wheels;
+                const auto it = wheels.find ({ session.getChannel(), w });
+                return it != wheels.end() ? it->second : std::vector<song::WheelMove>();
+            };
+            const auto getAt = [&] (song::Wheel w, double beat) { return song::getWheel (getMoves (w), beat); };
+            constexpr auto bend = song::Wheel::bend, modulation = song::Wheel::modulation;
+
+            turn (modulation, 0.5);         // before it begins
+            recorder.setArmed (true);
+            session.play();
+            recorder.setArmed (false);
+            recorder.setArmed (true);
+            waitForBeat (1.0, false);
+            player.run (0.05);
+            const auto noteAt = play (62, 0.25);
+            const auto from = session.getPosition();
+
+            for (int i = 1; i <= 40; ++i)
+            {
+                turn (bend, i / 40.0);
+                turn (bend, i / 40.0 + (i < 40 ? 0.001 : 0.0));      // trembling
+                player.run (0.01);
+            }
+
+            const auto top = session.getPosition();
+            player.run (0.1);
+            turn (bend, 0.0);
+            const auto down = session.getPosition();
+            player.run (0.2);
+            const auto moves = getMoves (bend);
+            check ("A wheel is recorded", moves.size() > 15 && moves.size() <= 42 && getAt (bend, from - 0.1) == 0.0 && std::abs (getAt (bend, (from + top) / 2.0) - 0.5) < 0.15 && getAt (bend, top + 0.05) > 0.99
+                                                && getAt (bend, down + 0.1) == 0.0, juce::String ((int) moves.size()) + " moves, " + juce::String (getAt (bend, (from + top) / 2.0), 2) + " in the middle");
+            check ("One that was turned already is there from the start", getMoves (modulation).size() == 1 && getMoves (modulation)[0].beat == 0.0 && std::abs (getMoves (modulation)[0].value - 0.5) < 0.01);
+            check ("... together with the notes", ! getNotes().empty() && std::abs (getNotes().back().startBeat - noteAt) < 0.07);
+
+            // The next round turns the bend where nothing was, and over a part of the first turn
+            const auto middle = (from + top) / 2.0;
+            waitForBeat (middle, true);
+            turn (bend, -1.0);
+            player.run (0.05);
+            turn (bend, -0.5);
+            player.run (0.05);
+            turn (bend, 0.0);
+            player.run (0.3);
+            const auto now = getMoves (bend);
+            check ("Another round replaces only what it turns over", std::any_of (now.begin(), now.end(), [] (auto& m) { return m.value == -1.0; }) && getAt (bend, from + 0.05) == song::getWheel (moves, from + 0.05)
+                                                                           && std::none_of (now.begin(), now.end(), [&] (auto& m) { return m.beat > middle + 0.12 && m.beat < middle + 0.17 && m.value > 0.0; }));
+            recorder.stop();
+            recorder.setArmed (false);
+            session.undo();
+            check ("Wheels are in the same step to undo", session.getSong() == song);
+            turn (modulation, 0.0);
+            live.takeEvents();
+
+            // Nobody plays, and the wheel trembles
+            recorder.setArmed (true);
+            session.setSongMode (true);
+            session.play();
+            recorder.setArmed (false);
+            recorder.setArmed (true);
+
+            for (int i = 0; i < 30; ++i)
+            {
+                turn (bend, i % 2 == 0 ? 0.003 : -0.005);
+                player.run (0.01);
+            }
+
+            recorder.stop();
+            recorder.setArmed (false);
+            check ("A wheel that trembles is not a recording", session.getSong() == song);
+
+            // Only the wheel, for notes that are there already
+            recorder.setArmed (true);
+            session.play();
+            recorder.setArmed (false);
+            recorder.setArmed (true);
+            player.run (0.2);
+            turn (modulation, 1.0);
+            player.run (0.3);
+            recorder.stop();
+            recorder.setArmed (false);
+            check ("In the song, a wheel alone gets a clip", session.getSong().playlist.size() == 1 && session.getSong().patterns[(size_t) session.getSong().playlist[0].item].wheels.size() == 1);
+            session.undo();
+            turn (modulation, 0.0);
+            session.setSongMode (false);
+            live.takeEvents();
+            check ("... and all of it is one step", session.getSong() == song);
+        }
+
         // Something else is changed in the middle
         recorder.setArmed (true);
         session.play();
@@ -1018,6 +1219,7 @@ int main()
     testMasterStaysSelected (engine);
     testMeters (engine, player);
     testLargePlugins (engine);
+    testMovingKnobs (engine, player);
     testLiveInput (engine, player);
     testRecordingNotes (engine, player);
     return finish();

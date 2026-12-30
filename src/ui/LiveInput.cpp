@@ -1,22 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "LiveInput.h"
+#include "song/SilentPlugin.h"
 
 namespace ui
 {
 namespace
 {
-    /** What both of our plugins have in common: they make no sound and have no settings. */
-    struct SilentPlugin : te::Plugin
-    {
-        using te::Plugin::Plugin;
-
-        juce::String getSelectableDescription() override            { return getName(); }
-        void initialise (const te::PluginInitialisationInfo&) override {}
-        void deinitialise() override                                {}
-        int getNumOutputChannelsGivenInputs (int n) override        { return n; }
-        BusLayout getBusses() const override                        { return BusLayout::singleStereoInOut(); }
-    };
-
     struct InputPlugin : SilentPlugin
     {
         explicit InputPlugin (te::PluginCreationInfo info) : SilentPlugin (info) {}
@@ -40,8 +29,24 @@ namespace
             const auto now = juce::Time::getMillisecondCounterHiRes();
             const auto length = fc.bufferNumSamples / juce::jmax (1.0, sampleRate);
 
+            // Plugins let go of their wheels when the engine asks for silence, but the hand is still on the keyboard.
+            if (fc.bufferForMidiMessages->isAllNotesOff)
+            {
+                if (bend != 8192)
+                    fc.bufferForMidiMessages->addMidiMessage (juce::MidiMessage::pitchWheel (1, bend), 0.0, {});
+
+                if (modulation != 0)
+                    fc.bufferForMidiMessages->addMidiMessage (juce::MidiMessage::controllerEvent (1, 1, modulation), 0.0, {});
+            }
+
             queue->take ([&] (const juce::MidiMessage& m, double time)
             {
+                if (m.isPitchWheel())
+                    bend = m.getPitchWheelValue();
+
+                if (m.isControllerOfType (1))
+                    modulation = m.getControllerValue();
+
                 // Played while there was no sound card. Nobody wants to hear all of it at once.
                 if (m.isNoteOn() && now - time > 1000.0)
                     return;
@@ -55,6 +60,7 @@ namespace
 
         std::shared_ptr<LiveQueue> queue;
         double lastBlock = 0.0;
+        int bend = 8192, modulation = 0;            ///< what was last played
     };
 
     struct ClockPlugin : SilentPlugin
@@ -77,19 +83,6 @@ namespace
         std::shared_ptr<LiveClock> clock;
     };
 
-    template <typename PluginType>
-    PluginType* create (te::Edit& edit, te::Plugin::Ptr& owner)
-    {
-        owner = edit.getPluginCache().createNewPlugin (PluginType::xmlTypeName, {});
-
-        if (owner == nullptr)
-        {
-            edit.engine.getPluginManager().createBuiltInType<PluginType>();
-            owner = edit.getPluginCache().createNewPlugin (PluginType::xmlTypeName, {});
-        }
-
-        return dynamic_cast<PluginType*> (owner.get());
-    }
 }
 
 //==============================================================================
@@ -158,9 +151,13 @@ void LiveInput::send (int channel, const juce::MidiMessage& m, double time)
 void LiveInput::addEvent (double time, int channel, int pitch, int velocity)
 {
     sustained.erase ({ channel, pitch });
+    add ({ time, channel, pitch, velocity });
+}
 
+void LiveInput::add (const Event& e)
+{
     if (events.size() < 10000)
-        events.push_back ({ time, channel, pitch, velocity });
+        events.push_back (e);
 }
 
 void LiveInput::setChannel (int channel)
@@ -171,7 +168,17 @@ void LiveInput::setChannel (int channel)
         return;
 
     // The foot may still be on the pedal, but the old channel will not hear when it is lifted.
-    getQueue (current).add (juce::MidiMessage::controllerEvent (1, 64, 0), juce::Time::getMillisecondCounterHiRes());
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    getQueue (current).add (juce::MidiMessage::controllerEvent (1, 64, 0), now);
+
+    // The wheels stay where they are on the keyboard, so they follow along.
+    for (auto& [wheel, value] : wheels)
+        if (value != 0.0)
+        {
+            getQueue (current).add (WheelPlayer::toMessage (wheel, 0.0), now);
+            getQueue (channel).add (WheelPlayer::toMessage (wheel, value), now);
+        }
+
     current = channel;
 }
 
@@ -227,6 +234,21 @@ void LiveInput::handleMessage (const juce::MidiMessage& original)
     {
         send (current, m, now);
 
+        const auto turn = [&] (song::Wheel wheel, double value)
+        {
+            wheels[wheel] = value;
+            add ({ now, current, 0, 0, wheel, value });
+        };
+
+        if (m.isPitchWheel())
+        {
+            const auto position = m.getPitchWheelValue() - 8192;
+            turn (song::Wheel::bend, position / (position < 0 ? 8192.0 : 8191.0));
+        }
+
+        if (m.isControllerOfType (1))
+            turn (song::Wheel::modulation, m.getControllerValue() / 127.0);
+
         if (m.isSustainPedalOn())
             isPedalDown = true;
 
@@ -240,6 +262,13 @@ std::bitset<128> LiveInput::getHeldNotes()
 {
     const std::scoped_lock l (lock);
     return sounding;
+}
+
+double LiveInput::getWheel (song::Wheel wheel)
+{
+    const std::scoped_lock l (lock);
+    const auto it = wheels.find (wheel);
+    return it != wheels.end() ? it->second : 0.0;
 }
 
 std::vector<LiveInput::Event> LiveInput::takeEvents()
@@ -286,16 +315,32 @@ void LiveInput::updateDevices (juce::PropertiesFile& settings)
                 devices.emplace (d.identifier, std::move (input));
             }
 
-    // Its keys and its pedal can have been down.
+    // Its keys and its pedal can have been down, and its wheels turned.
     if (gone > 0)
+    {
         allNotesOff();
+        restWheels();
+    }
+}
+
+void LiveInput::restWheels()
+{
+    const std::scoped_lock l (lock);
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+
+    for (auto& [wheel, value] : std::exchange (wheels, {}))
+        if (value != 0.0)
+        {
+            getQueue (current).add (WheelPlayer::toMessage (wheel, 0.0), now);
+            add ({ now, current, 0, 0, wheel, 0.0 });
+        }
 }
 
 te::Plugin::Ptr LiveInput::createInput (te::Edit& edit, int channel)
 {
     te::Plugin::Ptr plugin;
 
-    if (auto* input = create<InputPlugin> (edit, plugin))
+    if (auto* input = SilentPlugin::create<InputPlugin> (edit, plugin))
     {
         const std::scoped_lock l (lock);
         getQueue (channel);
@@ -309,7 +354,7 @@ te::Plugin::Ptr LiveInput::createClock (te::Edit& edit)
 {
     te::Plugin::Ptr plugin;
 
-    if (auto* p = create<ClockPlugin> (edit, plugin))
+    if (auto* p = SilentPlugin::create<ClockPlugin> (edit, plugin))
         p->clock = clock;
 
     return plugin;

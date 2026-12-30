@@ -37,6 +37,7 @@ namespace
             fader.target = song::Target { isMaster ? song::Target::Kind::masterVolume : song::Target::Kind::insertVolume, isMaster ? 0 : index, {} };
             pan.target = song::Target { song::Target::Kind::insertPan, index, {} };
             pan.setTypedInPercent();
+            fader.onShownValueChange = [this] { repaint (0, getHeight() - 60, getWidth(), 30); };
             fader.onValueChange = [this]
             {
                 if (isMaster)
@@ -150,7 +151,7 @@ namespace
 
             g.setColour (theme::textSoft);
             g.setFont (theme::font (12.0f));
-            g.drawText (theme::describeDb (fader.getValue()), r.withY (r.getBottom() - 54).withHeight (18), juce::Justification::centred, false);
+            g.drawText (theme::describeDb (fader.getShownValue()), r.withY (r.getBottom() - 54).withHeight (18), juce::Justification::centred, false);
         }
 
         void mouseDown (const juce::MouseEvent& e) override

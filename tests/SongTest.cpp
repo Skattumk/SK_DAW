@@ -37,6 +37,7 @@ namespace
         s.patterns[0].notesByChannel[0] = { { 0.0, 1.0 / 3.0, 60, 100 }, { 2.0 / 3.0, 0.1, 127, 1, true } };
         s.patterns[0].notesByChannel[3] = { { 3.75, 0.25, 0, 127 } };
         s.patterns.push_back ({ "Tomt", 32.0, {}, 7 });
+        s.patterns[0].wheels = { { { 0, Wheel::bend }, { { 0.0, -1.0 }, { 1.0 / 3.0, 1.0 / 3.0 }, { 2.0, 0.0 } } }, { { 3, Wheel::modulation }, { { 0.1, 1.0 } } } };
         s.tracks[4] = { "Spor", true, true };
         s.audio = { { "Vokal \"1\"", "Opptak/vokal æ.wav", 12.0 + 1.0 / 3.0, 1, -3.3, 0.7, 4 }, { "Loop", "C:\\Lyder\\loop.wav", 2.0, 0, 0.0, 0.0, 5 } };
         s.playlist = { { 1, 0, 0.0, 0 }, { 2, 1, 4.0 / 3.0, 19, true }, { 3, 1, 8.0, 2, false, audio, 0.1, 1.0 / 3.0 }, { 4, 0, 9.0, 3, true, audio }, { 5, 1, 12.0, 0, false, pattern, 1.5, 7.0 } };
@@ -72,7 +73,7 @@ namespace
 
         const auto kindOf = [] (const std::string& t) { const auto r = fromText (t); const auto* e = std::get_if<FileError> (&r); return e != nullptr ? (int) e->kind : -1; };
         check ("Another kind of file is recognised", kindOf ("{\"format\": \"something\", \"version\": 1}") == (int) FileError::Kind::notASong);
-        check ("A file from a newer version is recognised", kindOf ("{\"format\": \"skdaw-song\", \"version\": 4, \"news\": {}}") == (int) FileError::Kind::newer);
+        check ("A file from a newer version is recognised", kindOf ("{\"format\": \"skdaw-song\", \"version\": 5, \"news\": {}}") == (int) FileError::Kind::newer);
 
         // A later version 1.x may add keys. A file that leaves some out still opens.
         const auto sparse = fromText ("{\"format\":\"skdaw-song\",\"version\":1,\"mood\":[\"a\",{\"b\":null}],\"inserts\":[{}],\"channels\":[{\"name\":\"\\u00e6\\ud83c\\udfa9\"}],"
@@ -91,6 +92,9 @@ namespace
             { "a tempo that is not a number", [] (Song& s) { s.bpm = std::nan (""); } },
             { "a channel without an insert", [] (Song& s) { s.channels[0].insert = 4; } },
             { "a negative insert", [] (Song& s) { s.channels[0].insert = -1; } },
+            { "a wheel for a channel that is not there", [] (Song& s) { s.patterns[0].wheels[{ 4, Wheel::bend }] = { {} }; } },
+            { "a wheel that is turned too far", [] (Song& s) { s.patterns[0].wheels[{ 0, Wheel::modulation }] = { { 0.0, -0.1 } }; } },
+            { "a wheel that goes back in time", [] (Song& s) { s.patterns[0].wheels[{ 0, Wheel::bend }] = { { 1.0, 0.1 }, { 0.5, 0.2 } }; } },
             { "notes for a channel that is not there", [] (Song& s) { s.patterns[0].notesByChannel[4] = { {} }; } },
             { "a pitch of 128", [] (Song& s) { s.patterns[0].notesByChannel[0][0].pitch = 128; } },
             { "a velocity of 0", [] (Song& s) { s.patterns[0].notesByChannel[0][0].velocity = 0; } },
@@ -424,6 +428,54 @@ namespace
             check ("... also in a file", std::holds_alternative<Song> (again) && std::get<Song> (again).channels[0].stepPitch == 36);
             s.channels[0].stepPitch = 128;
             check ("A step is a note that exists", ! isValid (s));
+        }
+
+        std::cout << "\nWheels" << std::endl;
+        {
+            constexpr auto bend = Wheel::bend, modulation = Wheel::modulation;
+            Pattern p { "p", 4.0, {} };
+            const auto at = [&] (double beat, int channel = 0, Wheel wheel = Wheel::bend) { return getWheel (p, channel, wheel, beat); };
+            drawWheel (p, 0, bend, { 1.0, 0.0 }, { 2.0, 1.0 });
+            check ("A line can be drawn, and is at rest outside it", at (0.9) == 0.0 && std::abs (at (1.5) - 0.5) < 0.04 && at (2.0) == 1.0 && at (2.1) == 0.0 && at (3.9) == 0.0);
+            drawWheel (p, 0, bend, { 3.0, 0.5 }, { 2.5, -0.5 });
+            check ("... also towards the left", at (2.5) == -0.5 && std::abs (at (3.0) - 0.5) < 1.0e-9 && at (3.1) == 0.0 && at (2.0) == 1.0);
+            const auto before = p;
+            drawWheel (p, 0, bend, { 1.5, 0.2 }, { 1.5, 0.2 });
+            check ("A click changes one step only", at (1.5) == 0.2 && at (1.5 - 0.01) == getWheel (before, 0, bend, 1.5 - 0.01) && at (1.5 + 0.04) == getWheel (before, 0, bend, 1.5 + 0.04));
+            drawWheel (p, 0, bend, { 0.0, 0.0 }, { 9.0, 0.0 });
+            check ("Drawn flat, nothing is left", p.wheels.empty() && isEmpty (p));
+            drawWheel (p, 0, bend, { 3.5, 1.0 }, { 99.0, 1.0 });
+            check ("Nothing is drawn after the end", at (3.99) == 1.0 && p.wheels.at ({ 0, bend }).size() == 1 && p.lengthBeats == 4.0);
+            drawWheel (p, 0, bend, { 4.0, 0.3 }, { 5.0, 0.3 });
+            check ("... or when it begins there", p.wheels.at ({ 0, bend }).size() == 1);
+            p.wheels.clear();
+
+            // Two rounds from a keyboard. The second one is turned between beat 1 and 2.
+            for (int i = 0; i < 8; ++i)
+                recordWheel (p, 0, modulation, { i * 0.5, 0.1 * (i + 1) }, i > 0 ? std::optional (i * 0.5 - 0.5) : std::nullopt);
+
+            recordWheel (p, 0, modulation, { 1.1, 0.9 }, {});
+            recordWheel (p, 0, modulation, { 1.9, 0.95 }, 1.1);
+            const auto& moves = p.wheels.at ({ 0, modulation });
+            check ("A new turn replaces what was under it, and nothing else", moves.size() == 9 && at (1.05, 0, modulation) == 0.1 * 3 && at (1.6, 0, modulation) == 0.9 && at (1.95, 0, modulation) == 0.95
+                                                                                && at (2.0, 0, modulation) == 0.1 * 5, std::to_string (moves.size()));
+            check ("... and it stays in order", std::is_sorted (moves.begin(), moves.end(), [] (auto& a, auto& b) { return a.beat < b.beat; }));
+
+            auto s = createEmptySong();
+            s.patterns[0] = p;
+            const auto clone = cloneChannel (s, 0, 9);
+            const auto& wheels = s.patterns[0].wheels;
+            check ("A cloned channel has the same wheels", clone == 1 && wheels.size() == 2 && wheels.at ({ 0, modulation }) == wheels.at ({ 1, modulation }));
+            removeChannel (s, 0);
+            check ("... and a removed one takes its own along", wheels.size() == 1 && wheels.count ({ 0, modulation }) == 1);
+            moveChannel (s, 0, 2);
+            check ("... and they follow when it moves", wheels.size() == 1 && wheels.count ({ 2, modulation }) == 1);
+            check ("A pattern with only a wheel is not empty", ! isEmpty (s.patterns[0]));
+            setLength (s.patterns[0], 2.0);
+            check ("A shorter pattern loses what is after its end", wheels.at ({ 2, modulation }).back().beat < 2.0);
+            recordWheel (s.patterns[0], 2, modulation, { 5.0, 0.5 }, {});
+            growToFit (s.patterns[0]);
+            check ("A recorded turn after the end makes it longer", s.patterns[0].lengthBeats == 8.0 && isValid (s));
         }
 
         std::cout << "\nAutomation" << std::endl;

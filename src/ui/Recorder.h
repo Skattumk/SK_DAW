@@ -74,7 +74,26 @@ namespace ui
 
     private:
         struct Held { double beat = 0.0; int pass = 0, velocity = 0; };
-        struct Done { int channel = 0, pass = 0; song::Note note; };
+        struct DoneNote { int channel = 0, pass = 0; song::Note note; };
+        struct DoneMove { int channel = 0, pass = 0; song::Wheel wheel {}; song::WheelMove move; std::optional<double> since; };
+
+        /** On its way into the song */
+        struct Done
+        {
+            std::vector<DoneNote> notes;
+            std::vector<DoneMove> moves;
+
+            bool isEmpty() const                { return notes.empty() && moves.empty(); }
+        };
+
+        /** A wheel that is being turned */
+        struct Turning
+        {
+            double value = 0.0;
+            std::optional<DoneMove> waiting;    ///< the last move, until the next one is far enough away
+            double lastBeat = 0.0;
+            int lastPass = -1;
+        };
 
         /** Where notes go. In the song that is a clip, which is known by its id, because patterns get other numbers
             when the user clones or removes one. */
@@ -103,7 +122,9 @@ namespace ui
             int pass = 0, firstPass = 0;        ///< how often the pattern has started again, and from when it is recorded
             double lastPosition = 0.0;
             std::map<std::pair<int, int>, Held> held;       ///< channel and pitch
-            std::vector<Done> done;                         ///< on their way into the song
+            std::map<song::Pattern::WheelKey, Turning> wheels;
+            std::vector<DoneMove> atStart;                  ///< wheels that were turned already. Written with the first thing that is played.
+            Done done;
             Destination destination;
             size_t numPatterns = 0;
             song::Pattern pattern;              ///< the one that is recorded into, to find it again
@@ -122,8 +143,12 @@ namespace ui
         void handleEvent (const LiveInput::Event&, const LiveClock::Reading&, double length);
         void endNote (int channel, int pitch, double beat, int pass, double length);
         void endHeldNotes();
+        void handleWheel (const LiveInput::Event&, double beat, int pass);
+        void endMove (Turning&);
+        void startWheels();
+        void addStart();
         void writeNotes (double position);
-        bool insert (Destination&, const std::vector<Done>&);
+        bool insert (Destination&, const Done&);
         bool openInput();
         bool startFile();
         void addPieces();

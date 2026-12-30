@@ -6,6 +6,7 @@
     exactly which channels fired and which insert they went through.
 */
 #include "TestUtils.h"
+#include "song/SilentPlugin.h"
 #include "song/SongEdits.h"
 
 using namespace test;
@@ -413,6 +414,92 @@ namespace
         check ("A fader that was moved in the meantime counts afterwards", isAbout (moved, -15.0), juce::String (moved, 2));
     }
 
+    /** Writes down what an instrument gets, and when. */
+    struct MidiProbe : SilentPlugin
+    {
+        explicit MidiProbe (te::PluginCreationInfo info) : SilentPlugin (info) {}
+        ~MidiProbe() override                               { notifyListenersOfDeletion(); }
+
+        static constexpr const char* xmlTypeName = "midiProbe";
+        static const char* getPluginName()                  { return "Probe"; }
+        juce::String getName() const override               { return getPluginName(); }
+        juce::String getPluginType() override               { return xmlTypeName; }
+        bool takesMidiInput() override                      { return true; }
+        bool isSynth() override                             { return true; }
+
+        void applyToBuffer (const te::PluginRenderContext& fc) override
+        {
+            if (fc.bufferForMidiMessages != nullptr)
+                for (auto& m : *fc.bufferForMidiMessages)
+                    messages.push_back ({ juce::roundToInt ((fc.editTime.getStart().inSeconds() + m.getTimeStamp()) * test::sampleRate), m });
+        }
+
+        std::vector<std::pair<int, juce::MidiMessage>> messages;
+    };
+
+    void testWheels (te::Engine& engine)
+    {
+        std::cout << "\nWheels" << std::endl;
+        constexpr auto bend = song::Wheel::bend, modulation = song::Wheel::modulation;
+        song::Song s;
+        s.bpm = 140.0;
+        s.inserts = { { "1" } };
+        s.tracks = { { "1" }, { "2" } };
+        s.channels = { { "a", 0, "a" }, { "b", 0, "b" } };
+        s.patterns = { { "turned", 4.0 }, { "notes only", 4.0 } };
+        s.patterns[0].notesByChannel[0] = { { 0.0, 0.5, 60, 100 }, { 1.0, 0.5, 60, 100 } };
+        s.patterns[1].notesByChannel[0] = { { 0.0, 0.5, 60, 100 } };
+        s.patterns[0].wheels[{ 0, bend }] = { { 1.0, 0.5 }, { 1.5, -1.0 }, { 2.1, 0.25 } };
+        s.patterns[0].wheels[{ 0, modulation }] = { { 0.0, 1.0 } };
+
+        // The place in samples, and what is sent: "n" for a note, "b" and the bend, "m" and the modulation
+        const auto play = [&] (const song::Song& song, int blockSize, double seconds)
+        {
+            auto edit = te::Edit::createSingleTrackEdit (engine, te::Edit::EditRole::forRendering);
+            std::vector<MidiProbe*> probes;
+            juce::StringArray result;
+            {
+                SongCompiler compiler (*edit, [&] (te::Edit& e, int) { te::Plugin::Ptr p; probes.push_back (SilentPlugin::create<MidiProbe> (e, p)); return p; });
+                compiler.sync (song);
+                render (*edit, blockSize, seconds);
+
+                // A render begins a little before the song, and puts the wheels at rest there.
+                for (auto& [at, m] : probes[0]->messages)
+                    if (at < 0)                         continue;
+                    else if (m.isNoteOn())                   result.add (juce::String (at) + " n");
+                    else if (m.isPitchWheel())          result.add (juce::String (at) + " b" + juce::String (m.getPitchWheelValue()));
+                    else if (m.isControllerOfType (1))  result.add (juce::String (at) + " m" + juce::String (m.getControllerValue()));
+
+                check ("... and another channel gets nothing", probes[1]->messages.empty());
+            }
+            return result.joinIntoString (", ");
+        };
+        const auto at = [&] (double beat) { return juce::String (juce::roundToInt (beat * 60.0 / s.bpm * test::sampleRate)); };
+        const auto one = [&] (double from) { return at (from) + " m127, " + at (from) + " n, " + at (from + 1.0) + " b12288, " + at (from + 1.0) + " n, " + at (from + 1.5) + " b0, " + at (from + 2.1) + " b10240"; };
+
+        s.playlist = { { 1, 0, 2.0, 0 } };
+        const auto expected = one (2.0) + ", " + at (6.0) + " b8192, " + at (6.0) + " m0";
+        const auto first = play (s, 512, 4.0);
+        check ("Wheels turn on the right sample, before the note, and rest after the clip", first == expected || first == one (2.0) + ", " + at (6.0) + " m0, " + at (6.0) + " b8192", first);
+        check ("... whatever the size of the blocks is", play (s, 64, 4.0) == first && play (s, 1777, 4.0) == first);
+
+        s.playlist = { { 1, 0, 0.0, 0 }, { 2, 0, 4.0, 0 }, { 3, 1, 8.0, 0 } };
+        const auto repeated = play (s, 512, 6.0);
+        check ("The next clip takes over at once, without a rest in between", repeated.contains (at (4.0) + " b8192, " + at (4.0) + " n") && ! repeated.contains (at (4.0) + " m"), repeated);
+        check ("A clip without wheels has them at rest", repeated.contains (at (8.0) + " m0") && repeated.endsWith (at (8.0) + " n"), repeated);
+
+        // The second half of the pattern, which begins with the wheel already turned
+        s.playlist = { { 1, 0, 1.0, 0, false, song::Placement::Kind::pattern, 1.75, 1.0 } };
+        const auto cut = play (s, 512, 3.0);
+        check ("A clip that is cut begins with the wheel where it was", cut == at (1.0) + " b0, " + at (1.0) + " m127, " + at (1.35) + " b10240, " + at (2.0) + " b8192, " + at (2.0) + " m0", cut);
+
+        // A clip with only a wheel, on top of the notes of another one
+        s.patterns[1].wheels[{ 0, bend }] = { { 0.0, 1.0 } };
+        s.playlist = { { 1, 0, 0.0, 0 }, { 2, 1, 1.25, 1, false, song::Placement::Kind::pattern, 0.0, 0.5 } };
+        const auto layered = play (s, 512, 3.0);
+        check ("The clip that began last turns the wheel, and then the one below goes on", layered.contains (at (1.25) + " b16383, " + at (1.25) + " n, " + at (1.75) + " b0, " + at (2.1) + " b10240"), layered);
+    }
+
     /** After any row of edits, a song must sound like the same song in an edit that was made from nothing. */
     void testRandomEdits (te::Engine& engine)
     {
@@ -730,6 +817,7 @@ int main()
     edit = nullptr;
     testAudioClips (engine);
     testAutomation (engine);
+    testWheels (engine);
     testRandomEdits (engine);
     testLimits (engine);
     return finish();

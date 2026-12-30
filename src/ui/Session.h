@@ -62,6 +62,9 @@ namespace ui
         /** True if a clip in the playlist turns this. */
         bool isAutomated (const song::Target&) const;
 
+        /** From 0 to 1, where automation has a knob right now. Nothing while the song stands still, or if it does not turn it. */
+        std::optional<double> getAutomatedValue (const song::Target&) const;
+
         /** The running parameter of an automation target, and what it gives. Only for plugins. */
         SongCompiler::PluginFactory::Knob getKnob (const song::Target&) const;
 

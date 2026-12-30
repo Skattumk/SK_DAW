@@ -71,6 +71,19 @@ namespace song
     /** Replaces the notes of a channel with a hit on every n-th step. */
     void fillSteps (Pattern&, int channel, int every, int pitch = 60);
 
+    /** Where a wheel is at a beat of the pattern. */
+    double getWheel (const std::vector<WheelMove>&, double beat);
+    double getWheel (const Pattern&, int channel, Wheel, double beat);
+
+    /** Drawn curves are made of steps of this many beats. */
+    constexpr double wheelStep = 1.0 / 32.0;
+
+    /** A line from one place to another. What is before and after it stays as it was. */
+    void drawWheel (Pattern&, int channel, Wheel, WheelMove from, WheelMove to);
+
+    /** One move from a keyboard. It replaces what was there after `since`, the last move in the same turn. */
+    void recordWheel (Pattern&, int channel, Wheel, WheelMove, std::optional<double> since);
+
     /** Short notes on the grid of sixteenths, all at the pitch of the channel, are shown as steps. Everything else belongs in the notes. */
     bool isStep (const Note&, int stepPitch);
 

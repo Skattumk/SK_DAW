@@ -115,8 +115,12 @@ namespace ui
     /** Automation, typing a value, and back to normal. */
     void showKnobMenu (Knob&, Session&);
 
+    /** From the 0 to 1 of automation to the value of the knob that it turns. */
+    double toKnobValue (const Session&, const song::Target&, double);
+
     /** A knob or a fader. One whole drag is one step in the undo history. */
-    class Knob : public juce::Slider
+    class Knob : public juce::Slider,
+                 private Session::Listener
     {
     public:
         Knob (Session& s, const juce::String& name, double low, double high, double normal, bool bipolar)
@@ -129,10 +133,13 @@ namespace ui
             setPopupDisplayEnabled (true, true, nullptr);
             setWantsKeyboardFocus (false);
             getProperties().set ("bipolar", bipolar);
+            session.addListener (this);
         }
 
         ~Knob() override
         {
+            session.removeListener (this);
+
             // Its window can be closed with a key while the mouse is still down.
             if (isInGesture)
                 session.endGesture();
@@ -143,6 +150,12 @@ namespace ui
 
         /** What automation turns when it turns this. Empty if it cannot. */
         std::optional<song::Target> target;
+
+        /** Where it is drawn: where automation has it while the song plays, and otherwise where the user has put it. */
+        double getShownValue() const        { return shown.value_or (getValue()); }
+
+        /** Called when automation has moved it. */
+        std::function<void()> onShownValueChange;
 
         /** Between the value and the number that the user types, for example in percent. */
         std::function<double (double)> toTyped, fromTyped;
@@ -180,7 +193,31 @@ namespace ui
         }
 
     private:
+        void playheadMoved() override
+        {
+            if (! isShowing())
+                return;
+
+            // The hand on it decides what it looks like.
+            const auto automated = target && ! isInGesture ? session.getAutomatedValue (*target) : std::nullopt;
+            const auto now = automated ? std::optional (juce::jlimit (getMinimum(), getMaximum(), toKnobValue (session, *target, *automated))) : std::nullopt;
+
+            if (std::exchange (shown, now) == now)
+                return;
+
+            if (shown)
+                getProperties().set ("shown", valueToProportionOfLength (*shown));
+            else
+                getProperties().remove ("shown");
+
+            repaint();
+
+            if (onShownValueChange != nullptr)
+                onShownValueChange();
+        }
+
         Session& session;
+        std::optional<double> shown;
         bool isInGesture = false;
     };
 

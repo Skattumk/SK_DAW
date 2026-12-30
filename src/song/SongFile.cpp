@@ -6,6 +6,7 @@
 #include <string_view>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 
 namespace song
 {
@@ -505,6 +506,26 @@ namespace
                     }
                 }
 
+            if (item.find ("wheels") != nullptr)
+                for (auto& part : needObjects (item, "wheels"))
+                {
+                    int channel = 0;
+                    std::string wheel;
+                    take (part, "channel", channel);
+                    take (part, "wheel", wheel);
+
+                    if (wheel != "bend" && wheel != "modulation")
+                        fail ("a wheel that is unknown");
+
+                    auto& moves = p.wheels[{ channel, wheel == "bend" ? Wheel::bend : Wheel::modulation }];
+
+                    for (auto& m : need (part, "list", Value::Type::list).items)
+                    {
+                        const auto& row = toRow (m, 2, "a move of a wheel");
+                        moves.push_back ({ row[0], row[1] });
+                    }
+                }
+
             s.patterns.push_back (std::move (p));
         }
 
@@ -690,7 +711,7 @@ bool isValid (const Song& s, std::string* why, States states)
              || ! check (isIndex (c.insert, s.inserts.size()), "the insert of a channel"))
             return false;
 
-    size_t numNotes = 0;
+    size_t numNotes = 0, numMoves = 0;
 
     for (auto& p : s.patterns)
     {
@@ -701,12 +722,26 @@ bool isValid (const Song& s, std::string* why, States states)
         {
             numNotes += notes.size();
 
-            if (! check (isIndex (channel, s.channels.size()), "the channel of some notes") || ! check (numNotes <= maxNotes, "the number of notes"))
+            if (! check (isIndex (channel, s.channels.size()), "the channel of some notes") || ! check (numNotes + numMoves <= maxNotes, "the number of notes"))
                 return false;
 
             for (auto& n : notes)
                 if (! check (inRange (n.startBeat, 0.0, maxPatternBeats) && inRange (n.lengthBeats, 1.0e-4, maxPatternBeats)
                               && inRange (n.pitch, 0, 127) && inRange (n.velocity, 1, 127), "a note"))
+                    return false;
+        }
+
+        for (auto& [key, moves] : p.wheels)
+        {
+            numMoves += moves.size();
+
+            if (! check (isIndex (key.first, s.channels.size()), "the channel of a wheel") || ! check (numNotes + numMoves <= maxNotes, "the number of moves"))
+                return false;
+
+            auto last = 0.0;
+
+            for (auto& m : moves)
+                if (! check (inRange (m.beat, std::exchange (last, m.beat), maxPatternBeats) && inRange (m.value, key.second == Wheel::bend ? -1.0 : 0.0, 1.0), "a move of a wheel"))
                     return false;
         }
     }
@@ -872,6 +907,21 @@ std::string toText (const Song& s)
             w.list ("list", entry.second, [&] (const Note& n) { row ({ n.startBeat, n.lengthBeats, (double) n.pitch, (double) n.velocity }, n.mute); }, "        ");
             w.text += "}";
         }, "      ");
+
+        if (! p.wheels.empty())
+        {
+            w.text += ", ";
+            w.list ("wheels", p.wheels, [&] (auto& entry)
+            {
+                w.text += "{";
+                w.field ("channel", entry.first.first);
+                w.field ("wheel", std::string (entry.first.second == Wheel::bend ? "bend" : "modulation"));
+                w.text += ", ";
+                w.list ("list", entry.second, [&] (const WheelMove& m) { row ({ m.beat, m.value }, false); }, "        ");
+                w.text += "}";
+            }, "      ");
+        }
+
         w.text += "}";
     });
 

@@ -367,6 +367,10 @@ void Look::refresh()
 
 void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float position, float, float, juce::Slider& s)
 {
+    // Automation can have it somewhere else, see ui::Knob.
+    if (const auto* shown = s.getProperties().getVarPointer ("shown"))
+        position = (float) *shown;
+
     drawKnob (g, juce::Rectangle<int> (x, y, w, h).toFloat(), position, s.getProperties()["bipolar"], s.isEnabled(),
               s.getProperties()["lit"] || s.isMouseOverOrDragging());
 }
@@ -378,6 +382,9 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, floa
 
     if (style != juce::Slider::LinearVertical)
         return LookAndFeel_V4::drawLinearSlider (g, x, y, w, h, position, 0.0f, 1.0f, style, s);
+
+    if (const auto* shown = s.getProperties().getVarPointer ("shown"))
+        position = area.getBottom() - (float) *shown * area.getHeight();
 
     // Engraved scale, slot, cap. The slider's own range is the mixer scale, so 0 dB lands on its mark.
     const auto cx = (float) juce::roundToInt (area.getCentreX());

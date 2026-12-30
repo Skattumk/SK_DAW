@@ -63,11 +63,13 @@ namespace ui
         LiveInput() = default;
         ~LiveInput() override                               { devices.clear(); }
 
-        /** One note, when it began or ended. */
+        /** One note, when it began or ended, or a wheel that was turned. */
         struct Event
         {
             double time = 0.0;          ///< getMillisecondCounterHiRes()
             int channel = 0, pitch = 0, velocity = 0;       ///< velocity 0 is the end of the note
+            std::optional<song::Wheel> wheel {};            ///< set: this wheel went to `value`, and there is no note
+            double value = 0.0;
         };
 
         /** Which channel the notes go to from now on. Notes that are held end where they began. */
@@ -80,7 +82,10 @@ namespace ui
         /** The pitches that are held right now, on any channel. */
         std::bitset<128> getHeldNotes();
 
-        /** The notes that began or ended since the last call. */
+        /** Where a wheel on the keyboard is now. */
+        double getWheel (song::Wheel);
+
+        /** The notes that began or ended since the last call, and the wheels that were turned. */
         std::vector<Event> takeEvents();
 
         /** Opens every MIDI input that is there, except those that the user has turned off. Call it when one comes or goes. */
@@ -106,6 +111,8 @@ namespace ui
         LiveQueue& getQueue (int channel);
         void send (int channel, const juce::MidiMessage&, double time);
         void addEvent (double time, int channel, int pitch, int velocity);
+        void restWheels();
+        void add (const Event&);
 
         std::mutex lock;                ///< between the windows and the MIDI devices. Never taken by the audio thread.
         std::vector<std::shared_ptr<LiveQueue>> queues;     ///< one for each channel
@@ -114,6 +121,7 @@ namespace ui
         std::bitset<128> sounding;
         int current = 0;
         bool isPedalDown = false;
+        std::map<song::Wheel, double> wheels;               ///< where they are on the keyboard. At rest if they are not here.
         std::set<std::pair<int, int>> sustained;            ///< channel and pitch of keys that are up, but still heard
         std::map<juce::String, std::unique_ptr<juce::MidiInput>> devices;       ///< by identifier. Closed first, because they call us.
         const std::shared_ptr<LiveClock> clock { std::make_shared<LiveClock>() };

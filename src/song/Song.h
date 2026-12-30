@@ -71,13 +71,28 @@ namespace song
         bool operator== (const Channel&) const = default;
     };
 
+    /** The two wheels on a keyboard. Bend goes from -1 to 1, and modulation from 0 to 1. Both are 0 at rest. */
+    enum class Wheel { bend, modulation };
+
+    /** Where a wheel is from one beat on, until the next move. */
+    struct WheelMove
+    {
+        double beat = 0.0;
+        double value = 0.0;
+
+        bool operator== (const WheelMove&) const = default;
+    };
+
     /** One reusable block holding notes for any number of channels. */
     struct Pattern
     {
+        using WheelKey = std::pair<int, Wheel>;     ///< the channel and which of its wheels
+
         std::string name;
         double lengthBeats = 4.0;
         std::map<int, std::vector<Note>> notesByChannel;
         int colour = 0;
+        std::map<WheelKey, std::vector<WheelMove>> wheels {};       ///< in order. A wheel is at rest until its first move, and after the pattern.
 
         bool operator== (const Pattern&) const = default;
     };

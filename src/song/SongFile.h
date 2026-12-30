@@ -28,8 +28,8 @@ namespace song
 
     constexpr double maxSeconds = 100000.0;                 ///< of a sound file
 
-    /** 2: audio, and clips that are cut. 3: automation. */
-    constexpr int fileVersion = 3;
+    /** 2: audio, and clips that are cut. 3: automation. 4: the wheels of a keyboard. */
+    constexpr int fileVersion = 4;
     constexpr size_t largestFile = 256 * 1024 * 1024;          ///< plugins can remember a lot
 
     std::string toText (const Song&);

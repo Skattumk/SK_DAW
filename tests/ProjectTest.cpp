@@ -518,6 +518,66 @@ namespace
         check ("Most knobs can be automated", numAutomated > 20, juce::String (numAutomated));
     }
 
+    /** The frequency of a steady tone, from how far it has to be moved to lie on top of itself */
+    double getFrequency (const juce::AudioBuffer<float>& b, int from, int length)
+    {
+        const auto* x = b.getReadPointer (0, from);
+        std::vector<double> likeness;
+        auto best = 0.0;
+
+        for (int lag = 40; lag < 1600; ++lag)
+        {
+            auto same = 0.0, power = 1.0e-9;
+
+            for (int i = 0; i < length - 1600; ++i)
+            {
+                same += x[i] * x[i + lag];
+                power += 0.5 * (x[i] * x[i] + x[i + lag] * x[i + lag]);
+            }
+
+            likeness.push_back (same / power);
+            best = juce::jmax (best, same / power);
+        }
+
+        for (size_t i = 1; i + 1 < likeness.size(); ++i)
+            if (likeness[i] > best * 0.97 && likeness[i] >= likeness[i - 1] && likeness[i] >= likeness[i + 1])
+                return 48000.0 / (40.0 + (double) i);
+
+        return 0.0;
+    }
+
+    /** All of our own synths follow the wheels of a keyboard, also in an export. */
+    void testWheels (te::Engine& engine)
+    {
+        std::cout << "\nWheels" << std::endl;
+        TemporaryFolder folder;
+        SessionRig rig (engine);
+        auto& session = rig.session;
+        const auto file = folder.getChildFile ("wheels.wav");
+
+        for (const char* sound : { "synth:bass", "synth:keys", "synth:lead", "surr:start.tomtbord" })
+        {
+            session.openSong (song::createEmptySong());
+            ui::actions::replaceSound (session, 0, sound, "x");
+            session.change ([] (song::Song& s) { s.patterns[0].notesByChannel[0] = { { 0.0, 4.0, 60, 100 } }; });
+            const auto plain = renderEffect (session, file);
+            session.change ([] (song::Song& s) { s.patterns[0].wheels[{ 0, song::Wheel::bend }] = { { 0.0, 1.0 }, { 2.0, 0.0 } }; });
+            const auto bent = renderEffect (session, file);
+            const auto beat = juce::roundToInt (60.0 / session.getSong().bpm * 48000.0);
+            const auto low = getFrequency (plain, beat / 2, beat), high = getFrequency (bent, beat / 2, beat), after = getFrequency (bent, beat * 5 / 2, beat);
+            check (juce::String (sound) + " bends two semitones up, and back", low > 100.0 && std::abs (high / low - 1.122) < 0.02 && std::abs (after / low - 1.0) < 0.01,
+                   juce::String (low, 1) + ", " + juce::String (high, 1) + ", " + juce::String (after, 1) + " Hz");
+
+            if (juce::String (sound).startsWith ("synth:"))
+            {
+                session.change ([] (song::Song& s) { s.patterns[0].wheels = { { { 0, song::Wheel::modulation }, { { 0.0, 1.0 } } } }; });
+                const auto bright = renderEffect (session, file);
+                const auto getEdge = [&] (const juce::AudioBuffer<float>& b) { auto sum = 0.0; for (int i = beat / 2; i < beat * 3 / 2; ++i) sum += std::abs (b.getSample (0, i) - b.getSample (0, i - 1)); return sum; };
+                check ("... and the modulation wheel makes it brighter", getEdge (bright) > getEdge (plain) * 1.03, juce::String (getEdge (bright) / getEdge (plain), 2));
+            }
+        }
+    }
+
     void testManyEffects (te::Engine& engine)
     {
         SessionRig rig (engine);
@@ -1025,6 +1085,7 @@ int main (int argc, char* argv[])
         if (wants ("sounds"))       testSounds (engine);
         if (wants ("export"))       testExport (engine);
         if (wants ("effects"))      { testEffects (engine); testManyEffects (engine); testEffectAutomation (engine); }
+        if (wants ("wheels"))       testWheels (engine);
         if (wants ("plugins"))      testPlugins (engine);
         if (wants ("surr"))         testSurr (engine);
         if (wants ("actions"))      testActions (engine);

@@ -32,6 +32,7 @@ namespace
                 if (control.parameter != nullptr)
                     knob->target = song::Target { song::Target::Kind::plugin, id, control.id };
 
+                knob->onShownValueChange = [this] { repaint(); };
                 knob->toTyped = [&control] (double v) { return effects::toTyped (control, v); };
                 knob->fromTyped = [&control] (double v) { return effects::fromTyped (control, v); };
 
@@ -65,7 +66,7 @@ namespace
                 g.drawFittedText (theme::utf8 (effect.controls[(size_t) i].name), cell.withHeight (18), juce::Justification::centred, 1, 0.8f);
                 g.setColour (theme::text);
                 g.setFont (theme::font (12.0f, true));
-                g.drawText (effects::describe (effect.controls[(size_t) i], knobs[(size_t) i]->getValue()), cell.withTop (cell.getBottom() - 20), juce::Justification::centred, false);
+                g.drawText (effects::describe (effect.controls[(size_t) i], knobs[(size_t) i]->getShownValue()), cell.withTop (cell.getBottom() - 20), juce::Justification::centred, false);
             }
         }
 
