@@ -896,6 +896,7 @@ namespace
         {
             juce::Component mainArea;
             mainArea.setBounds (0, 0, 1000, 700);
+            mainArea.addToDesktop (0);          // the windows belong to it, as they do in the app
             ui::PluginWindows windows (session, rig.settings, mainArea);
             const auto getWindow = []() -> juce::DocumentWindow*
             {
@@ -928,9 +929,10 @@ namespace
             if (auto* w = getWindow())
             {
                 const auto getShape = [&] { return (double) w->getContentComponent()->getWidth() / w->getContentComponent()->getHeight(); };
-                const auto shape = getShape();
+                const auto shape = 1080.0 / 700.0;
+                check ("... has the right shape from the start", std::abs (getShape() - shape) < 0.01, juce::String (getShape(), 3) + ", " + w->getBounds().toString());
                 const auto before = w->getBounds();
-                w->setBoundsConstrained (before.withSize (before.getWidth() * 3 / 4, before.getHeight() / 2));
+                w->setBoundsConstrained (before.withSize (before.getWidth() * 9 / 10, before.getHeight() * 7 / 10));     // still larger than the smallest it can be
                 pump (60);
                 check ("... and keeps its shape", std::abs (getShape() - shape) < 0.02 && w->getBounds() != before, juce::String (getShape(), 3) + " for " + juce::String (shape, 3) + ", " + w->getBounds().toString());
             }

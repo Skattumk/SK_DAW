@@ -167,7 +167,11 @@ public:
             bounds = bounds.constrainedWithin (display->userBounds.toNearestInt());
 
         setTopLeftPosition (bounds.getPosition());
+
+        // On Windows, the content of a new window can lose the height of a title bar while the window is made. With a real frame it gets the right size.
+        const auto wanted = getBounds();
         TopLevelWindow::addToDesktop();
+        setBounds (wanted);
         setVisible (true);
 
         // SURR has an undo of its own, which needs the keys at once.
