@@ -328,13 +328,12 @@ void drawWheel (Pattern& p, int channel, Wheel wheel, WheelMove from, WheelMove 
     tidyWheel (p, { channel, wheel });
 }
 
-void recordWheel (Pattern& p, int channel, Wheel wheel, WheelMove move, std::optional<double> since)
+void recordWheel (Pattern& p, int channel, Wheel wheel, WheelMove move, double until)
 {
     auto& moves = p.wheels[{ channel, wheel }];
     move.value = limitWheel (wheel, move.value);
 
-    // What was there while the wheel was turned is replaced.
-    std::erase_if (moves, [&] (auto& m) { return std::abs (m.beat - move.beat) < tiny || (since && m.beat > *since + tiny && m.beat < move.beat); });
+    std::erase_if (moves, [&] (auto& m) { return std::abs (m.beat - move.beat) < tiny || (m.beat > move.beat && m.beat < until - tiny); });
     moves.insert (std::upper_bound (moves.begin(), moves.end(), move.beat, [] (double b, auto& m) { return b < m.beat; }), move);
 }
 

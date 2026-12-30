@@ -133,7 +133,7 @@ void WheelPlayer::applyToBuffer (const te::PluginRenderContext& fc)
             send (w, time);
     };
 
-    // The input tells at the start of each block where the wheels stand.
+    // The input tells at the start of each block where the wheels stand, unless they are at rest.
     for (auto& m : incoming)
         if (m.getTimeStamp() > 0.0)
             break;
@@ -181,7 +181,7 @@ void WheelPlayer::applyToBuffer (const te::PluginRenderContext& fc)
             if (message.getChannel() == turned && fc.isPlaying)
             {
                 wheel.isInHand = true;
-                wheel.handUntil = start + time + 0.5;
+                wheel.handUntil = start + time + hold;
             }
 
             sendIfNew ((size_t) moved->first, time);
@@ -193,4 +193,7 @@ void WheelPlayer::applyToBuffer (const te::PluginRenderContext& fc)
     }
 
     playUntil (end - start - close);
+
+    for (size_t w = 0; w < numWheels; ++w)
+        inHand[w] = wheels[w].isInHand;
 }

@@ -75,7 +75,7 @@ namespace ui
     private:
         struct Held { double beat = 0.0; int pass = 0, velocity = 0; };
         struct DoneNote { int channel = 0, pass = 0; song::Note note; };
-        struct DoneMove { int channel = 0, pass = 0; song::Wheel wheel {}; song::WheelMove move; std::optional<double> since; };
+        struct DoneMove { int channel = 0, pass = 0; song::Wheel wheel {}; song::WheelMove move; double until = 0.0; };
 
         /** On its way into the song */
         struct Done
@@ -91,10 +91,8 @@ namespace ui
         {
             double value = 0.0;
             double written = 0.0;               ///< the last value that goes into the song
-            int writtenPass = -1;
+            int writtenPass = -1, turnedPass = -1;          ///< and when that was, and when somebody last turned it
             std::optional<DoneMove> waiting;    ///< the last move, until the next one is far enough away
-            double lastBeat = 0.0;
-            int lastPass = -1;
         };
 
         /** Where notes go. In the song that is a clip, which is known by its id, because patterns get other numbers
@@ -125,7 +123,7 @@ namespace ui
             double lastPosition = 0.0;
             std::map<std::pair<int, int>, Held> held;       ///< channel and pitch
             std::map<song::Pattern::WheelKey, Turning> wheels;
-            std::vector<DoneMove> atStart;                  ///< wheels that were turned already. Written with the next thing that is played.
+            std::vector<DoneMove> atStart;                  ///< wheels that were turned already. Written with the next thing that is played on their channel.
             bool isStartWritten = false;
             Done done;
             Destination destination;
@@ -150,10 +148,11 @@ namespace ui
         void leaveWheel (int channel, song::Wheel, double beat, int pass);
         void moveWheel (int channel, song::Wheel, double value, double beat, int pass);
         void endMove (Turning&);
-        void startWheels();
+        void startWheels (double beat);
         void setStart (int channel, song::Wheel, double value, double beat, int pass);
-        void addStart();
+        void addStart (int channel, double beat, int pass);
         bool isTurnedBySong (int channel, song::Wheel, double beat) const;
+        bool isHeardOverSong (int channel, song::Wheel, double beat, int pass);
         void writeNotes (double position);
         bool insert (Destination&, const Done&);
         bool openInput();

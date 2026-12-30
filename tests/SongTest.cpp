@@ -452,10 +452,10 @@ namespace
 
             // Two rounds from a keyboard. The second one is turned between beat 1 and 2.
             for (int i = 0; i < 8; ++i)
-                recordWheel (p, 0, modulation, { i * 0.5, 0.1 * (i + 1) }, i > 0 ? std::optional (i * 0.5 - 0.5) : std::nullopt);
+                recordWheel (p, 0, modulation, { i * 0.5, 0.1 * (i + 1) }, i * 0.5 + 1.0);
 
-            recordWheel (p, 0, modulation, { 1.1, 0.9 }, {});
-            recordWheel (p, 0, modulation, { 1.9, 0.95 }, 1.1);
+            recordWheel (p, 0, modulation, { 1.1, 0.9 }, 2.0);
+            recordWheel (p, 0, modulation, { 1.9, 0.95 }, 2.0);
             const auto& moves = p.wheels.at ({ 0, modulation });
             check ("A new turn replaces what was under it, and nothing else", moves.size() == 9 && at (1.05, 0, modulation) == 0.1 * 3 && at (1.6, 0, modulation) == 0.9 && at (1.95, 0, modulation) == 0.95
                                                                                 && at (2.0, 0, modulation) == 0.1 * 5, std::to_string (moves.size()));
@@ -473,7 +473,7 @@ namespace
             check ("A pattern with only a wheel is not empty", ! isEmpty (s.patterns[0]));
             setLength (s.patterns[0], 2.0);
             check ("A shorter pattern loses what is after its end", wheels.at ({ 2, modulation }).back().beat < 2.0);
-            recordWheel (s.patterns[0], 2, modulation, { 5.0, 0.5 }, {});
+            recordWheel (s.patterns[0], 2, modulation, { 5.0, 0.5 }, 6.0);
             growToFit (s.patterns[0]);
             check ("A recorded turn after the end makes it longer", s.patterns[0].lengthBeats == 8.0 && isValid (s));
         }

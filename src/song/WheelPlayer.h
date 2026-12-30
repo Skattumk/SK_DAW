@@ -16,7 +16,8 @@
 
     Whoever plays has wheels too. Where no clip turns a wheel, it is where it stands on the keyboard. Where a clip does, the
     song decides until somebody turns the wheel. From then on it is in their hand, until the song has something new for it
-    a little later, or starts somewhere else. That is also what a recording of it sounds like afterwards.
+    at least `hold` seconds after the last touch, or starts somewhere else. Recorder and SongCompiler follow the same rule,
+    so that a recording over an old curve sounds the way it did when it was made.
 */
 class WheelPlayer : public SilentPlugin
 {
@@ -28,6 +29,9 @@ public:
 
     /** Instead of a value: from here on, no clip turns the wheel. It is also like that before the first move. */
     static constexpr float noClip = 2.0f;
+
+    /** Seconds after a touch when what the song already had for the wheel does not count. */
+    static constexpr double hold = 0.5;
 
     /** A wheel on the keyboard comes in on one of these MIDI channels. The instrument gets everything on the first one. */
     static constexpr int turned = 1;            ///< somebody turns it now
@@ -43,6 +47,9 @@ public:
     void setMoves (Moves);
 
     static juce::MidiMessage toMessage (song::Wheel, double value, int midiChannel = turned);
+
+    /** Any thread: whether the wheel is in the hand of whoever plays, and not where the song has it. */
+    bool isInHand (song::Wheel w) const                         { return inHand[(size_t) w]; }
 
     /** The wheel of a message and where it is now, if it is about one. */
     static std::optional<std::pair<song::Wheel, double>> fromMessage (const juce::MidiMessage&);
@@ -88,6 +95,7 @@ private:
 
     Parcel* current = nullptr;
     std::array<State, numWheels> wheels;
+    std::array<std::atomic<bool>, numWheels> inHand {};         ///< for the other threads
     bool isKnown = false;                                       ///< false when the instrument can have forgotten what it was sent
     bool wasPlaying = false;
     double expected = 0.0;                                      ///< where the next block begins if nothing jumps

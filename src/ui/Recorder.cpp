@@ -307,7 +307,7 @@ void Recorder::selectionChanged()
     recordInto (session.getPattern());
 
     if (take->hasBegun)
-        startWheels();
+        startWheels (take->lastPosition);
 }
 
 void Recorder::update()
@@ -340,7 +340,7 @@ void Recorder::update()
     if (! take->hasBegun && (take->destination.isSong ? position >= take->start - 0.01 : take->pass >= take->firstPass))
     {
         take->hasBegun = true;
-        startWheels();
+        startWheels (take->destination.isSong ? take->start : 0.0);
         session.setCountIn (0.0, 0.0);
         changed();
     }
@@ -388,7 +388,7 @@ void Recorder::handleEvent (const LiveInput::Event& e, const LiveClock::Reading&
         pass = take->firstPass;
     }
 
-    addStart();
+    addStart (e.channel, beat, pass);
     endNote (e.channel, e.pitch, beat, pass, length);
     take->held[{ e.channel, e.pitch }] = { beat, pass, e.velocity };
 }
@@ -453,11 +453,11 @@ void Recorder::handleWheel (const LiveInput::Event& e, double beat, int pass)
         beat = take->destination.isSong ? take->start : 0.0;
         pass = juce::jmax (pass, take->firstPass);
 
-        if (! take->isStartWritten)
+        if (! take->isStartWritten && ! isHeardOverSong (e.channel, *e.wheel, beat, pass))
             return setStart (e.channel, *e.wheel, e.value, beat, pass);
     }
 
-    if (e.isTurned)
+    if (e.isTurned || (e.value != 0.0 && isHeardOverSong (e.channel, *e.wheel, beat, pass)))
         moveWheel (e.channel, *e.wheel, e.value, beat, pass);
     else if (e.value == 0.0)
         leaveWheel (e.channel, *e.wheel, beat, pass);
@@ -465,38 +465,37 @@ void Recorder::handleWheel (const LiveInput::Event& e, double beat, int pass)
         setStart (e.channel, *e.wheel, e.value, beat, pass);
 }
 
-/** The wheel now belongs to another channel. What it did here has to come to an end. */
+/** The wheel now belongs to another channel. What it did here has to come to an end, unless the song has taken it back. */
 void Recorder::leaveWheel (int channel, song::Wheel wheel, double beat, int pass)
 {
     setStart (channel, wheel, 0.0, beat, pass);
+    const auto& turning = take->wheels[{ channel, wheel }];
+    const bool onlyStood = turning.writtenPass == pass && turning.turnedPass != pass;
 
-    // Since the pattern began again, the song has it, and not the hand.
-    if (const auto& turning = take->wheels[{ channel, wheel }]; turning.written != 0.0 && turning.writtenPass == pass)
+    if (turning.written != 0.0 && (onlyStood || session.isWheelInHand (channel, wheel)))
         moveWheel (channel, wheel, 0.0, beat, pass);
 }
 
 /** A wheel sends far more than anybody hears. */
 void Recorder::moveWheel (int channel, song::Wheel wheel, double value, double beat, int pass)
 {
+    addStart (channel, beat, pass);
     auto& turning = take->wheels[{ channel, wheel }];
-    const auto shortest = 0.01 * session.getSong().bpm / 60.0;
-    addStart();
     turning.written = value;
-    turning.writtenPass = pass;
+    turning.writtenPass = turning.turnedPass = pass;
 
-    if (auto& waiting = turning.waiting; waiting && waiting->pass == pass && beat - waiting->move.beat < shortest)
+    // What the song already had is not heard until a while after this, see WheelPlayer. So it should not come back later either.
+    const auto until = beat + session.toBeats (session.getOutputDelay() + WheelPlayer::hold);
+
+    if (auto& waiting = turning.waiting; waiting && waiting->pass == pass && beat - waiting->move.beat < session.toBeats (0.01))
     {
         waiting->move.value = value;
+        waiting->until = until;
         return;
     }
 
     endMove (turning);
-
-    // Moves right after each other are one turn, and replace what was there from before.
-    const bool goesOn = turning.lastPass == pass && beat - turning.lastBeat < 1.0;
-    turning.waiting = DoneMove { channel, pass, wheel, { beat, value }, goesOn ? std::optional (turning.lastBeat) : std::nullopt };
-    turning.lastBeat = beat;
-    turning.lastPass = pass;
+    turning.waiting = DoneMove { channel, pass, wheel, { beat, value }, until };
 }
 
 void Recorder::endMove (Turning& turning)
@@ -507,24 +506,34 @@ void Recorder::endMove (Turning& turning)
     turning.waiting.reset();
 }
 
-void Recorder::startWheels()
+/** Where the wheels are when the recording begins, or goes on in another pattern. */
+void Recorder::startWheels (double beat)
 {
     if (take->isAudio)
         return;
 
     take->wheels.clear();
     take->atStart.clear();
-    const auto channel = session.getChannel();
+    take->isStartWritten = false;
+    const auto channel = session.getChannel(), pass = juce::jmax (take->pass, take->firstPass);
 
     for (auto wheel : { song::Wheel::bend, song::Wheel::modulation })
     {
         const auto value = session.getLiveInput().getWheel (wheel);
         take->wheels[{ channel, wheel }].value = value;
-        setStart (channel, wheel, value, take->destination.isSong ? take->start : 0.0, juce::jmax (take->pass, take->firstPass));
+
+        if (isHeardOverSong (channel, wheel, beat, pass))
+            moveWheel (channel, wheel, value, beat, pass);
+        else
+            setStart (channel, wheel, value, beat, pass);
     }
+
+    // A note that was a little early
+    if (! take->held.empty() || ! take->done.notes.empty())
+        addStart (channel, beat, pass);
 }
 
-/** Then WheelPlayer lets the song decide where the wheel is, and what is on the keyboard is not heard. */
+/** Then WheelPlayer lets the song decide where the wheel is, unless it is in somebody's hand. */
 bool Recorder::isTurnedBySong (int channel, song::Wheel wheel, double beat) const
 {
     const auto& song = session.getSong();
@@ -539,33 +548,53 @@ bool Recorder::isTurnedBySong (int channel, song::Wheel wheel, double beat) cons
     });
 }
 
+/** The song has something for the wheel, or gets it in a moment, but the hand on the keyboard is what sounds. */
+bool Recorder::isHeardOverSong (int channel, song::Wheel wheel, double beat, int pass)
+{
+    return session.isWheelInHand (channel, wheel) && (take->wheels[{ channel, wheel }].writtenPass == pass || isTurnedBySong (channel, wheel, beat));
+}
+
 /** A wheel that is turned already, when the recording begins or when it comes along to another channel. */
 void Recorder::setStart (int channel, song::Wheel wheel, double value, double beat, int pass)
 {
     std::erase_if (take->atStart, [&] (auto& d) { return d.channel == channel && d.wheel == wheel; });
 
-    if (value != 0.0 && ! isTurnedBySong (channel, wheel, beat))
-        take->atStart.push_back ({ channel, pass, wheel, { beat, value }, {} });
+    if (value != 0.0)
+        take->atStart.push_back ({ channel, pass, wheel, { beat, value }, beat });
 }
 
-void Recorder::addStart()
+void Recorder::addStart (int channel, double beat, int pass)
 {
     take->isStartWritten = true;
 
-    for (auto& d : std::exchange (take->atStart, {}))
+    std::erase_if (take->atStart, [&] (auto d)
     {
+        if (d.channel != channel)
+            return false;
+
         // Nothing was played until the pattern began again. Then the wheel has been there since its first beat.
-        if (! take->destination.isSong && d.pass < take->pass)
+        if (! take->destination.isSong && d.pass < pass)
         {
-            d.pass = take->pass;
+            d.pass = pass;
             d.move.beat = 0.0;
         }
 
-        auto& turning = take->wheels[{ d.channel, d.wheel }];
+        // Where the song has the wheel, it is not heard. It waits until the clip has ended.
+        if (isTurnedBySong (channel, d.wheel, d.move.beat))
+        {
+            if (! take->destination.isSong || isTurnedBySong (channel, d.wheel, beat))
+                return false;
+
+            d.move.beat = beat;
+        }
+
+        d.until = d.move.beat;
+        auto& turning = take->wheels[{ channel, d.wheel }];
         turning.written = d.move.value;
         turning.writtenPass = d.pass;
         take->done.moves.push_back (d);
-    }
+        return true;
+    });
 }
 
 /** Puts notes into the song once the playhead is well past them. Earlier, they would be heard a second time. */
@@ -649,7 +678,7 @@ bool Recorder::insert (Destination& to, const Done& done)
             if (auto* pattern = getPattern (move.beat, 0.0); pattern != nullptr && d.channel < (int) s.channels.size())
             {
                 const auto toPattern = move.beat - d.move.beat;
-                song::recordWheel (*pattern, d.channel, d.wheel, move, d.since ? std::optional (*d.since + toPattern) : std::nullopt);
+                song::recordWheel (*pattern, d.channel, d.wheel, move, d.until + toPattern);
                 song::growToFit (*pattern);
             }
         }

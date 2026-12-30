@@ -283,47 +283,111 @@ namespace
 
 void SongCompiler::syncWheels (const song::Song& s)
 {
-    std::map<song::Pattern::WheelKey, std::vector<Part>> clipsOfWheel;
+    struct Clip
+    {
+        double from = 0.0, to = 0.0, toSong = 0.0;
+        const std::vector<song::WheelMove>* moves = nullptr;
+    };
+
+    std::map<song::Pattern::WheelKey, std::vector<Clip>> clipsOfWheel;
 
     for (auto& p : s.playlist)
         if (p.kind == song::Placement::Kind::pattern && ! s.patterns[(size_t) p.item].wheels.empty())
             for (auto& [key, moves] : s.patterns[(size_t) p.item].wheels)
                 if (const auto length = song::getLength (s, p); ! moves.empty() && length > 0.0)
-                    clipsOfWheel[key].push_back ({ &p, p.startBeat, p.startBeat + length });
+                    clipsOfWheel[key].push_back ({ p.startBeat, p.startBeat + length, p.startBeat - p.offset, &moves });
 
     std::vector<WheelPlayer::Moves> all (channelTracks.size());
 
-    for (auto& [key, clipsOfKey] : clipsOfWheel)
+    for (auto& [key, clips] : clipsOfWheel)
     {
         auto& moves = all[(size_t) key.first][(size_t) key.second];
         const auto add = [&] (double beat, float value)
         {
-            const auto seconds = beat * 60.0 / s.bpm;
-
             // The last one at a place counts.
-            if (! moves.empty() && seconds <= moves.back().first)
+            if (const auto seconds = beat * 60.0 / s.bpm; ! moves.empty() && seconds <= moves.back().first)
                 moves.back().second = value;
-            else if (value != (moves.empty() ? WheelPlayer::noClip : moves.back().second))
+            else
                 moves.push_back ({ seconds, value });
         };
 
-        for (const auto& [clip, from, to] : findParts (std::move (clipsOfKey)))
+        // Clips can lie on top of each other, for example when a wheel is recorded over an old curve. Then the newest move
+        // counts, except that a clip further back in the playlist, which was made earlier, waits as it would for a hand.
+        enum What { ends, begins, moved };
+        struct Event { double beat; What what; int clip; float value; };
+        std::vector<Event> events;
+
+        for (int i = 0; i < (int) clips.size(); ++i)
         {
-            const auto& pattern = s.patterns[(size_t) clip->item].wheels.at (key);
-            const auto toSong = clip->startBeat - clip->offset;
-            add (from, (float) song::getWheel (pattern, from - toSong + tolerance));
+            const auto& c = clips[(size_t) i];
+            auto it = std::upper_bound (c.moves->begin(), c.moves->end(), c.from - c.toSong + tolerance, [] (double b, auto& m) { return b < m.beat; });
+            events.push_back ({ c.from, begins, i, 0.0f });
+            events.push_back ({ c.to, ends, i, 0.0f });
 
-            for (auto it = std::upper_bound (pattern.begin(), pattern.end(), from - toSong + tolerance, [] (double b, auto& m) { return b < m.beat; });
-                 it != pattern.end() && it->beat + toSong < to - tolerance; ++it)
-                add (it->beat + toSong, (float) it->value);
+            if (it != c.moves->begin())
+                events.push_back ({ c.from, moved, i, (float) std::prev (it)->value });
 
-            add (to, WheelPlayer::noClip);
+            for (; it != c.moves->end() && it->beat + c.toSong < c.to - tolerance; ++it)
+                events.push_back ({ it->beat + c.toSong, moved, i, (float) it->value });
+        }
+
+        std::sort (events.begin(), events.end(), [] (auto& a, auto& b) { return std::tie (a.beat, a.what, a.clip) < std::tie (b.beat, b.what, b.clip); });
+
+        std::vector<float> values (clips.size());
+        std::set<std::pair<double, int>> latest;            // of the clips that play and have moved the wheel: when, and which one
+        std::vector<double> lastMove (clips.size(), -1.0);
+        int decides = -1, numPlaying = 0;
+        const auto holdBeats = WheelPlayer::hold * s.bpm / 60.0;
+
+        for (const auto& [beat, what, clip, value] : events)
+        {
+            const auto i = (size_t) clip;
+
+            if (what == begins)
+            {
+                // At rest until its first move, if no other clip has it
+                ++numPlaying;
+
+                if (decides < 0)
+                    add (beat, 0.0f);
+            }
+            else if (what == moved)
+            {
+                const auto isFree = decides < 0 || clip >= decides || beat >= lastMove[(size_t) decides] + holdBeats - tolerance;
+                latest.erase ({ lastMove[i], clip });
+                latest.insert ({ lastMove[i] = beat, clip });
+                values[i] = value;
+
+                if (isFree)
+                {
+                    decides = clip;
+                    add (beat, value);
+                }
+            }
+            else
+            {
+                --numPlaying;
+                latest.erase ({ lastMove[i], clip });
+
+                if (clip == decides)
+                    decides = latest.empty() ? -1 : latest.rbegin()->second;
+                else if (decides >= 0 || numPlaying > 0)
+                    continue;
+
+                add (beat, decides >= 0 ? values[(size_t) decides] : numPlaying > 0 ? 0.0f : WheelPlayer::noClip);
+            }
         }
     }
 
     for (size_t i = 0; i < all.size(); ++i)
         if (auto* player = dynamic_cast<WheelPlayer*> (wheelPlayers[i].get()))
             player->setMoves (std::move (all[i]));
+}
+
+bool SongCompiler::isWheelInHand (int channel, song::Wheel wheel) const
+{
+    const auto* player = channel >= 0 && channel < (int) wheelPlayers.size() ? dynamic_cast<const WheelPlayer*> (wheelPlayers[(size_t) channel].get()) : nullptr;
+    return player != nullptr && player->isInHand (wheel);
 }
 
 void SongCompiler::syncPatternClips (const song::Song& s)

@@ -1057,14 +1057,95 @@ namespace
             check ("... and begins in the other", second.size() == 2 && first.size() == 2 && std::abs (second[0].value - 0.8) < 0.01 && std::abs (second[0].beat - first[1].beat) < 0.01 && second[1].value == 0.0);
         }
 
-        // Another sound, while the wheel is up
+        const auto playNote = [&]
+        {
+            live.noteOn (session.getChannel(), 60, 100);
+            player.run (0.1);
+            live.noteOff (session.getChannel(), 60);
+        };
+
+        // There and back again, and a pattern without anything in it where the wheel is up all the time
+        open (song);
+        record();
+        player.run (0.2);
+        turn (modulation, 0.8);
+        player.run (0.2);
+        session.selectChannel (1);
+        player.run (0.2);
+        session.selectChannel (0);
+        player.run (0.2);
+        const auto noteAt = session.getPosition();
+        playNote();
+        player.run (0.3);
+        recorder.stop();
+        recorder.setArmed (false);
+        check ("A wheel that comes back to a channel is recorded there again", std::abs (song::getWheel (session.getSong().patterns[0], 0, modulation, noteAt) - 0.8) < 0.01
+                                                                                 && song::getWheel (session.getSong().patterns[0], 0, modulation, noteAt - 0.6) == 0.0 && getMoves (1, modulation).empty());
+        open (song);
+        record();
+        waitForBeat (1.0);
+        waitForBeat (1.0);
+        playNote();
+        player.run (0.3);
+        recorder.stop();
+        recorder.setArmed (false);
+        {
+            const auto moves = getMoves (0, modulation);
+            check ("One that stood there for a whole round is there from the first beat", moves.size() == 1 && moves[0].beat == 0.0 && std::abs (moves[0].value - 0.8) < 0.01);
+        }
+
+        // Over an old curve: in the pattern, and in the song with clips on top of each other
         withWheel = song;
-        withWheel.patterns[0].notesByChannel[0] = { { 0.0, 4.0, 60, 100 } };
+        withWheel.patterns[0].notesByChannel[0] = { { 0.0, 0.25, 40, 100 } };
+        withWheel.patterns[0].wheels[{ 0, modulation }] = { { 0.0, 0.1 }, { 1.0, 0.2 }, { 1.75, 0.3 }, { 3.0, 0.4 } };
+        withWheel.playlist = { { 1, 0, 0.0, 0 } };
+
+        for (auto isSong : { false, true })
+        {
+            turn (modulation, 0.0);
+            open (withWheel);
+            session.setSongMode (isSong);
+            record();
+
+            while (session.isPlaying() && session.getPosition() < 1.4)
+                player.run (0.01);
+
+            turn (modulation, 0.8);
+            player.run (0.05);
+            turn (modulation, 0.7);
+
+            while (session.isPlaying() && session.getPosition() < 3.4)
+                player.run (0.01);
+
+            const auto whileRecording = getHeard (0).replace ("n ", "");
+            recorder.stop();
+            recorder.setArmed (false);
+            session.setPosition (0.0);
+            player.run (0.1);
+            getHeard (0);
+            session.play();
+
+            while (session.isPlaying() && session.getPosition() < 3.4)
+                player.run (0.01);
+
+            const auto afterwards = getHeard (0).replace ("n ", "");
+            session.stop();
+            check (isSong ? "... and in the song" : "Over an old curve, a recording sounds as it did when it was made", whileRecording.endsWith ("m13 m25 m102 m89 m51") && afterwards.endsWith ("m13 m25 m102 m89 m51"), whileRecording + " | " + afterwards);
+        }
+
+        turn (modulation, 0.0);
+
+        // Another sound, while the wheel is up. The pattern is long, so that it does not start again before the last note.
+        withWheel = song;
+        withWheel.patterns[0].lengthBeats = 16.0;
+        withWheel.patterns[0].notesByChannel[0] = { { 0.0, 2.0, 60, 100 }, { 5.0, 2.0, 60, 100 } };
         withWheel.patterns[0].wheels[{ 0, bend }] = { { 0.0, 1.0 } };
         open (withWheel);
-        const auto getPitch = [&]
+        const auto getPitch = [&] (double beat)
         {
-            waitForBeat (1.0);
+            while (session.isPlaying() && session.getPosition() < beat)
+                player.run (0.01);
+
             player.run (0.5);
             const auto& x = player.heard;
             double best = 0.0;
@@ -1091,9 +1172,9 @@ namespace
             return sampleRate / period;
         };
         session.play();
-        const auto before = getPitch();
+        const auto before = getPitch (0.5);
         ui::actions::replaceSound (session, 0, "synth:keys", "Keys");
-        const auto after = getPitch();
+        const auto after = getPitch (5.5);
         check ("A new sound knows about the wheels at once", std::abs (before - 293.7) < 5.0 && std::abs (after - 293.7) < 5.0, juce::String (before, 1) + " and " + juce::String (after, 1) + " Hz");
         session.stop();
     }

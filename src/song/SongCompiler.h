@@ -103,6 +103,9 @@ public:
     /** From 0 to 1, where automation has a knob at this beat of the song from the last sync(). Nothing if it does not turn it. */
     std::optional<double> getAutomatedValue (const song::Song&, const song::Target&, double beat) const;
 
+    /** Whether a wheel is in the hand of whoever plays right now, and not where the song has it. */
+    bool isWheelInHand (int channel, song::Wheel) const;
+
     /** The running plugin with this id, or nullptr if it could not be made. */
     te::Plugin* getPlugin (int id) const;
 

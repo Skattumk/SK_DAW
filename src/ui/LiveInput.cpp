@@ -29,9 +29,12 @@ namespace
             const auto now = juce::Time::getMillisecondCounterHiRes();
             const auto length = fc.bufferNumSamples / juce::jmax (1.0, sampleRate);
 
-            // WheelPlayer comes next. It is new whenever the instrument is, so it is told again and again.
-            fc.bufferForMidiMessages->addMidiMessage (juce::MidiMessage::pitchWheel (WheelPlayer::standing, queue->bend), 0.0, {});
-            fc.bufferForMidiMessages->addMidiMessage (juce::MidiMessage::controllerEvent (WheelPlayer::standing, 1, queue->modulation), 0.0, {});
+            // WheelPlayer comes next. It is new whenever the instrument is, so it is told again and again about a wheel that is up.
+            if (queue->bend != 8192)
+                fc.bufferForMidiMessages->addMidiMessage (juce::MidiMessage::pitchWheel (WheelPlayer::standing, queue->bend), 0.0, {});
+
+            if (queue->modulation != 0)
+                fc.bufferForMidiMessages->addMidiMessage (juce::MidiMessage::controllerEvent (WheelPlayer::standing, 1, queue->modulation), 0.0, {});
 
             queue->take ([&] (const juce::MidiMessage& m, double time)
             {

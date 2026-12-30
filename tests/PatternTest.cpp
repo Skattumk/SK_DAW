@@ -468,6 +468,45 @@ namespace
 
         thread.join();
         check ("The last change always arrives", numLost == 0, juce::String (numLost) + " lost");
+
+        // What is played now comes in after the notes of the clips, whenever it was played.
+        const auto describe = [&]
+        {
+            juce::StringArray result;
+
+            for (auto& m : midi)
+                result.add (juce::String (juce::roundToInt (m.getTimeStamp() * 1000.0)) + (m.isNoteOn() ? "n" : m.isPitchWheel() ? "b" + juce::String (m.getPitchWheelValue()) : "?"));
+
+            return result.joinIntoString (" ");
+        };
+        const auto playWith = [&] (double start, std::vector<std::pair<double, juce::MidiMessage>> messages, bool isAllNotesOff)
+        {
+            midi.clear();
+            midi.isAllNotesOff = isAllNotesOff;
+
+            for (auto& [time, m] : messages)
+                midi.addMidiMessage (m, time, {});
+
+            te::PluginRenderContext context (&audio, juce::AudioChannelSet::stereo(), 0, 480, &midi, 0.0,
+                                             { tracktion::TimePosition::fromSeconds (start), tracktion::TimePosition::fromSeconds (start + 0.01) }, true, false, false, false);
+            player->applyToBuffer (context);
+            return describe();
+        };
+        const auto note = juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100);
+        const auto turn = [] (double value) { return WheelPlayer::toMessage (song::Wheel::bend, value); };
+        player->setMoves ({ { { { 0.0, 0.0f }, { 2.004, 0.5f }, { 2.6, 1.0f } }, {} } });
+        playWith (1.99, {}, false);
+        const auto sorted = playWith (2.0, { { 0.006, note }, { 0.002, turn (-1.0) } }, false);
+        check ("A wheel in the hand comes before a later note, and the song waits", sorted == "2b0 6n" && player->isInHand (song::Wheel::bend), sorted);
+        const auto again = playWith (2.01, { { 0.006, note } }, true);
+        check ("After silence the instrument is told again", again == "0b0 6n", again);
+        juce::String later;
+
+        for (int i = 2; i < 61; ++i)
+            if (const auto text = playWith (2.0 + i * 0.01, {}, false); text.isNotEmpty())
+                later << i << ":" << text << " ";
+
+        check ("... and then the song has something new", later == "60:0b16383 " && ! player->isInHand (song::Wheel::bend), later);
         player->baseClassDeinitialise();
     }
 

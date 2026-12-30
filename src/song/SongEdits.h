@@ -81,8 +81,8 @@ namespace song
     /** A line from one place to another. What is before and after it stays as it was. */
     void drawWheel (Pattern&, int channel, Wheel, WheelMove from, WheelMove to);
 
-    /** One move from a keyboard. It replaces what was there after `since`, the last move in the same turn. */
-    void recordWheel (Pattern&, int channel, Wheel, WheelMove, std::optional<double> since);
+    /** One move from a keyboard. It replaces what was there from the same moment, and before the beat `until`. */
+    void recordWheel (Pattern&, int channel, Wheel, WheelMove, double until);
 
     /** Short notes on the grid of sixteenths, all at the pitch of the channel, are shown as steps. Everything else belongs in the notes. */
     bool isStep (const Note&, int stepPitch);

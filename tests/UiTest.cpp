@@ -659,6 +659,23 @@ namespace
         check ("... and it is drawn", countBright (3.5, 0.2) > 5 && countBright (3.5, 0.8) == 0 && countBright (0.6, 0.5) > 5 && countBright (0.6, 0.2) == 0,
                juce::String (countBright (3.5, 0.2)) + ", " + juce::String (countBright (3.5, 0.8)) + ", " + juce::String (countBright (0.6, 0.5)) + ", " + juce::String (countBright (0.6, 0.2)));
         check ("The velocities are still there", choose ("Velocity"));
+
+        // A pattern with nothing but a wheel, and then back to the first one
+        const auto getShown = [&]
+        {
+            drag ({ { 30.0f, 460.0f } });
+
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                if (it.getItem().isTicked)
+                    return it.getItem().text;
+
+            return juce::String();
+        };
+        session.change ([&] (song::Song& s) { s.patterns.push_back ({ "Wheel", 4.0 }); s.patterns.back().wheels[{ 0, modulation }] = { { 1.0, 0.5 } }; });
+        session.selectPattern (1);
+        check ("A pattern with only a wheel shows it", getShown().startsWith ("Mod-hjul"), getShown());
+        session.selectPattern (0);
+        check ("... and the others go on as before", getShown() == "Velocity", getShown());
     }
 
     void testPlaylist (te::Engine& engine)

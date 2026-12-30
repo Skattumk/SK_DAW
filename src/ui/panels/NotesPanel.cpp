@@ -806,7 +806,7 @@ namespace
         juce::PopupMenu createLaneMenu()
         {
             juce::PopupMenu menu;
-            const auto choose = [this] (std::optional<song::Wheel> w) { return [safe = SafePointer<NotesPanel> (this), w] { if (safe != nullptr) { safe->wheel = w; safe->repaint(); } }; };
+            const auto choose = [this] (std::optional<song::Wheel> w) { return [safe = SafePointer<NotesPanel> (this), w] { if (safe != nullptr) { safe->wheel = safe->chosenWheel = w; safe->repaint(); } }; };
             menu.addItem ("Velocity", true, ! wheel, choose ({}));
 
             for (auto w : { song::Wheel::bend, song::Wheel::modulation })
@@ -1040,6 +1040,8 @@ namespace
                 resized();
 
                 // Without any notes, a wheel would be easy to miss.
+                wheel = chosenWheel;
+
                 if (! wheel && getNotes().empty())
                     for (auto w : { song::Wheel::modulation, song::Wheel::bend })
                         if (! getMoves (w).empty())
@@ -1111,7 +1113,7 @@ namespace
         std::bitset<128> sounding;
         double scroll = 0.0, scrollX = 0.0, beatWidth = 80.0, grab = 0.0, lastLength = 1.0, lengthBefore = 4.0;
         int lastVelocity = 100;
-        std::optional<song::Wheel> wheel;               ///< what the lane under the notes shows. Empty: the velocities.
+        std::optional<song::Wheel> wheel, chosenWheel;  ///< what the lane under the notes shows, and what the user wants there. Empty: the velocities.
         juce::String hoverText;
         bool fit = true, muteTo = true, ownChange = false, isResting = false;
         Marquee marquee;
