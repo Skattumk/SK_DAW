@@ -549,6 +549,10 @@ namespace
                 take (item, "volumeDb", a.volumeDb);
                 take (item, "pan", a.pan);
                 take (item, "colour", a.colour);
+                take (item, "bpm", a.bpm);
+                bool changesPitch = false;
+                take (item, "changesPitch", changesPitch);
+                a.keepsPitch = ! changesPitch;
                 s.audio.push_back (std::move (a));
             }
 
@@ -675,7 +679,7 @@ bool isValid (const Song& s, std::string* why, States states)
          || ! check (! s.patterns.empty() && s.patterns.size() <= maxPatterns, "the number of patterns")
          || ! check (! s.tracks.empty() && s.tracks.size() <= maxTracks, "the number of tracks")
          || ! check (s.playlist.size() <= maxClips, "the number of clips")
-         || ! check (inRange (s.bpm, 10.0, 999.0), "the tempo")
+         || ! check (inRange (s.bpm, minBpm, maxBpm), "the tempo")
          || ! check (inRange (s.masterDb, -200.0, 24.0), "the master volume")
          || ! check (inRange (s.loopStart, 0.0, maxSongBeats) && inRange (s.loopEnd, s.loopStart, maxSongBeats), "the loop"))
         return false;
@@ -755,7 +759,7 @@ bool isValid (const Song& s, std::string* why, States states)
 
     for (auto& a : s.audio)
         if (! check (isName (a.name) && isLevel (a.volumeDb, a.pan) && a.sound.size() <= maxSound && isUtf8 (a.sound) && isIndex (a.insert, s.inserts.size())
-                      && inRange (a.seconds, 1.0e-3, maxSeconds) && inRange (a.colour, 0, 1.0e6), "a sound file"))
+                      && inRange (a.seconds, 1.0e-3, maxSeconds) && inRange (a.colour, 0, 1.0e6) && (a.bpm == 0.0 || inRange (a.bpm, minBpm, maxBpm)), "a sound file"))
             return false;
 
     if (! check (s.automation.size() <= maxAutomation, "the number of curves"))
@@ -946,6 +950,11 @@ std::string toText (const Song& s)
         w.field ("volumeDb", a.volumeDb);
         w.field ("pan", a.pan);
         w.field ("colour", a.colour);
+
+        if (a.bpm > 0.0)
+            w.field ("bpm", a.bpm);
+
+        w.flag ("changesPitch", ! a.keepsPitch);
         w.text += "}";
     });
 

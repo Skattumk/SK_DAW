@@ -8,8 +8,15 @@ Export::Export (Session& session, const Options& options, std::function<void (ju
     : onDone (std::move (f)), song (session.getSongForFile()), temporary (options.file)
 {
     edit = te::Edit::createSingleTrackEdit (session.getEngine(), te::Edit::EditRole::forRendering);
+    auto factory = session.getPluginFactory();
+    factory.getStretched = [get = factory.getStretched] (const juce::File& file, double speed)
+    {
+        auto copy = get (file, speed);
+        StretchCache::waitFor (*copy);
+        return copy;
+    };
     compiler = std::make_unique<SongCompiler> (*edit, [this, &session] (te::Edit& e, int c) { return session.createInstrument (e, song.channels[(size_t) c].sound); },
-                                               session.getPluginFactory());
+                                               std::move (factory));
 
     const auto playback = song::forPlayback (song, session.isSongMode() ? -1 : session.getPattern());
     compiler->sync (playback);

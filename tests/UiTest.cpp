@@ -767,6 +767,33 @@ namespace
         session.undo();
         check ("... and undo brings it back", song.playlist.size() == 2 && song.audio.size() == 1);
 
+        // The menu for tempo and length
+        session.openSong (empty);
+        session.change ([] (song::Song& s) { s.bpm = 120.0; });
+        ui::actions::addAudio (session, file.getFullPathName().toStdString(), "vokal", 0.0, 0);
+        const auto choose = [&] (const juce::String& text)
+        {
+            juce::PopupMenu menu;
+            ui::actions::addTempoItems (menu, session, song.playlist[0].id, panel.get());
+
+            for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+                if (it.getItem().text == text && it.getItem().isEnabled && it.getItem().action != nullptr)
+                {
+                    it.getItem().action();
+                    return true;
+                }
+
+            return false;
+        };
+        const auto natural = song::getLength (song);
+        check ("Audio without a known tempo is as it was", song.audio[0].bpm == 0.0 && ! choose (theme::utf8 ("Behold tonehøyden")));
+        check ("It can follow the tempo from now on", choose (theme::utf8 ("Følg tempoet i låten")) && song.audio[0].bpm == 120.0 && std::abs (song::getLength (song) - natural) < 1.0e-9);
+        session.change ([] (song::Song& s) { s.bpm = 60.0; });
+        check ("... and then it lasts as many beats", std::abs (song::getLength (song) - natural) < 1.0e-9);
+        check ("It can be stretched to a number of bars", choose ("8 takter") && std::abs (song::getLength (song) - 32.0) < 1.0e-9 && choose (theme::utf8 ("Halvparten så langt")) && std::abs (song::getLength (song) - 16.0) < 1.0e-9);
+        check ("... and go along like a record", choose (theme::utf8 ("Behold tonehøyden")) && ! song.audio[0].keepsPitch);
+        check ("Then it can be as it was again", choose (theme::utf8 ("Følg tempoet i låten")) && song.audio[0].bpm == 0.0);
+
         // Small movements, and clips that are off the grid
         session.openSong (empty);
         ui::actions::addAudio (session, file.getFullPathName().toStdString(), "vokal", 4.12, 1);

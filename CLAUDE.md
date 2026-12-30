@@ -22,7 +22,7 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 
 - All tests must pass before every push:
   - `SongTest` checks edits to the song and the file format, with thousands of damaged files. It needs neither JUCE nor a screen.
-  - `PatternTest` checks every note, sample by sample.
+  - `PatternTest` checks every note, sample by sample, and what stretching does to hits and tones.
   - `EngineTest` checks automation and VST3 hosting in Tracktion, with our patches.
   - `SessionTest` checks playback, undo, selection and recording the way the panels use them, with simulated sound cards.
   - `ProjectTest` checks project files, backups, recovery, export, every knob of every effect, SURR as an instrument, and VST3 plugins, one of which crashes. Give it a name to run one part, for example `ProjectTest effects`.
@@ -49,7 +49,8 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 - `ui::LiveInput` takes in what is played now, and gives it to the audio thread without a lock. `LiveClock` says which place in the song belongs to which moment.
 - `Pattern::wheels` holds pitch bend and the mod wheel, as steps. `WheelPlayer` is a small plugin in front of each instrument, and the only one that sends it wheels. It decides between the song and the hand: outside clips with a wheel, the wheel is where it stands on the keyboard; inside them, the song decides until somebody turns it, and again at its first move that is `WheelPlayer::hold` after the last touch. `Recorder` and `SongCompiler::syncWheels()` follow the same rule, so that a recording sounds as it did when it was made. A new instrument always gets a new `WheelPlayer`. `SilentPlugin` is what it and the input from `LiveInput` have in common.
 - `ui::Recorder` is the record button: it turns notes from `LiveInput` into a pattern, and files from `ui::AudioRecorder` into audio clips. We do not use Tracktion's own recording, because it throws the take away when a device comes or goes.
-- A `song::Placement` plays a part of a pattern, of a `song::Audio` or of a `song::Automation`. Its offset and length are in beats, but in seconds for audio, which does not follow the tempo.
+- A `song::Placement` plays a part of a pattern, of a `song::Audio` or of a `song::Automation`. Its offset and length are in beats, but in seconds of the file for audio.
+- `song::Audio::bpm` is the tempo of what is in the file, and then it follows the tempo of the song. 0 means that it does not. `song::toBeats()` knows the difference, so use it and never `bpm` alone. `stretcher::render()` writes a copy at another tempo and the same pitch, and `ui::StretchCache` does it in the background. Until the copy is ready, or if `keepsPitch` is off, `SongCompiler` plays the file faster or slower. The engine would also read tempos from files and stretch by itself, so that is turned off for every clip.
 - A `song::Target` says what automation turns. A curve goes from 0 to 1, from one end of the knob to the other. `Session::change()` takes out automation whose target is gone. `SongCompiler::syncAutomation()` gives the engine straight lines only. `ui::Knob` shows where automation has it with `Session::getAutomatedValue()`, and `getValue()` is still what the user chose.
 - `src/dock` is the window layout model, without JUCE. `ui::DockManager` shows it. `docs/DESIGN.md` has the rules for looks and windows; read it before changing the UI.
 - A placement refers to a pattern and never copies its notes.
@@ -65,6 +66,7 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 - `SongCompiler::sync()` trusts the indices in `Song`. `song::fromText()` validates a file, and `SongEdits` keeps them right when something is removed. Use those.
 - A VST3 runs in our process, so a crash in one closes the app. The recovery copy is at most a minute old.
 - A VST3 that rounds an automated value, for a knob with steps, can make the engine take it for the user's own. `patches/tracktion-keep-user-value.patch` only knows a value that comes back unchanged.
+- Slicing a clip with a wheel under a newer one, more than `WheelPlayer::hold` after the last move in the newer one, makes the lower one count again from there.
 - Very dense automation points split the audio into very small blocks. The CPU cost is not measured.
 
 ## Audio thread

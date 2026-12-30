@@ -264,6 +264,36 @@ namespace
         check ("Audio in the playlist is exported in its place", done.wasOk() && single.getNumSamples() > at && single.getMagnitude (0, at - 1) == 0.0f && single.getSample (0, at) > 0.1f,
                done.getErrorMessage());
 
+        // A tone of 300 Hz at another tempo, right after it was changed, so that the export has to wait for the copy
+        const auto toneFile = folder.getChildFile ("sounds/tone.wav");
+        {
+            juce::AudioBuffer<float> tone (1, 96000);
+
+            for (int i = 0; i < tone.getNumSamples(); ++i)
+                tone.setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 300.0 * i / 48000.0));
+
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream (toneFile.createOutputStream());
+            format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (48000.0).withNumChannels (1).withBitsPerSample (24))->writeFromAudioSampleBuffer (tone, 0, tone.getNumSamples());
+        }
+        auto tempoSong = song::createEmptySong();
+        tempoSong.bpm = 120.0;
+        session.openSong (tempoSong);
+        session.setSongMode (true);
+        ui::actions::addAudio (session, toneFile.getFullPathName().toStdString(), "tone", 4.0, 0);
+        session.change ([] (song::Song& s) { s.audio[0].bpm = 120.0; s.bpm = 90.0; });
+        const auto slowly = exportNow (session, options);
+        const auto slow = readWav (options.file, rate);
+        int rises = 0;
+
+        // It lasts four beats, from beat 4, and that is 2.67 to 5.33 seconds.
+        for (int i = 3 * 48000; i < 5 * 48000 && i < slow.getNumSamples(); ++i)
+            rises += slow.getSample (0, i - 1) < 0.0f && slow.getSample (0, i) >= 0.0f;
+
+        check ("Audio that follows the tempo is stretched in an export", slowly.wasOk() && std::abs (rises - 600) < 5 && slow.getMagnitude (0, 127900) == 0.0f && slow.getMagnitude (0, 128000, 1000) > 0.2f
+                                                                          && slow.getMagnitude (0, 254000, 1900) > 0.2f && slow.getNumSamples() == 256000,
+               slowly.getErrorMessage() + juce::String (rises) + " waves, " + juce::String (slow.getNumSamples()) + " samples");
+
         // Reload what was left by the previous export when the next one fails.
         session.openSong (song::createEmptySong());
         session.setSongMode (true);

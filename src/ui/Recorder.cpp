@@ -804,7 +804,7 @@ void Recorder::insert (const Sound& sound)
     song::Ids clips;
     const auto isWritten = seconds > 0.0 && session.record ([&] (song::Song& s)
     {
-        const auto item = actions::addAudio (s, path, sound.file.getFileNameWithoutExtension(), seconds, getInsertName());
+        const auto item = actions::addAudio (s, path, sound.file.getFileNameWithoutExtension(), seconds, getInsertName(), bpm);
 
         // There was room on the track when it began.
         const auto from = parts.front().beat, to = parts.back().beat + parts.back().length * bpm / 60.0;

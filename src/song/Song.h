@@ -106,6 +106,8 @@ namespace song
         int insert = 0;
         double volumeDb = 0.0, pan = 0.0;
         int colour = 0;
+        double bpm = 0.0;           ///< the tempo of what is in the file, which then follows the tempo of the song. 0: it always lasts as long as the file.
+        bool keepsPitch = true;     ///< when it follows. Otherwise it is played faster and slower, like a record.
 
         bool operator== (const Audio&) const = default;
     };
@@ -155,7 +157,7 @@ namespace song
         int track = 0;
         bool mute = false;
         Kind kind = Kind::pattern;
-        double offset = 0.0;        ///< how much is cut off at the start: seconds of audio, or beats
+        double offset = 0.0;        ///< how much is cut off at the start: seconds of the file for audio, or beats
         double length = 0.0;        ///< how much is played, in the same unit. 0 is the rest of it, but automation has no end of its own.
 
         bool operator== (const Placement&) const = default;
@@ -246,9 +248,17 @@ namespace song
              : p.kind == Placement::Kind::automation ? maxSongBeats : s.patterns[(size_t) p.item].lengthBeats;
     }
 
-    /** From the unit of a clip's offset and length to beats, and back. Audio does not follow the tempo. */
-    inline double toBeats (const Song& s, const Placement& p, double v)     { return p.kind == Placement::Kind::audio ? v * s.bpm / 60.0 : v; }
-    inline double fromBeats (const Song& s, const Placement& p, double b)   { return p.kind == Placement::Kind::audio ? b * 60.0 / s.bpm : b; }
+    constexpr double minBpm = 10.0, maxBpm = 999.0;
+
+    /** The beats per minute of the file itself. Sound that follows the tempo lasts as many beats at any tempo of the song. */
+    inline double getBpm (const Song& s, const Audio& a)                    { return a.bpm > 0.0 ? a.bpm : s.bpm; }
+
+    /** How fast a file is played. */
+    inline double getSpeed (const Song& s, const Audio& a)                  { return s.bpm / getBpm (s, a); }
+
+    /** From the unit of a clip's offset and length to beats, and back. For audio, it is seconds of the file. */
+    inline double toBeats (const Song& s, const Placement& p, double v)     { return p.kind == Placement::Kind::audio ? v * getBpm (s, s.audio[(size_t) p.item]) / 60.0 : v; }
+    inline double fromBeats (const Song& s, const Placement& p, double b)   { return p.kind == Placement::Kind::audio ? b * 60.0 / getBpm (s, s.audio[(size_t) p.item]) : b; }
 
     /** How long a clip is, in beats. 0 if what it plays has become shorter than what is cut off. */
     inline double getLength (const Song& s, const Placement& p)

@@ -638,6 +638,22 @@ bool sliceClip (Song& s, int id, double beat)
     return true;
 }
 
+bool stretchClip (Song& s, int id, double beats)
+{
+    const auto it = std::find_if (s.playlist.begin(), s.playlist.end(), [id] (auto& p) { return p.id == id; });
+
+    if (it == s.playlist.end() || it->kind != Placement::Kind::audio)
+        return false;
+
+    const auto seconds = fromBeats (s, *it, getLength (s, *it)), bpm = seconds > 0.0 ? beats * 60.0 / seconds : 0.0;
+
+    if (! (bpm >= minBpm && bpm <= maxBpm))
+        return false;
+
+    s.audio[(size_t) it->item].bpm = bpm;
+    return true;
+}
+
 void trimClips (Song& s, const Ids& selected, double startBeats, double endBeats, double shortest)
 {
     for (auto& p : s.playlist)

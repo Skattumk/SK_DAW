@@ -39,7 +39,7 @@ namespace
         s.patterns.push_back ({ "Tomt", 32.0, {}, 7 });
         s.patterns[0].wheels = { { { 0, Wheel::bend }, { { 0.0, -1.0 }, { 1.0 / 3.0, 1.0 / 3.0 }, { 2.0, 0.0 } } }, { { 3, Wheel::modulation }, { { 0.1, 1.0 } } } };
         s.tracks[4] = { "Spor", true, true };
-        s.audio = { { "Vokal \"1\"", "Opptak/vokal æ.wav", 12.0 + 1.0 / 3.0, 1, -3.3, 0.7, 4 }, { "Loop", "C:\\Lyder\\loop.wav", 2.0, 0, 0.0, 0.0, 5 } };
+        s.audio = { { "Vokal \"1\"", "Opptak/vokal æ.wav", 12.0 + 1.0 / 3.0, 1, -3.3, 0.7, 4 }, { "Loop", "C:\\Lyder\\loop.wav", 2.0, 0, 0.0, 0.0, 5, 92.0 + 1.0 / 3.0, false } };
         s.playlist = { { 1, 0, 0.0, 0 }, { 2, 1, 4.0 / 3.0, 19, true }, { 3, 1, 8.0, 2, false, audio, 0.1, 1.0 / 3.0 }, { 4, 0, 9.0, 3, true, audio }, { 5, 1, 12.0, 0, false, pattern, 1.5, 7.0 } };
 
         // Every kind of target. The plugins have the numbers that they get when a file is opened.
@@ -73,7 +73,7 @@ namespace
 
         const auto kindOf = [] (const std::string& t) { const auto r = fromText (t); const auto* e = std::get_if<FileError> (&r); return e != nullptr ? (int) e->kind : -1; };
         check ("Another kind of file is recognised", kindOf ("{\"format\": \"something\", \"version\": 1}") == (int) FileError::Kind::notASong);
-        check ("A file from a newer version is recognised", kindOf ("{\"format\": \"skdaw-song\", \"version\": 5, \"news\": {}}") == (int) FileError::Kind::newer);
+        check ("A file from a newer version is recognised", kindOf ("{\"format\": \"skdaw-song\", \"version\": 6, \"news\": {}}") == (int) FileError::Kind::newer);
 
         // A later version 1.x may add keys. A file that leaves some out still opens.
         const auto sparse = fromText ("{\"format\":\"skdaw-song\",\"version\":1,\"mood\":[\"a\",{\"b\":null}],\"inserts\":[{}],\"channels\":[{\"name\":\"\\u00e6\\ud83c\\udfa9\"}],"
@@ -391,6 +391,33 @@ namespace
         check ("A clip of something that is gone has no length, and does no harm", getLength (s, clip (2)) == 0.0 && isValid (s) && ! sliceClip (s, 2, 0.5)
                                                                                     && std::holds_alternative<Song> (fromText (toText (s))));
 
+        // Two bars at 100 beats per minute, in a song at 120
+        {
+            auto t = createEmptySong();
+            t.bpm = 120.0;
+            t.audio = { { "a", "a.wav", 4.8, 0, 0.0, 0.0, 0, 100.0 } };
+            t.playlist = { { 1, 0, 4.0, 0, false, audio } };
+            const auto near = [] (double x, double y) { return std::abs (x - y) < 1.0e-9; };
+            const auto lasts = [&] (double bpm) { t.bpm = bpm; return getLength (t, t.playlist[0]); };
+            check ("Audio with a tempo of its own lasts as many beats at any tempo", near (lasts (60.0), 8.0) && near (lasts (173.0), 8.0) && near (getSpeed (t, t.audio[0]), 1.73));
+            t.bpm = 150.0;
+            check ("... and is cut in the right place in the file", sliceClip (t, 1, 7.0) && near (t.playlist[1].offset, 1.8) && near (t.playlist[0].length, 1.8) && near (getLength (t, t.playlist[1]), 5.0));
+            trimClips (t, { 2 }, 1.0, -2.0);
+            check ("... also at the ends", near (t.playlist[1].startBeat, 8.0) && near (t.playlist[1].offset, 2.4) && near (t.playlist[1].length, 1.2) && isValid (t));
+
+            const auto stretched = stretchClip (t, 1, 4.0);
+            check ("It can be stretched to a length, and so are the other clips of it", stretched && near (getLength (t, t.playlist[0]), 4.0) && near (getLength (t, t.playlist[1]), 2.0 * 4.0 / 3.0) && near (t.audio[0].bpm, 400.0 / 3.0));
+            const auto before = t;
+            check ("... but not to a tempo that is impossible", ! stretchClip (t, 1, 0.0) && ! stretchClip (t, 1, 1000.0) && ! stretchClip (t, 1, -4.0) && ! stretchClip (t, 77, 4.0) && t == before);
+
+            auto slow = t, fast = t, none = t;
+            slow.audio[0].bpm = 9.0;
+            fast.audio[0].bpm = 1000.0;
+            none.audio[0].bpm = 0.0;
+            check ("A tempo that makes no sense is refused in a file", ! isValid (slow) && ! isValid (fast) && isValid (none)
+                                                                        && std::holds_alternative<FileError> (fromText (toText (slow))) && std::holds_alternative<Song> (fromText (toText (none))));
+        }
+
         s.playlist = { { 1, 1, 0.0, 0, false, audio }, { 2, 0, 0.0, 1 }, { 3, 1, 8.0, 0, false, audio } };
         const auto unique = makeUnique (s, { 3 });
         check ("Audio can be made independent", s.audio.size() == 3 && clip (3).item == 2 && clip (1).item == 1 && clip (2).item == 0 && s.audio[2].sound == "b.wav" && unique == -1);
@@ -575,7 +602,7 @@ namespace
                 if (random() % 3 == 0)
                     ids.insert (c.id);
 
-            switch (random() % 33)
+            switch (random() % 34)
             {
                 case 0:     if (s.channels.size() < 12) addChannel (s, "New", "kick", (int) (random() % 9)); break;
                 case 1:     if (s.channels.size() < 12) cloneChannel (s, channel, getFreePluginId (s)); break;
@@ -600,6 +627,7 @@ namespace
                 case 20:    if (s.patterns.size() < 12) makeUnique (s, ids); break;
                 case 21:    removeInsert (s, (int) (random() % 9)); break;
                 case 22:    if (s.inserts.size() < 8) s.inserts.push_back ({ "New" }); break;
+                case 33:    if (! s.playlist.empty()) stretchClip (s, s.playlist[random() % s.playlist.size()].id, (double) (random() % 400) / 10.0); break;
                 case 23:    trimClips (s, ids, (double) (random() % 200) / 10.0 - 10.0, (double) (random() % 200) / 10.0 - 10.0); break;
                 case 24:    if (! s.playlist.empty() && s.playlist.size() < 200) sliceClip (s, s.playlist[random() % s.playlist.size()].id, (double) (random() % 1600) / 16.0); break;
                 case 25:    removeUnusedAudio (s); removeUnusedAutomation (s); break;

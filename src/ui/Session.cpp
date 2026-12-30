@@ -53,6 +53,7 @@ Session::Session (te::Engine& e, PluginLibrary& l) : engine (e), library (l), so
         writeSound (soundFolder, s.first);
 
     formats.registerBasicFormats();
+    stretches.onReady = [this] { syncEngine(); };
     previewThread.startThread();
     previewPlayer.setSource (&previewSource);
     engine.getDeviceManager().deviceManager.addAudioCallback (&previewPlayer);
@@ -119,6 +120,7 @@ Session::~Session()
     previewPlayer.setSource (nullptr);
     previewSource.setSource (nullptr);
     stopEngine();
+    engine.getAudioFileManager().releaseAllFiles();         // so that they can be deleted
     soundFolder.deleteRecursively();
 }
 
@@ -307,6 +309,7 @@ SongCompiler::PluginFactory Session::getPluginFactory() const
              },
              [] (te::Plugin& plugin, const song::Plugin& p) { effects::apply (plugin, p); },
              [this] (const std::string& sound) { return getSoundFile (sound); },
+             [this] (const juce::File& file, double speed) { return stretches.get (file, speed); },
              effects::getKnob,
              effects::getUserValue,
              nullptr };
@@ -463,6 +466,57 @@ double Session::getSeconds (const std::string& sound)
 
     // A small file can say that it is very long. Drawing it would take all the memory there is.
     return seconds > 0.0 && seconds < song::maxSeconds ? seconds : 0.0;
+}
+
+double Session::findTempo (const std::string& sound, const juce::String& name)
+{
+    const auto file = getSoundFile (sound);
+    const std::unique_ptr<juce::AudioFormatReader> reader (file.existsAsFile() ? formats.createReaderFor (file) : nullptr);
+
+    if (reader == nullptr || reader->sampleRate <= 0.0)
+        return 0.0;
+
+    const auto seconds = (double) reader->lengthInSamples / reader->sampleRate;
+    const auto isPossible = [] (double bpm) { return bpm >= 40.0 && bpm <= 300.0; };
+    const auto getBeats = [seconds] (double bpm) { return seconds * bpm / 60.0; };
+    const auto& data = reader->metadataValues;
+
+    // Many programs write 120 into every file, so the number of beats has to fit as well.
+    if (const auto bpm = data.getValue (juce::WavAudioFormat::acidTempo, "0").getDoubleValue(), beats = data.getValue (juce::WavAudioFormat::acidBeats, "0").getDoubleValue();
+        isPossible (bpm) && beats >= 2.0 && std::abs (getBeats (bpm) - beats) < 0.1 && data.getValue (juce::WavAudioFormat::acidOneShot, "0").getIntValue() == 0)
+        return bpm;
+
+    // "Loop 128 bpm", "BPM128", "loop_92.5bpm". Then a number alone, if the sound is a whole number of bars at that tempo.
+    const auto text = name.toLowerCase().replaceCharacter (',', '.');
+    const auto isDigit = [&] (int i) { return i >= 0 && i < text.length() && juce::CharacterFunctions::isDigit (text[i]); };
+    double alone = 0.0;
+
+    for (int i = 0; i < text.length(); ++i)
+    {
+        if (! isDigit (i) || isDigit (i - 1))
+            continue;
+
+        auto end = i;
+        while (isDigit (end) || (text[end] == '.' && isDigit (end + 1)))
+            ++end;
+
+        const auto bpm = text.substring (i, end).getDoubleValue();
+        const auto before = text.substring (0, i).trimCharactersAtEnd (" _-."), after = text.substring (end).trimCharactersAtStart (" _-.");
+        i = end;
+
+        if (! isPossible (bpm) || getBeats (bpm) < 1.98)
+            continue;
+
+        if (after.startsWith ("bpm") || before.endsWith ("bpm"))
+            return bpm;
+
+        const auto bars = getBeats (bpm) / song::beatsPerBar;
+
+        if (alone == 0.0 && bpm >= 60.0 && bpm <= 200.0 && std::abs (bars - std::round (bars)) < 0.01)
+            alone = bpm;
+    }
+
+    return alone;
 }
 
 void Session::stopPreview()

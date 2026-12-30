@@ -500,15 +500,26 @@ void SongCompiler::syncAudioClips (const song::Song& s)
         wanted.insert (placement.id);
         auto& compiled = audioClips[placement.id];
 
+        const auto speed = song::getSpeed (s, audio);
+        const bool isStretched = audio.keepsPitch && std::abs (speed - 1.0) > 1.0e-9;
+
+        // Until a stretched copy is ready, the sound is played faster or slower. So it is always in time.
+        const auto isReady = [&] { return compiled.stretched != nullptr && compiled.stretched->state == stretcher::Copy::State::ready; };
         const bool isSame = compiled.clip != nullptr && compiled.audio.sound == audio.sound && compiled.audio.insert == audio.insert
-                             && compiled.startBeat == placement.startBeat && compiled.offset == placement.offset && compiled.lengthBeats == length && compiled.bpm == s.bpm;
+                             && compiled.startBeat == placement.startBeat && compiled.offset == placement.offset && compiled.lengthBeats == length && compiled.bpm == s.bpm
+                             && compiled.speed == speed && compiled.isStretched == isStretched && (! isStretched || compiled.playsCopy == isReady());
 
         if (! isSame)
         {
             if (compiled.clip != nullptr)
                 compiled.clip->removeFromParent();
 
+            // The copy is still good if the clip has only been moved or cut.
+            auto copy = isStretched && compiled.audio.sound == audio.sound && compiled.speed == speed ? compiled.stretched : nullptr;
             compiled = {};
+            compiled.stretched = std::move (copy);
+            compiled.speed = speed;
+            compiled.isStretched = isStretched;
             compiled.startBeat = placement.startBeat;
             compiled.offset = placement.offset;
             compiled.lengthBeats = length;
@@ -520,15 +531,34 @@ void SongCompiler::syncAudioClips (const song::Song& s)
             if (! file.existsAsFile())
                 continue;           // tried again when something in the song changes
 
+            if (isStretched && compiled.stretched == nullptr && factory.getStretched != nullptr)
+                compiled.stretched = factory.getStretched (file, speed);
+
+            compiled.playsCopy = isReady();
+
             const auto start = edit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (placement.startBeat));
             const auto seconds = tracktion::TimeDuration::fromSeconds (length * 60.0 / s.bpm);
-            compiled.clip = insertTracks[(size_t) audio.insert]->insertWaveClip (audio.name, file, { { start, start + seconds }, tracktion::TimeDuration::fromSeconds (placement.offset) },
-                                                                                 false);
+            const te::ClipPosition position { { start, start + seconds }, tracktion::TimeDuration::fromSeconds (placement.offset / speed) };
+            compiled.clip = insertTracks[(size_t) audio.insert]->insertWaveClip (audio.name, compiled.playsCopy ? compiled.stretched->file : file, position, false);
 
             if (compiled.clip == nullptr)
                 continue;
 
-            compiled.clip->setUsesProxy (false);
+            // The engine reads the tempo from the name and the data of a file, and would stretch it by itself.
+            auto& clip = *compiled.clip;
+            clip.setUsesProxy (false);
+            clip.setAutoTempo (false);
+            clip.setAutoPitch (false);
+            clip.disableLooping();
+            clip.setTimeStretchMode (te::TimeStretcher::disabled);
+
+            if (! compiled.playsCopy && speed != 1.0)
+            {
+                clip.setResamplingQuality (te::ResamplingQuality::sincMedium);
+                clip.setSpeedRatio (speed);
+            }
+
+            clip.setPosition (position);
         }
 
         if (compiled.clip == nullptr)

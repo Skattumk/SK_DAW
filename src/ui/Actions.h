@@ -13,8 +13,14 @@ namespace ui::actions
         Returns the id of the clip, or 0 if the file cannot be read. */
     int addAudio (Session&, const std::string& sound, const juce::String& name, double beat, int track, const juce::String& insertName = "Lyd");
 
-    /** Only makes the sound, on a mixer track with this name, and returns its number. */
-    int addAudio (song::Song&, const std::string& sound, const juce::String& name, double seconds, const juce::String& insertName);
+    /** Only makes the sound, on a mixer track with this name, and returns its number. The tempo is 0 if it does not follow the song. */
+    int addAudio (song::Song&, const std::string& sound, const juce::String& name, double seconds, const juce::String& insertName, double bpm);
+
+    /** What a clip with audio does when the tempo changes, and how long it lasts. */
+    void addTempoItems (juce::PopupMenu&, Session&, int clip, juce::Component* owner);
+
+    /** "128", or "92,5" */
+    juce::String describeTempo (double bpm);
     void renameAudio (Session&, int audio, juce::Component* owner);
     void renameAutomation (Session&, int automation, juce::Component* owner);
 

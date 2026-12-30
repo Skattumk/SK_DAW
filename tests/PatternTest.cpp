@@ -115,9 +115,11 @@ namespace
     /** A song with its own edit, where every sound and every plugin has a level of its own. */
     struct Player
     {
-        explicit Player (te::Engine& engine, const song::Song& s) : song (s), edit (te::Edit::createSingleTrackEdit (engine, te::Edit::EditRole::forRendering)),
+        using Stretch = std::function<std::shared_ptr<const stretcher::Copy> (const juce::File&, double)>;
+
+        explicit Player (te::Engine& engine, const song::Song& s, Stretch stretch = {}) : song (s), edit (te::Edit::createSingleTrackEdit (engine, te::Edit::EditRole::forRendering)),
             compiler (*edit, [this] (te::Edit& e, int c) { return createImpulse (e, std::ldexp (1.0f, -1 - (int) (song.channels[(size_t) c].sound[0] - 'a'))); },
-                      { [] (te::Edit& e, const song::Plugin& p) { return p.name == "effect" ? createTag (e, p.id) : createImpulse (e, std::ldexp (1.0f, -5 - p.id % 7)); }, {}, [] (const std::string& sound) { return juce::File (sound); }, {} })
+                      { [] (te::Edit& e, const song::Plugin& p) { return p.name == "effect" ? createTag (e, p.id) : createImpulse (e, std::ldexp (1.0f, -5 - p.id % 7)); }, {}, [] (const std::string& sound) { return juce::File (sound); }, std::move (stretch), {} })
         {
             compiler.sync (song);
         }
@@ -158,6 +160,7 @@ namespace
                 sound.setSample (c, i, random.nextFloat() - 0.5f);
 
         juce::WavAudioFormat format;
+        file.deleteFile();
         std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
         auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (2).withBitsPerSample (32));
         writer->writeFromAudioSampleBuffer (sound, 0, sound.getNumSamples());
@@ -250,6 +253,325 @@ namespace
         s.audio[0] = { "44", temp44.getFile().getFullPathName().toStdString(), 1.0 };
         const auto converted = play();
         check ("A file with another sample rate is as long as it should be", converted.getRMSLevel (0, 47000, 900) > 0.1f && converted.getMagnitude (48100, 40000) < 1.0e-4f);
+    }
+
+    //==============================================================================
+    void writeSound (const juce::File& file, const juce::AudioBuffer<float>& sound, double rate)
+    {
+        juce::WavAudioFormat format;
+        file.deleteFile();
+        std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+        format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (sound.getNumChannels()).withBitsPerSample (32))
+            ->writeFromAudioSampleBuffer (sound, 0, sound.getNumSamples());
+    }
+
+    juce::AudioBuffer<float> readSound (const juce::File& file)
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        juce::AudioBuffer<float> sound (reader != nullptr ? (int) reader->numChannels : 1, reader != nullptr ? (int) reader->lengthInSamples : 0);
+
+        if (reader != nullptr)
+            reader->read (&sound, 0, sound.getNumSamples(), 0, true, true);
+
+        return sound;
+    }
+
+    /** Hits with a thump and some noise in them, with a tone below that goes on. */
+    juce::AudioBuffer<float> makeLoop (double rate, double seconds, const std::vector<double>& hits, float tone)
+    {
+        juce::Random random (5);
+        juce::AudioBuffer<float> sound (2, (int) std::lround (rate * seconds));
+
+        for (int i = 0; i < sound.getNumSamples(); ++i)
+            for (int c = 0; c < 2; ++c)
+                sound.setSample (c, i, tone * (float) std::sin (juce::MathConstants<double>::twoPi * 220.0 * i / rate));
+
+        for (auto hit : hits)
+            for (int i = 0, start = (int) std::lround (hit * rate); i < (int) (0.2 * rate) && start + i < sound.getNumSamples(); ++i)
+            {
+                const auto t = i / rate;
+                const auto x = (float) (0.4 * std::exp (-t * 30.0) * std::cos (juce::MathConstants<double>::twoPi * 90.0 * t) + 0.5 * std::exp (-t * 60.0) * (random.nextFloat() - 0.5f));
+
+                for (int c = 0; c < 2; ++c)
+                    sound.addSample (c, start + i, x);
+            }
+
+        return sound;
+    }
+
+    /** From -1 to 1: 1 is the same but for the level. */
+    double getLikeness (const juce::AudioBuffer<float>& a, int from, const juce::AudioBuffer<float>& b, int to, int length)
+    {
+        double ab = 0.0, aa = 1.0e-12, bb = 1.0e-12;
+
+        for (int i = 0; i < length; ++i)
+        {
+            const double x = a.getSample (0, from + i), y = to + i >= 0 && to + i < b.getNumSamples() ? b.getSample (0, to + i) : 0.0f;
+            ab += x * y;
+            aa += x * x;
+            bb += y * y;
+        }
+
+        return ab / std::sqrt (aa * bb);
+    }
+
+    void testStretcher()
+    {
+        std::cout << "\nStretching" << std::endl;
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        const juce::TemporaryFile source (".wav"), target (".wav");
+        const std::vector<double> hits { 0.0, 0.25, 0.5, 0.625, 0.75, 1.0, 1.25, 1.5, 1.75 };
+        juce::String wrongLength, moved, soft, early;
+
+        for (auto tone : { 0.0f, 0.05f })
+        {
+            const auto loop = makeLoop (44100.0, 2.0, hits, tone);
+            writeSound (source.getFile(), loop, 44100.0);
+
+            for (auto speed : { 0.5, 0.8, 0.97, 1.07, 1.5, 2.0 })
+            {
+                const auto result = stretcher::render (formats, source.getFile(), target.getFile(), speed);
+                const auto sound = readSound (target.getFile());
+                const auto name = " " + juce::String (speed, 2) + (tone > 0.0f ? " with a tone" : "");
+
+                if (result.failed() || sound.getNumSamples() != (int) std::lround (88200.0 / speed))
+                    wrongLength << name << ": " << sound.getNumSamples();
+
+                for (auto hit : hits)
+                {
+                    const auto from = (int) std::lround (hit * 44100.0), to = (int) std::lround (hit * 44100.0 / speed);
+                    double best = 0.0;
+                    int where = 0;
+
+                    for (int offset = -60; offset <= 60; ++offset)
+                        if (const auto l = getLikeness (loop, from, sound, to + offset, 440); l > best)
+                            std::tie (best, where) = std::pair (l, offset);
+
+                    if (std::abs (where) > 40)      // a millisecond
+                        moved << name << " at " << hit << ": " << where;
+
+                    if (best < 0.98)
+                        soft << name << " at " << hit << ": " << juce::String (best, 3);
+
+                    // A window that has the hit in it would let it be heard before its time.
+                    if (from > 0)
+                        if (const auto before = sound.getRMSLevel (0, to - 500, 400), original = loop.getRMSLevel (0, from - 500, 400); before > original * 1.5f + 0.004f)
+                            early << name << " at " << hit << ": " << juce::String (before, 4) << " for " << juce::String (original, 4);
+                }
+            }
+        }
+
+        check ("A stretched sound is exactly as long as it should be", wrongLength.isEmpty(), wrongLength);
+        check ("Every hit is in its place", moved.isEmpty(), moved);
+        check ("... as hard as it was", soft.isEmpty(), soft);
+        check ("... and not heard before", early.isEmpty(), early);
+
+        juce::String wrongPitch, uneven, clicks;
+
+        for (auto pitch : { 55.0, 440.0 })
+        {
+            juce::AudioBuffer<float> tone (2, 96000);
+
+            for (int i = 0; i < tone.getNumSamples(); ++i)
+                for (int c = 0; c < 2; ++c)
+                    tone.setSample (c, i, 0.4f * (float) std::sin (juce::MathConstants<double>::twoPi * pitch * i / 48000.0));
+
+            writeSound (source.getFile(), tone, 48000.0);
+
+            for (auto speed : { 0.5, 0.9, 1.2, 2.0 })
+            {
+                stretcher::render (formats, source.getFile(), target.getFile(), speed);
+                const auto sound = readSound (target.getFile());
+                const auto name = " " + juce::String (pitch, 0) + " Hz at " + juce::String (speed, 1);
+                int rises = 0, first = -1, last = 0;
+                float step = 0.0f, lowest = 1.0f, highest = 0.0f;
+
+                for (int i = 1; i < sound.getNumSamples(); ++i)
+                {
+                    step = std::max (step, std::abs (sound.getSample (0, i) - sound.getSample (0, i - 1)));
+
+                    if (sound.getSample (0, i - 1) < 0.0f && sound.getSample (0, i) >= 0.0f)
+                    {
+                        ++rises;
+                        last = i;
+                        first = first < 0 ? i : first;
+                    }
+                }
+
+                for (int i = 0; i + 2000 <= sound.getNumSamples(); i += 1000)
+                {
+                    lowest = std::min (lowest, sound.getMagnitude (0, i, 2000));
+                    highest = std::max (highest, sound.getMagnitude (0, i, 2000));
+                }
+
+                if (const auto heard = (rises - 1) * 48000.0 / (last - first); std::abs (heard / pitch - 1.0) > 0.005)
+                    wrongPitch << name << ": " << juce::String (heard, 2);
+
+                if (lowest < 0.34f || highest > 0.47f)
+                    uneven << name << ": " << juce::String (lowest, 2) << " to " << juce::String (highest, 2);
+
+                if (const auto normal = 0.4 * juce::MathConstants<double>::twoPi * pitch / 48000.0; step > normal * 1.5 + 0.012)       // 0.012 is 30 dB below the tone
+                    clicks << name << ": " << juce::String (step / normal, 2);
+            }
+        }
+
+        check ("A tone keeps its pitch", wrongPitch.isEmpty(), wrongPitch);
+        check ("... and its level", uneven.isEmpty(), uneven);
+        check ("... without clicks", clicks.isEmpty(), clicks);
+
+        juce::String strange;
+
+        for (auto frames : { 1, 2, 63, 200, 1000, 3000, 7000 })
+            for (auto speed : { 0.1, 0.8, 1.3, 9.0 })
+            {
+                juce::AudioBuffer<float> tiny (1, frames);
+
+                for (int i = 0; i < frames; ++i)
+                    tiny.setSample (0, i, i % 100 < 50 ? 0.5f : -0.5f);
+
+                writeSound (source.getFile(), tiny, 48000.0);
+                const auto result = stretcher::render (formats, source.getFile(), target.getFile(), speed);
+                const auto sound = readSound (target.getFile());
+
+                if (result.failed() || sound.getNumSamples() != (int) stretcher::getLength (frames, speed) || ! (sound.getMagnitude (0, sound.getNumSamples()) < 3.0f))
+                    strange << " " << frames << " at " << speed << ": " << sound.getNumSamples() << result.getErrorMessage();
+            }
+
+        check ("Very short sounds are no problem", strange.isEmpty(), strange);
+
+        target.getFile().deleteFile();
+        int asked = 0;
+        writeNoise (source.getFile(), 48000.0, 5.0);
+        check ("It can be stopped, and then there is no file", stretcher::render (formats, source.getFile(), target.getFile(), 0.9, [&] { return ++asked > 20; }).failed() && ! target.getFile().exists());
+        check ("It says no to what cannot be done", stretcher::render (formats, source.getFile(), target.getFile(), 0.0).failed() && stretcher::render (formats, source.getFile(), target.getFile(), 1.0e-9).failed()
+                                                     && stretcher::render (formats, juce::File ("/gone.wav"), target.getFile(), 1.1).failed() && ! target.getFile().exists());
+    }
+
+    /** Audio that follows the tempo of the song */
+    void testTempo (te::Engine& engine)
+    {
+        std::cout << "\nAudio that follows the tempo" << std::endl;
+        constexpr auto audio = song::Placement::Kind::audio;
+
+        song::Song s;
+        s.bpm = 120.0;          // a beat is 24000 samples
+        s.inserts = { { "1" } };
+        s.tracks = { { "1" } };
+        s.channels = { { "a", 0, "a" } };
+        s.patterns = { { "1", 4.0 } };
+        s.playlist = { { 1, 0, 1.0, 0, false, audio } };
+
+        for (auto rate : { 48000.0, 44100.0 })
+        {
+            const auto name = juce::String (rate / 1000.0, 1) + " kHz: ";
+
+            const juce::TemporaryFile temp (".wav"), copyFile (".wav");
+
+            // Two bars at 100 beats per minute, with a hit on every beat
+            const auto loop = makeLoop (rate, 8 * 0.6, { 0.0, 0.6, 1.2, 1.8, 2.4, 3.0, 3.6, 4.2 }, 0.03f);
+            writeSound (temp.getFile(), loop, rate);
+            s.playlist = { { 1, 0, 1.0, 0, false, audio } };
+            s.audio = { { "loop", temp.getFile().getFullPathName().toStdString(), 4.8, 0, 0.0, 0.0, 0, 100.0 } };
+
+            auto copy = std::make_shared<stretcher::Copy>();
+            copy->file = copyFile.getFile();
+            int numAsked = 0;
+            Player live (engine, s, [&] (const juce::File& file, double speed)
+            {
+                ++numAsked;
+                juce::AudioFormatManager formats;
+                formats.registerBasicFormats();
+                check (name + "A copy is made at the right speed", file == temp.getFile() && std::abs (speed - 1.2) < 1.0e-9 && stretcher::render (formats, file, copy->file, speed).wasOk());
+                return copy;
+            });
+            const auto play = [&] { live.use (s); return render (*live.edit, 512, 6.0); };
+
+            /** The first samples that are clearly louder than what was just before them. */
+            const auto findHits = [] (const juce::AudioBuffer<float>& b)
+            {
+                std::vector<int> result;
+
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                    if (std::abs (b.getSample (0, i)) > 0.2f && (result.empty() || i - result.back() > 9000))
+                        result.push_back (i);
+
+                return result;
+            };
+            const auto check8 = [&] (const juce::String& text, const std::vector<int>& found)
+            {
+                juce::String where;
+                bool isRight = found.size() == 8;
+
+                for (size_t i = 0; i < found.size(); ++i)
+                {
+                    const auto late = found[i] - 24000 * (int) (i + 1);
+                    isRight = isRight && late > -30 && late < 60;
+                    where << late << " ";
+                }
+
+                check (name + text, isRight, where);
+            };
+
+            const auto waiting = play();
+            check (name + "It lasts as many beats at any tempo", song::getLength (s) == 9.0 && waiting.getMagnitude (0, 24000 * 9 + 10, 20000) < 1.0e-3f);
+            check8 ("While the copy is not ready, the hits are on the beat", findHits (waiting));
+            copy->state = stretcher::Copy::State::ready;
+            const auto stretched = play();
+            check8 ("... and they still are with the copy", findHits (stretched));
+            check (name + "... which was only made once", numAsked == 1, juce::String (numAsked));
+
+            const auto countRises = [] (const juce::AudioBuffer<float>& b, int from, int length)
+            {
+                int n = 0;
+
+                for (int i = from + 1; i < from + length; ++i)
+                    n += b.getSample (0, i - 1) < 0.0f && b.getSample (0, i) >= 0.0f;
+
+                return n;
+            };
+
+            // The tone between the hits, in a fifth of a second: 220 Hz, or 264 when it is played faster
+            const auto kept = countRises (stretched, 24000 * 3 + 13000, 9600), raised = countRises (waiting, 24000 * 3 + 13000, 9600);
+            check (name + "The copy has the pitch of the file, and the other goes up", std::abs (kept - 44) <= 1 && std::abs (raised - 53) <= 1, juce::String (kept) + " and " + juce::String (raised));
+
+            song::sliceClip (s, 1, 3.4);
+            song::sliceClip (s, 2, 6.1);
+            const auto sliced = play();
+            const auto difference = compareAudio (sliced, 0, stretched, 0, stretched.getNumSamples());
+            check (name + "Slicing it changes nothing that is heard", s.playlist.size() == 3 && difference < (rate == sampleRate ? 1.0e-5f : 0.02f), "off by " + juce::String (difference, 7));
+
+            s.audio[0].keepsPitch = false;
+            const auto record = play();
+            check8 ("Without keeping the pitch, it goes on like a record", findHits (record));
+            check (name + "... with the pitch that follows", std::abs (countRises (record, 24000 * 3 + 13000, 9600) - 53) <= 1);
+            s.audio[0].keepsPitch = true;
+        }
+
+        // At its own tempo there is nothing to do.
+        const juce::TemporaryFile temp (".wav");
+        const auto noise = writeNoise (temp.getFile(), sampleRate, 2.0);
+        s.playlist = { { 1, 0, 1.0, 0, false, audio } };
+        s.audio = { { "noise", temp.getFile().getFullPathName().toStdString(), 2.0, 0, 0.0, 0.0, 0, 120.0 } };
+        Player live (engine, s, [] (const juce::File&, double) { check ("Nothing is stretched at the tempo of the file", false); return nullptr; });
+        const auto same = render (*live.edit, 512, 5.0);
+        const auto error = compareAudio (same, 24000, noise, 0, 96000);
+        check ("At its own tempo the file is played as it is", error < 1.0e-5f, "off by " + juce::String (error, 7));
+
+        // The engine knows how to read a tempo too, and must leave it alone.
+        const juce::TemporaryFile folder;
+        const auto named = folder.getFile().getChildFile ("noise 100 bpm.wav");
+        named.create();
+        writeNoise (named, sampleRate, 2.4);
+        const auto longer = readSound (named);
+        s.audio = { { "noise", named.getFullPathName().toStdString(), 2.4 } };
+        live.use (s);
+        const auto plain = render (*live.edit, 512, 5.0);
+        const auto plainError = compareAudio (plain, 24000, longer, 0, longer.getNumSamples());
+        check ("Audio that does not follow the tempo is played as it is, whatever its name says", plainError < 1.0e-5f && plain.getMagnitude (0, 24000 + longer.getNumSamples() + 1, 40000) == 0.0f, "off by " + juce::String (plainError, 7));
+        folder.getFile().deleteRecursively();
     }
 
     /** A sound that never changes, so that what comes out is the gain. */
@@ -889,6 +1211,8 @@ int main()
     compilerOwner = nullptr;
     edit = nullptr;
     testAudioClips (engine);
+    testStretcher();
+    testTempo (engine);
     testAutomation (engine);
     testWheels (engine);
     testWheelHandoff (engine);

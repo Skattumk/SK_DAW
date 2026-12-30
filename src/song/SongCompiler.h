@@ -3,6 +3,7 @@
 
 #include "Song.h"
 #include "SongFile.h"
+#include "Stretcher.h"
 #include "WheelPlayer.h"
 #include <functional>
 #include <map>
@@ -71,6 +72,9 @@ public:
         /** The file with a sound, for audio in the playlist. */
         std::function<juce::File (const std::string& sound)> getFile;
 
+        /** Sees to it that there is a copy of a sound at another speed and the same pitch. It can be ready later. Call sync() again then. */
+        std::function<std::shared_ptr<const stretcher::Copy> (const juce::File&, double speed)> getStretched;
+
         /** What automation of a plugin turns, and what it gives for 0 to 1. The parameter is nullptr if there is no such thing. */
         struct Knob
         {
@@ -128,6 +132,10 @@ private:
         te::WaveAudioClip::Ptr clip;
         song::Audio audio;
         double startBeat = 0.0, offset = 0.0, lengthBeats = 0.0, bpm = 0.0, fadeIn = 0.0, fadeOut = 0.0;
+        double speed = 1.0;
+        bool isStretched = false;                           ///< it keeps its pitch at that speed
+        std::shared_ptr<const stretcher::Copy> stretched;
+        bool playsCopy = false;                             ///< false while the copy is being made
     };
 
     struct CompiledCurve

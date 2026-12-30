@@ -725,6 +725,7 @@ namespace
         check ("Recording can end while the song goes on", session.isPlaying() && session.getSong().playlist.size() == before.playlist.size() + 1);
         const auto stereo = session.getSong().playlist.back();
         const auto left = getClickBeat (stereo, 0), right = getClickBeat (stereo, 1);
+        check ("What is recorded follows the tempo from now on", session.getSong().audio.back().bpm == 120.0);
         check ("Stereo has both sides, in the same place", std::abs (left - wanted) * 24000.0 < 1.5 && std::abs (right - wanted) * 24000.0 < 1.5 && stereo.startBeat == 2.0,
                juce::String (left, 4) + ", " + juce::String (right, 4) + " for " + juce::String (wanted, 4));
         session.stop();
@@ -855,6 +856,126 @@ namespace
         player.run (0.3);
         check ("... and the speakers still work", session.isPlaying() && session.getPosition() > 0.2 && player.cards->current != nullptr && player.cards->current->input.isEmpty());
         session.stop();
+    }
+
+    /** Copies of sounds at another tempo, which are made in the background */
+    void testTempo (te::Engine& engine, Player& player)
+    {
+        std::cout << "\nAudio that follows the tempo" << std::endl;
+        SessionRig rig (engine);
+        TemporaryFolder folder;
+        auto& session = rig.session;
+        const auto write = [&] (const juce::String& name, double seconds, const juce::StringPairArray& data = {})
+        {
+            // A tone of 300 Hz
+            juce::AudioBuffer<float> sound (1, (int) std::lround (seconds * 48000.0));
+
+            for (int i = 0; i < sound.getNumSamples(); ++i)
+                sound.setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 300.0 * i / 48000.0));
+
+            const auto file = folder.getChildFile (name + ".wav");
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+            std::unordered_map<juce::String, juce::String> values;
+
+            for (auto& key : data.getAllKeys())
+                values[key] = data[key];
+
+            format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (48000.0).withNumChannels (1).withBitsPerSample (24).withMetadataValues (values))
+                ->writeFromAudioSampleBuffer (sound, 0, sound.getNumSamples());
+            return file;
+        };
+
+        // What a file says about its tempo
+        juce::String wrong;
+        const auto expect = [&] (const juce::String& name, double seconds, double bpm, const juce::StringPairArray& data = {})
+        {
+            const auto file = write (name, seconds, data);
+
+            if (const auto found = session.findTempo (file.getFullPathName().toStdString(), name); std::abs (found - bpm) > 1.0e-3)
+                wrong << name << ": " << found << " ";
+        };
+        expect ("Drums 128 BPM", 7.5, 128.0);
+        expect ("bpm_92.5_keys", 5.2, 92.5);
+        expect ("pad-100bpm-Cm", 9.9, 100.0);
+        expect ("loop_140_Fm", 4 * 4 * 60.0 / 140.0, 140.0);
+        expect ("TR-808 loop 120", 8.0, 120.0);
+        expect ("kick 128 bpm", 0.4, 0.0);
+        expect ("Take 120", 7.3, 0.0);
+        expect ("Vokal", 8.0, 0.0);
+        expect ("2026-12-30 opptak", 8.0, 0.0);
+        expect ("bpm", 8.0, 0.0);
+        expect ("9999999999999999999999 bpm", 8.0, 0.0);
+        juce::StringPairArray acid;
+        acid.set (juce::WavAudioFormat::acidTempo, "110");
+        acid.set (juce::WavAudioFormat::acidBeats, "8");
+        acid.set (juce::WavAudioFormat::acidNumerator, "4");
+        acid.set (juce::WavAudioFormat::acidDenominator, "4");
+        expect ("with data", 8 * 60.0 / 110.0, 110.0, acid);
+        expect ("with wrong data", 3.0, 0.0, acid);
+        check ("The tempo is found in the file or its name", wrong.isEmpty(), wrong);
+
+        // Four bars at 128, dropped into a song at 120
+        const auto loop = folder.getChildFile ("Drums 128 BPM.wav");
+        auto song = song::createEmptySong();
+        song.bpm = 120.0;
+        session.openSong (song);
+        ui::actions::addAudio (session, loop.getFullPathName().toStdString(), "Drums 128 BPM", 0.0, 0);
+        check ("A loop that says its tempo fits at once", session.getSong().audio[0].bpm == 128.0 && std::abs (song::getLength (session.getSong()) - 16.0) < 1.0e-9);
+
+        /** The pitch of what comes out */
+        const auto getPitch = [&]
+        {
+            player.run (0.4);
+            const auto& x = player.heard;
+            int n = 0;
+
+            for (size_t i = 9600; i < std::min (x.size(), (size_t) 19200); ++i)
+                n += x[i - 1] < 0.0f && x[i] >= 0.0f;
+
+            return n * 5;
+        };
+        const auto isAbout = [] (int a, int b) { return std::abs (a - b) <= 6; };
+        const auto waitForCopy = [&] { test::waitFor ([&] { return ! session.isStretching(); }, 10000); player.run (0.1); };
+
+        waitForCopy();
+        session.setSongMode (true);
+        session.play();
+        player.run (0.2);
+        const auto kept = getPitch();
+        check ("It is heard with its own pitch", isAbout (kept, 300), juce::String (kept) + " Hz");
+        session.change ([] (song::Song& s) { s.bpm = 160.0; });
+        waitForCopy();
+        const auto faster = getPitch();
+        check ("... also when the tempo changes while it plays", session.isPlaying() && isAbout (faster, 300), juce::String (faster) + " Hz");
+        session.change ([] (song::Song& s) { s.audio[0].keepsPitch = false; });
+        player.run (0.1);
+        const auto record = getPitch();
+        check ("... or with the pitch that follows, if that is wanted", isAbout (record, 375), juce::String (record) + " Hz");
+        session.stop();
+
+        // Many tempos in a short time, as when somebody drags the number
+        session.beginGesture();
+
+        for (int i = 0; i < 40; ++i)
+        {
+            session.change ([i] (song::Song& s) { s.audio[0].keepsPitch = true; s.bpm = 100.0 + i; });
+            test::pump (2);
+        }
+
+        session.endGesture();
+        const auto started = juce::Time::getMillisecondCounter();
+        waitForCopy();
+        session.play();
+        player.run (0.2);
+        const auto last = getPitch();
+        check ("Only the last of many tempos counts", session.getSong().bpm == 139.0 && isAbout (last, 300) && juce::Time::getMillisecondCounter() - started < 5000, juce::String (last) + " Hz");
+        session.stop();
+
+        // A file that goes away, and one that never was there
+        session.change ([] (song::Song& s) { s.bpm = 90.0; s.audio[0].sound = "/gone.wav"; });
+        waitForCopy();
+        check ("A file that is missing does no harm", ! session.isStretching());
     }
 
     /** What the instruments get while somebody plays, and while it is recorded. */
@@ -1682,6 +1803,7 @@ int main()
     testLargePlugins (engine);
     testMovingKnobs (engine, player);
     testLiveInput (engine, player);
+    testTempo (engine, player);
     testWheelsHeard (engine, player);
     testRecordingNotes (engine, player);
     return finish();

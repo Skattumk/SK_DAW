@@ -710,6 +710,9 @@ namespace
             {
                 menu.addItem (theme::utf8 ("Volum, pan og mixer-spor …"), [this, id] { if (const auto* q = findId (id)) showAudioSettings (*q); });
                 menu.addItem (theme::utf8 ("Gi nytt navn …"), [this, item] { if (item < (int) session.getSong().audio.size()) actions::renameAudio (session, item, this); });
+                juce::PopupMenu tempo;
+                actions::addTempoItems (tempo, session, id, this);
+                menu.addSubMenu ("Tempo og lengde", tempo);
                 menu.addItem ("Vis filen", [this, item] { if (item < (int) session.getSong().audio.size()) session.getSoundFile (session.getSong().audio[(size_t) item].sound).revealToUser(); });
             }
             else if (p.kind == song::Placement::Kind::automation)
@@ -1194,8 +1197,19 @@ namespace
             if (b.getWidth() > 26.0f && ! isRepeat (p))
             {
                 g.setColour (tone.name.withMultipliedAlpha (alpha));
+                auto title = b.withHeight (15.0f);
+
+                // The tempo in the file, and the one it is played at
+                if (p.kind == song::Placement::Kind::audio)
+                    if (const auto& audio = song.audio[(size_t) p.item]; std::abs (song::getSpeed (song, audio) - 1.0) > 5.0e-4 && title.getWidth() > 150.0f)
+                    {
+                        g.setFont (theme::font (11.0f));
+                        g.drawText (actions::describeTempo (audio.bpm) + theme::utf8 (" → ") + actions::describeTempo (song.bpm), title.removeFromRight (74.0f).withTrimmedRight (6.0f),
+                                    juce::Justification::centredRight, false);
+                    }
+
                 g.setFont (theme::font (12.0f, true));
-                g.drawText (juce::String::fromUTF8 (name->c_str()), b.withHeight (15.0f).withTrimmedLeft (hasMenu (b) ? 16.0f : 6.0f).withTrimmedRight (2.0f), juce::Justification::centredLeft, false);
+                g.drawText (juce::String::fromUTF8 (name->c_str()), title.withTrimmedLeft (hasMenu (b) ? 16.0f : 6.0f).withTrimmedRight (2.0f), juce::Justification::centredLeft, false);
 
                 if (hasMenu (b))
                     theme::drawIcon (g, theme::Icon::down, getMenuArea (b).reduced (1.0f, 1.5f), tone.name.withMultipliedAlpha (0.7f * alpha));

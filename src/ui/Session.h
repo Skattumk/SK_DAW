@@ -3,6 +3,7 @@
 
 #include "LiveInput.h"
 #include "PluginLibrary.h"
+#include "StretchCache.h"
 #include "song/SongEdits.h"
 
 namespace ui
@@ -183,6 +184,12 @@ namespace ui
         static const std::vector<std::pair<std::string, juce::String>>& getBuiltInSounds();
         juce::File getSoundFile (const std::string& sound) const;       ///< does not exist for synths
         double getSeconds (const std::string& sound);                   ///< 0 if it cannot be read
+
+        /** True while copies of sounds are made at another tempo. Until then, they are heard at another pitch. */
+        bool isStretching() const                                       { return stretches.isBusy(); }
+
+        /** The tempo that a sound says it has: in the file, or else in its name. 0 if it does not, or if it is not a loop. */
+        double findTempo (const std::string& sound, const juce::String& name);
         juce::AudioFormatManager& getFormats()              { return formats; }
 
         /** The kinds of files that a project may open again. */
@@ -224,6 +231,7 @@ namespace ui
 
         juce::File soundFolder;
         LiveInput live;
+        mutable StretchCache stretches { StretchCache::getDefaultFolder() };
         std::unique_ptr<te::Edit> edit;
         std::unique_ptr<SongCompiler> compiler;
 
