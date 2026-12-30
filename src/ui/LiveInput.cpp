@@ -29,23 +29,17 @@ namespace
             const auto now = juce::Time::getMillisecondCounterHiRes();
             const auto length = fc.bufferNumSamples / juce::jmax (1.0, sampleRate);
 
-            // Plugins let go of their wheels when the engine asks for silence, but the hand is still on the keyboard.
-            if (fc.bufferForMidiMessages->isAllNotesOff)
-            {
-                if (bend != 8192)
-                    fc.bufferForMidiMessages->addMidiMessage (juce::MidiMessage::pitchWheel (1, bend), 0.0, {});
-
-                if (modulation != 0)
-                    fc.bufferForMidiMessages->addMidiMessage (juce::MidiMessage::controllerEvent (1, 1, modulation), 0.0, {});
-            }
+            // WheelPlayer comes next. It is new whenever the instrument is, so it is told again and again.
+            fc.bufferForMidiMessages->addMidiMessage (juce::MidiMessage::pitchWheel (WheelPlayer::standing, queue->bend), 0.0, {});
+            fc.bufferForMidiMessages->addMidiMessage (juce::MidiMessage::controllerEvent (WheelPlayer::standing, 1, queue->modulation), 0.0, {});
 
             queue->take ([&] (const juce::MidiMessage& m, double time)
             {
                 if (m.isPitchWheel())
-                    bend = m.getPitchWheelValue();
+                    queue->bend = m.getPitchWheelValue();
 
                 if (m.isControllerOfType (1))
-                    modulation = m.getControllerValue();
+                    queue->modulation = m.getControllerValue();
 
                 // Played while there was no sound card. Nobody wants to hear all of it at once.
                 if (m.isNoteOn() && now - time > 1000.0)
@@ -60,7 +54,6 @@ namespace
 
         std::shared_ptr<LiveQueue> queue;
         double lastBlock = 0.0;
-        int bend = 8192, modulation = 0;            ///< what was last played
     };
 
     struct ClockPlugin : SilentPlugin
@@ -175,8 +168,10 @@ void LiveInput::setChannel (int channel)
     for (auto& [wheel, value] : wheels)
         if (value != 0.0)
         {
-            getQueue (current).add (WheelPlayer::toMessage (wheel, 0.0), now);
-            getQueue (channel).add (WheelPlayer::toMessage (wheel, value), now);
+            getQueue (current).add (WheelPlayer::toMessage (wheel, 0.0, WheelPlayer::standing), now);
+            getQueue (channel).add (WheelPlayer::toMessage (wheel, value, WheelPlayer::standing), now);
+            add ({ now, current, 0, 0, wheel, 0.0, false });
+            add ({ now, channel, 0, 0, wheel, value, false });
         }
 
     current = channel;
@@ -232,22 +227,24 @@ void LiveInput::handleMessage (const juce::MidiMessage& original)
     }
     else if (m.isController() || m.isPitchWheel() || m.isChannelPressure() || m.isAftertouch())
     {
-        send (current, m, now);
-
-        const auto turn = [&] (song::Wheel wheel, double value)
+        if (const auto moved = WheelPlayer::fromMessage (m))
         {
-            wheels[wheel] = value;
-            add ({ now, current, 0, 0, wheel, value });
-        };
+            // Many wheels tremble a little when nobody touches them. That is heard, but it does not take the wheel from the song.
+            auto& last = wheels[moved->first];
+            const auto value = std::abs (moved->second) < 0.01 ? 0.0 : moved->second;
 
-        if (m.isPitchWheel())
-        {
-            const auto position = m.getPitchWheelValue() - 8192;
-            turn (song::Wheel::bend, position / (position < 0 ? 8192.0 : 8191.0));
+            if (std::abs (value - last) >= 0.004 || (value == 0.0 && last != 0.0))
+            {
+                last = value;
+                add ({ now, current, 0, 0, moved->first, value });
+            }
+            else
+            {
+                m.setChannel (WheelPlayer::standing);
+            }
         }
 
-        if (m.isControllerOfType (1))
-            turn (song::Wheel::modulation, m.getControllerValue() / 127.0);
+        send (current, m, now);
 
         if (m.isSustainPedalOn())
             isPedalDown = true;
@@ -331,8 +328,8 @@ void LiveInput::restWheels()
     for (auto& [wheel, value] : std::exchange (wheels, {}))
         if (value != 0.0)
         {
-            getQueue (current).add (WheelPlayer::toMessage (wheel, 0.0), now);
-            add ({ now, current, 0, 0, wheel, 0.0 });
+            getQueue (current).add (WheelPlayer::toMessage (wheel, 0.0, WheelPlayer::standing), now);
+            add ({ now, current, 0, 0, wheel, 0.0, false });
         }
 }
 

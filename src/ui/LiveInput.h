@@ -24,6 +24,9 @@ namespace ui
             scope.forEach ([&] (int i) { f (juce::MidiMessage (items[(size_t) i].bytes, items[(size_t) i].size, 0.0), items[(size_t) i].time); });
         }
 
+        /** Where the wheels stand for this channel. Only for the audio thread. Here, because the plugin that takes the messages comes and goes. */
+        int bend = 8192, modulation = 0;
+
     private:
         struct Item { juce::uint8 bytes[3] {}; int size = 0; double time = 0.0; };
 
@@ -70,6 +73,7 @@ namespace ui
             int channel = 0, pitch = 0, velocity = 0;       ///< velocity 0 is the end of the note
             std::optional<song::Wheel> wheel {};            ///< set: this wheel went to `value`, and there is no note
             double value = 0.0;
+            bool isTurned = true;       ///< false: nobody turned it. It came along to this channel, or left it.
         };
 
         /** Which channel the notes go to from now on. Notes that are held end where they began. */
@@ -82,7 +86,7 @@ namespace ui
         /** The pitches that are held right now, on any channel. */
         std::bitset<128> getHeldNotes();
 
-        /** Where a wheel on the keyboard is now. */
+        /** Where a wheel on the keyboard is now, without the trembling. */
         double getWheel (song::Wheel);
 
         /** The notes that began or ended since the last call, and the wheels that were turned. */
@@ -121,7 +125,7 @@ namespace ui
         std::bitset<128> sounding;
         int current = 0;
         bool isPedalDown = false;
-        std::map<song::Wheel, double> wheels;               ///< where they are on the keyboard. At rest if they are not here.
+        std::map<song::Wheel, double> wheels;               ///< where they were last turned to. At rest if they are not here.
         std::set<std::pair<int, int>> sustained;            ///< channel and pitch of keys that are up, but still heard
         std::map<juce::String, std::unique_ptr<juce::MidiInput>> devices;       ///< by identifier. Closed first, because they call us.
         const std::shared_ptr<LiveClock> clock { std::make_shared<LiveClock>() };

@@ -98,7 +98,19 @@ std::vector<PanelType> MainComponent::makePanels()
 /** Steps are shown in the channel rack, and everything else in the notes. */
 void MainComponent::openPattern()
 {
-    const auto& notes = session.getSong().patterns[(size_t) session.getPattern()].notesByChannel;
+    const auto& pattern = session.getSong().patterns[(size_t) session.getPattern()];
+    const auto& notes = pattern.notesByChannel;
+
+    // Only a wheel, for notes that are somewhere else
+    if (! pattern.wheels.empty() && std::all_of (notes.begin(), notes.end(), [] (auto& entry) { return entry.second.empty(); }))
+    {
+        if (pattern.wheels.lower_bound ({ session.getChannel(), song::Wheel::bend }) == pattern.wheels.end()
+             || pattern.wheels.lower_bound ({ session.getChannel(), song::Wheel::bend })->first.first != session.getChannel())
+            session.selectChannel (pattern.wheels.begin()->first.first);
+
+        return dock.show ("notes");
+    }
+
     const auto& channels = session.getSong().channels;
     const bool onlySteps = std::all_of (notes.begin(), notes.end(), [&] (auto& entry)
     {

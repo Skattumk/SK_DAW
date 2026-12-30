@@ -1312,6 +1312,34 @@ namespace
             shape->drawChannels (g, shown.getSmallestIntegerContainer(), from, from + shown.getWidth() * perPixel, 0.95f);
         }
 
+        /** For a clip without notes. In the others, the notes say enough. */
+        static void drawWheels (juce::Graphics& g, const song::Pattern& pattern, double offset, double length, juce::Rectangle<float> area, juce::Colour ink)
+        {
+            area.reduce (0.0f, 2.0f);
+            g.setColour (ink);
+
+            for (auto& [key, moves] : pattern.wheels)
+            {
+                const bool isBend = key.second == song::Wheel::bend;
+                const auto toY = [&] (double v) { return isBend ? area.getCentreY() - (float) v * area.getHeight() / 2.0f : area.getBottom() - (float) v * area.getHeight(); };
+                auto y = toY (song::getWheel (moves, offset));
+                juce::Path line;
+                line.startNewSubPath (area.getX(), y);
+
+                for (auto& m : moves)
+                    if (m.beat > offset && m.beat < offset + length)
+                    {
+                        const auto x = area.getX() + (float) ((m.beat - offset) / length) * area.getWidth();
+                        line.lineTo (x, y);
+                        y = toY (m.value);
+                        line.lineTo (x, y);
+                    }
+
+                line.lineTo (area.getRight(), y);
+                g.strokePath (line, juce::PathStrokeType (1.2f));
+            }
+        }
+
         /** From `offset` in the pattern, and as many beats as the clip is long. */
         static void drawNotes (juce::Graphics& g, const song::Pattern& pattern, double offset, double length, juce::Rectangle<float> area, juce::Colour ink)
         {
@@ -1324,7 +1352,7 @@ namespace
                     rows.push_back (melodic ? -n.pitch : channel);
 
             if (rows.empty())
-                return;
+                return drawWheels (g, pattern, offset, length, area, ink);
 
             const auto [low, high] = std::minmax_element (rows.begin(), rows.end());
             const auto count = *high - *low;

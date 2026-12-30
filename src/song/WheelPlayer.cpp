@@ -7,8 +7,14 @@ WheelPlayer::~WheelPlayer()
 {
     notifyListenersOfDeletion();
     delete next.exchange (nullptr);
-    delete used.exchange (nullptr);
+    deleteAll (used.exchange (nullptr));
     delete current;
+}
+
+void WheelPlayer::deleteAll (Parcel* pile)
+{
+    while (pile != nullptr)
+        delete std::exchange (pile, pile->below);
 }
 
 void WheelPlayer::setMoves (Moves moves)
@@ -17,112 +23,174 @@ void WheelPlayer::setMoves (Moves moves)
         return;
 
     latest = moves;
-    delete used.exchange (nullptr);
-    delete next.exchange (new Moves (std::move (moves)));
+    delete next.exchange (new Parcel { std::move (moves) });
+    deleteAll (used.exchange (nullptr));
 }
 
-juce::MidiMessage WheelPlayer::toMessage (song::Wheel wheel, double value)
+juce::MidiMessage WheelPlayer::toMessage (song::Wheel wheel, double value, int midiChannel)
 {
     // The middle is 8192, and there is one step more below it than above.
     if (wheel == song::Wheel::bend)
-        return juce::MidiMessage::pitchWheel (1, juce::jlimit (0, 16383, 8192 + juce::roundToInt (value * (value < 0.0 ? 8192.0 : 8191.0))));
+        return juce::MidiMessage::pitchWheel (midiChannel, juce::jlimit (0, 16383, 8192 + juce::roundToInt (value * (value < 0.0 ? 8192.0 : 8191.0))));
 
-    return juce::MidiMessage::controllerEvent (1, 1, juce::jlimit (0, 127, juce::roundToInt (value * 127.0)));
+    return juce::MidiMessage::controllerEvent (midiChannel, 1, juce::jlimit (0, 127, juce::roundToInt (value * 127.0)));
+}
+
+std::optional<std::pair<song::Wheel, double>> WheelPlayer::fromMessage (const juce::MidiMessage& m)
+{
+    if (m.isPitchWheel())
+    {
+        const auto position = m.getPitchWheelValue() - 8192;
+        return std::pair { song::Wheel::bend, position / (position < 0 ? 8192.0 : 8191.0) };
+    }
+
+    if (m.isControllerOfType (1))
+        return std::pair { song::Wheel::modulation, m.getControllerValue() / 127.0 };
+
+    return {};
+}
+
+void WheelPlayer::initialise (const te::PluginInitialisationInfo&)
+{
+    isKnown = wasPlaying = false;
+    incoming.reserve (1024);
 }
 
 void WheelPlayer::applyToBuffer (const te::PluginRenderContext& fc)
 {
-    // The old one is only let go of when the message thread has taken the one before that.
-    if (used.load() == nullptr)
-        if (auto* newest = next.exchange (nullptr))
+    // The old one goes on the pile, however many there are. The newest must never have to wait, because it can be the last.
+    if (auto* newest = next.exchange (nullptr))
+    {
+        if (current != nullptr)
         {
-            used = current;
-            current = newest;
+            current->below = used.load();
+            while (! used.compare_exchange_weak (current->below, current)) {}
         }
+
+        current = newest;
+    }
 
     if (fc.bufferForMidiMessages == nullptr)
         return;
 
-    // Plugins let go of their wheels when the engine asks for silence.
-    if (fc.bufferForMidiMessages->isAllNotesOff)
-        isKnown = false;
-
-    struct Reader
-    {
-        const std::pair<double, float>* at = nullptr;
-        const std::pair<double, float>* end = nullptr;
-    };
-
+    auto& buffer = *fc.bufferForMidiMessages;
     const auto seconds = [this] (int samples) { return samples / juce::jmax (1.0, sampleRate); };
     const auto start = fc.editTime.getStart().inSeconds(), end = start + seconds (fc.bufferNumSamples), close = 0.5 * seconds (1);
-    std::array<Reader, numWheels> readers;
-    std::array<bool, numWheels> isWanted {};            // at the start of this block
-    std::array<float, numWheels> first {};
-    bool hasSomething = false;
+
+    // After a jump, or when a loop starts again, the song decides.
+    const bool isNewPlace = fc.isPlaying && (! wasPlaying || std::abs (start - expected) > 0.001);
+    wasPlaying = fc.isPlaying;
+    expected = end;
+
+    // Plugins let go of their wheels when the engine asks for silence.
+    if (isNewPlace || buffer.isAllNotesOff)
+        isKnown = false;
 
     for (size_t w = 0; w < numWheels; ++w)
     {
-        const auto* moves = current != nullptr && ! (*current)[w].empty() ? &(*current)[w] : nullptr;
+        auto& wheel = wheels[w];
+        wheel.isInHand = wheel.isInHand && fc.isPlaying && ! isNewPlace;
+        wheel.inSong = noClip;
+        wheel.at = wheel.end = nullptr;
 
-        if (moves != nullptr && fc.isPlaying)
+        if (fc.isPlaying && current != nullptr && ! current->moves[w].empty())
         {
-            const auto later = std::upper_bound (moves->begin(), moves->end(), start + close, [] (double t, auto& m) { return t < m.first; });
-            first[w] = later != moves->begin() ? std::prev (later)->second : 0.0f;
-            readers[w].at = moves->data() + (later - moves->begin());
-            readers[w].end = moves->data() + moves->size();
-        }
+            const auto& moves = current->moves[w];
+            const auto later = std::upper_bound (moves.begin(), moves.end(), start + close, [] (double t, auto& m) { return t < m.first; });
+            wheel.at = moves.data() + (later - moves.begin());
+            wheel.end = moves.data() + moves.size();
 
-        // A wheel that the song has nothing for belongs to whoever is playing.
-        isWanted[w] = first[w] != sent[w] || (! isKnown && moves != nullptr && fc.isPlaying);
-        hasSomething = hasSomething || isWanted[w] || (readers[w].at != readers[w].end && readers[w].at->first < end - close);
+            // The last move before this, and one that falls right between two blocks
+            if (later != moves.begin())
+                wheel.pass (*std::prev (later), std::prev (later)->first > start - close);
+        }
     }
+
+    // Everything goes out again in order of time, with the wheels before the notes of the same moment. What is played now
+    // comes after what is in the clips, so it is sorted in. Our own memory stays here, so that it only grows once.
+    incoming.clear();
+
+    for (auto& m : buffer)
+        incoming.add (m);
+
+    const bool isAllNotesOff = buffer.isAllNotesOff;
+    buffer.clear();
+    buffer.isAllNotesOff = isAllNotesOff;
+
+    for (int i = 1; i < incoming.size(); ++i)
+        for (int j = i; j > 0 && incoming[j].getTimeStamp() < incoming[j - 1].getTimeStamp(); --j)
+            std::swap (incoming[j], incoming[j - 1]);
+
+    const auto send = [&] (size_t w, double time)
+    {
+        wheels[w].sent = wheels[w].getValue();
+        buffer.addMidiMessage (toMessage ((song::Wheel) w, wheels[w].sent), time, {});
+    };
+
+    const auto sendIfNew = [&] (size_t w, double time)
+    {
+        if (wheels[w].getValue() != wheels[w].sent)
+            send (w, time);
+    };
+
+    // The input tells at the start of each block where the wheels stand.
+    for (auto& m : incoming)
+        if (m.getTimeStamp() > 0.0)
+            break;
+        else if (const auto stands = m.getChannel() == standing ? fromMessage (m) : std::nullopt)
+            wheels[(size_t) stands->first].onKeyboard = (float) stands->second;
+
+    for (size_t w = 0; w < numWheels; ++w)
+        if (! isKnown && (wheels[w].getValue() != 0.0f || wheels[w].inSong != noClip))
+            send (w, 0.0);
+        else
+            sendIfNew (w, 0.0);
 
     isKnown = true;
 
-    if (! hasSomething)
-        return;
-
-    // Before the notes of the same moment, so that a note begins with the wheels in place
-    auto& buffer = *fc.bufferForMidiMessages;
-    others.swapWith (buffer);
-    buffer.isAllNotesOff = others.isAllNotesOff;
-
-    const auto send = [&] (size_t w, float value, double time)
-    {
-        sent[w] = value;
-        buffer.addMidiMessage (toMessage ((song::Wheel) w, value), time, {});
-    };
-
-    for (size_t w = 0; w < numWheels; ++w)
-        if (isWanted[w])
-            send (w, first[w], 0.0);
-
-    const auto sendUntil = [&] (double time)
+    const auto playUntil = [&] (double time)
     {
         for (;;)
         {
             size_t nearest = numWheels;
 
             for (size_t w = 0; w < numWheels; ++w)
-                if (readers[w].at != readers[w].end && readers[w].at->first - start <= time && (nearest == numWheels || readers[w].at->first < readers[nearest].at->first))
+                if (const auto& wheel = wheels[w]; wheel.at != wheel.end && wheel.at->first - start <= time && (nearest == numWheels || wheel.at->first < wheels[nearest].at->first))
                     nearest = w;
 
             if (nearest == numWheels)
                 return;
 
-            const auto& move = *readers[nearest].at++;
-
-            if (move.second != sent[nearest])
-                send (nearest, move.second, juce::jmax (0.0, move.first - start));
+            auto& wheel = wheels[nearest];
+            const auto& move = *wheel.at++;
+            wheel.pass (move, true);
+            sendIfNew (nearest, juce::jmax (0.0, move.first - start));
         }
     };
 
-    for (auto& message : others)
+    for (auto& message : incoming)
     {
-        sendUntil (juce::jmin (message.getTimeStamp() + close, end - start - close));
-        buffer.add (message);
+        const auto time = message.getTimeStamp();
+        playUntil (juce::jmin (time + close, end - start - close));
+
+        if (const auto moved = fromMessage (message))
+        {
+            auto& wheel = wheels[(size_t) moved->first];
+            wheel.onKeyboard = (float) moved->second;
+
+            if (message.getChannel() == turned && fc.isPlaying)
+            {
+                wheel.isInHand = true;
+                wheel.handUntil = start + time + 0.5;
+            }
+
+            sendIfNew ((size_t) moved->first, time);
+        }
+        else
+        {
+            buffer.add (message);
+        }
     }
 
-    sendUntil (end - start - close);
-    others.clear();
+    playUntil (end - start - close);
 }

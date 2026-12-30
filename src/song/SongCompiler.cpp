@@ -70,8 +70,19 @@ void SongCompiler::addInstrument (const song::Song& s, size_t channel)
     instruments[channel] = c.instrument ? wanted : createInstrument (edit, (int) channel);
     sounds[channel] = describeInstrument (c);
 
-    if (instruments[channel] != nullptr)
-        channelTracks[channel]->pluginList.insertPlugin (instruments[channel], factory.createInput != nullptr ? 2 : 1, nullptr);
+    if (instruments[channel] == nullptr)
+        return;
+
+    // With a WheelPlayer of its own, which knows that the instrument has not been told about any wheels.
+    auto& plugins = channelTracks[channel]->pluginList;
+    const auto index = factory.createInput != nullptr ? 1 : 0;
+
+    if (auto& wheels = wheelPlayers[channel]; wheels != nullptr)
+        wheels->removeFromParent();
+
+    SilentPlugin::create<WheelPlayer> (edit, wheelPlayers[channel]);
+    plugins.insertPlugin (wheelPlayers[channel], index, nullptr);
+    plugins.insertPlugin (instruments[channel], index + 1, nullptr);
 }
 
 te::Plugin* SongCompiler::getPlugin (int id) const
@@ -182,9 +193,7 @@ void SongCompiler::sync (const song::Song& s)
         channelStrips.emplace_back();
         instruments.emplace_back();
         sounds.emplace_back();
-
-        SilentPlugin::create<WheelPlayer> (edit, wheelPlayers.emplace_back());
-        channelTracks.back()->pluginList.insertPlugin (wheelPlayers.back(), 0, nullptr);
+        wheelPlayers.emplace_back();
 
         if (factory.createInput != nullptr)
             channelTracks.back()->pluginList.insertPlugin (factory.createInput (edit, (int) i), 0, nullptr);
@@ -287,28 +296,28 @@ void SongCompiler::syncWheels (const song::Song& s)
     for (auto& [key, clipsOfKey] : clipsOfWheel)
     {
         auto& moves = all[(size_t) key.first][(size_t) key.second];
-        const auto add = [&] (double beat, double value)
+        const auto add = [&] (double beat, float value)
         {
             const auto seconds = beat * 60.0 / s.bpm;
 
             // The last one at a place counts.
             if (! moves.empty() && seconds <= moves.back().first)
-                moves.back().second = (float) value;
-            else if (value != (moves.empty() ? 0.0 : (double) moves.back().second))
-                moves.push_back ({ seconds, (float) value });
+                moves.back().second = value;
+            else if (value != (moves.empty() ? WheelPlayer::noClip : moves.back().second))
+                moves.push_back ({ seconds, value });
         };
 
         for (const auto& [clip, from, to] : findParts (std::move (clipsOfKey)))
         {
             const auto& pattern = s.patterns[(size_t) clip->item].wheels.at (key);
             const auto toSong = clip->startBeat - clip->offset;
-            add (from, song::getWheel (pattern, from - toSong + tolerance));
+            add (from, (float) song::getWheel (pattern, from - toSong + tolerance));
 
             for (auto it = std::upper_bound (pattern.begin(), pattern.end(), from - toSong + tolerance, [] (double b, auto& m) { return b < m.beat; });
                  it != pattern.end() && it->beat + toSong < to - tolerance; ++it)
-                add (it->beat + toSong, it->value);
+                add (it->beat + toSong, (float) it->value);
 
-            add (to, 0.0);
+            add (to, WheelPlayer::noClip);
         }
     }
 

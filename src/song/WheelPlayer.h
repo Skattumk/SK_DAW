@@ -8,11 +8,15 @@
 #include <atomic>
 #include <memory>
 
-/** Turns the wheels of one instrument while the song plays, before the instrument gets its notes.
+/** Decides where the wheels of one instrument are, before the instrument gets its notes.
 
-    It knows where the wheels are at every place in the song. So they are right after a jump, at the start of a loop and
-    in an export, and at rest where no clip turns them and when the song stops. That is why they are not a part of the
-    MIDI clips: the engine only sends what a clip passes, and leaves a wheel where it happened to be.
+    The song knows where they are at every place in it. So they are right after a jump, at the start of a loop and in an
+    export. That is why they are not a part of the MIDI clips: the engine only sends what a clip passes, and leaves a wheel
+    where it happened to be.
+
+    Whoever plays has wheels too. Where no clip turns a wheel, it is where it stands on the keyboard. Where a clip does, the
+    song decides until somebody turns the wheel. From then on it is in their hand, until the song has something new for it
+    a little later, or starts somewhere else. That is also what a recording of it sounds like afterwards.
 */
 class WheelPlayer : public SilentPlugin
 {
@@ -21,6 +25,13 @@ public:
 
     /** Seconds in the song and the value from there on, for each wheel. In order, and never two at the same place. */
     using Moves = std::array<std::vector<std::pair<double, float>>, numWheels>;
+
+    /** Instead of a value: from here on, no clip turns the wheel. It is also like that before the first move. */
+    static constexpr float noClip = 2.0f;
+
+    /** A wheel on the keyboard comes in on one of these MIDI channels. The instrument gets everything on the first one. */
+    static constexpr int turned = 1;            ///< somebody turns it now
+    static constexpr int standing = 2;          ///< it only is there
 
     explicit WheelPlayer (te::PluginCreationInfo info) : SilentPlugin (info) {}
     ~WheelPlayer() override;
@@ -31,23 +42,54 @@ public:
     /** Message thread. The audio thread gets it without waiting. Does nothing if it is the same as before. */
     void setMoves (Moves);
 
-    static juce::MidiMessage toMessage (song::Wheel, double value);
+    static juce::MidiMessage toMessage (song::Wheel, double value, int midiChannel = turned);
+
+    /** The wheel of a message and where it is now, if it is about one. */
+    static std::optional<std::pair<song::Wheel, double>> fromMessage (const juce::MidiMessage&);
 
     juce::String getName() const override                       { return getPluginName(); }
     juce::String getPluginType() override                       { return xmlTypeName; }
     bool takesMidiInput() override                              { return true; }
-    void initialise (const te::PluginInitialisationInfo&) override      { isKnown = false; }
+    void initialise (const te::PluginInitialisationInfo&) override;
     void applyToBuffer (const te::PluginRenderContext&) override;
 
 private:
     Moves latest;                                               ///< of the message thread
 
-    // From the message thread to the audio thread, and back again to be deleted
-    std::atomic<const Moves*> next { nullptr }, used { nullptr };
+    /** From the message thread to the audio thread, and back again to be deleted. */
+    struct Parcel
+    {
+        const Moves moves;
+        Parcel* below = nullptr;                                ///< in the pile of used ones
+    };
+
+    std::atomic<Parcel*> next { nullptr }, used { nullptr };
+
+    static void deleteAll (Parcel* pile);
 
     // Audio thread
-    const Moves* current = nullptr;
-    std::array<float, numWheels> sent {};
+    struct State
+    {
+        float onKeyboard = 0.0f, inSong = noClip, sent = 0.0f;
+        bool isInHand = false;
+        double handUntil = 0.0;                                 ///< seconds in the song. What it has for the wheel until then does not count.
+        const std::pair<double, float>* at = nullptr;           ///< the next move in the song
+        const std::pair<double, float>* end = nullptr;
+
+        float getValue() const                                  { return isInHand || inSong == noClip ? onKeyboard : inSong; }
+
+        /** The song goes past a move, now or earlier. */
+        void pass (const std::pair<double, float>& move, bool isNow)
+        {
+            inSong = move.second;
+            isInHand = isInHand && ! (isNow && move.second != noClip && move.first >= handUntil);
+        }
+    };
+
+    Parcel* current = nullptr;
+    std::array<State, numWheels> wheels;
     bool isKnown = false;                                       ///< false when the instrument can have forgotten what it was sent
-    te::MidiMessageArray others;
+    bool wasPlaying = false;
+    double expected = 0.0;                                      ///< where the next block begins if nothing jumps
+    te::MidiMessageArray incoming;
 };

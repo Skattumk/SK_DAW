@@ -5,9 +5,10 @@
     Channel k on insert i writes 2^-(1 + 8i + k), so each output sample decodes to
     exactly which channels fired and which insert they went through.
 */
-#include "TestUtils.h"
-#include "song/SilentPlugin.h"
+#include "MidiProbe.h"
 #include "song/SongEdits.h"
+
+#include <thread>
 
 using namespace test;
 
@@ -414,28 +415,61 @@ namespace
         check ("A fader that was moved in the meantime counts afterwards", isAbout (moved, -15.0), juce::String (moved, 2));
     }
 
-    /** Writes down what an instrument gets, and when. */
-    struct MidiProbe : SilentPlugin
+    /** Changes in the song reach the audio thread, also when it plays a block at that very moment. */
+    void testWheelHandoff (te::Engine& engine)
     {
-        explicit MidiProbe (te::PluginCreationInfo info) : SilentPlugin (info) {}
-        ~MidiProbe() override                               { notifyListenersOfDeletion(); }
-
-        static constexpr const char* xmlTypeName = "midiProbe";
-        static const char* getPluginName()                  { return "Probe"; }
-        juce::String getName() const override               { return getPluginName(); }
-        juce::String getPluginType() override               { return xmlTypeName; }
-        bool takesMidiInput() override                      { return true; }
-        bool isSynth() override                             { return true; }
-
-        void applyToBuffer (const te::PluginRenderContext& fc) override
+        std::cout << "\nWheels between two threads" << std::endl;
+        auto edit = te::Edit::createSingleTrackEdit (engine, te::Edit::EditRole::forRendering);
+        te::Plugin::Ptr owner;
+        auto* player = SilentPlugin::create<WheelPlayer> (*edit, owner);
+        player->baseClassInitialise ({ tracktion::TimePosition(), sampleRate, 480 });
+        juce::AudioBuffer<float> audio (2, 480);
+        te::MidiMessageArray midi;
+        auto bend = -1;
+        const auto playBlock = [&]
         {
-            if (fc.bufferForMidiMessages != nullptr)
-                for (auto& m : *fc.bufferForMidiMessages)
-                    messages.push_back ({ juce::roundToInt ((fc.editTime.getStart().inSeconds() + m.getTimeStamp()) * test::sampleRate), m });
+            midi.clear();
+            te::PluginRenderContext context (&audio, juce::AudioChannelSet::stereo(), 0, 480, &midi, 0.0,
+                                             { tracktion::TimePosition::fromSeconds (1.0), tracktion::TimePosition::fromSeconds (1.01) }, true, false, false, false);
+            player->applyToBuffer (context);
+
+            for (auto& m : midi)
+                if (m.isPitchWheel())
+                    bend = m.getPitchWheelValue();
+        };
+
+        constexpr int numRounds = 50000;
+        std::atomic<int> wanted { 0 }, done { 0 };
+        std::thread thread ([&]
+        {
+            for (int seen = 0; seen < numRounds;)
+                if (wanted.load() != seen)
+                {
+                    seen = wanted.load();
+                    playBlock();
+                    done = seen;
+                }
+        });
+
+        int numLost = 0;
+
+        for (int i = 1; i <= numRounds; ++i)
+        {
+            const auto set = [&] (float value) { WheelPlayer::Moves m; m[0] = { { 0.0, value } }; player->setMoves (std::move (m)); };
+            const auto value = i % 2 == 0 ? 0.1f : 0.3f;
+            set (value);
+            wanted = i;                                     // one block, while the next change is made
+            for (int wait = 0; wait < i % 400; ++wait) { std::atomic_signal_fence (std::memory_order_seq_cst); }
+            set (value + 0.5f);
+            while (done.load() != i) {}
+            playBlock();
+            numLost += bend != WheelPlayer::toMessage (song::Wheel::bend, value + 0.5f).getPitchWheelValue();
         }
 
-        std::vector<std::pair<int, juce::MidiMessage>> messages;
-    };
+        thread.join();
+        check ("The last change always arrives", numLost == 0, juce::String (numLost) + " lost");
+        player->baseClassDeinitialise();
+    }
 
     void testWheels (te::Engine& engine)
     {
@@ -818,6 +852,7 @@ int main()
     testAudioClips (engine);
     testAutomation (engine);
     testWheels (engine);
+    testWheelHandoff (engine);
     testRandomEdits (engine);
     testLimits (engine);
     return finish();

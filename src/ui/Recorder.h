@@ -90,6 +90,8 @@ namespace ui
         struct Turning
         {
             double value = 0.0;
+            double written = 0.0;               ///< the last value that goes into the song
+            int writtenPass = -1;
             std::optional<DoneMove> waiting;    ///< the last move, until the next one is far enough away
             double lastBeat = 0.0;
             int lastPass = -1;
@@ -123,7 +125,8 @@ namespace ui
             double lastPosition = 0.0;
             std::map<std::pair<int, int>, Held> held;       ///< channel and pitch
             std::map<song::Pattern::WheelKey, Turning> wheels;
-            std::vector<DoneMove> atStart;                  ///< wheels that were turned already. Written with the first thing that is played.
+            std::vector<DoneMove> atStart;                  ///< wheels that were turned already. Written with the next thing that is played.
+            bool isStartWritten = false;
             Done done;
             Destination destination;
             size_t numPatterns = 0;
@@ -144,9 +147,13 @@ namespace ui
         void endNote (int channel, int pitch, double beat, int pass, double length);
         void endHeldNotes();
         void handleWheel (const LiveInput::Event&, double beat, int pass);
+        void leaveWheel (int channel, song::Wheel, double beat, int pass);
+        void moveWheel (int channel, song::Wheel, double value, double beat, int pass);
         void endMove (Turning&);
         void startWheels();
+        void setStart (int channel, song::Wheel, double value, double beat, int pass);
         void addStart();
+        bool isTurnedBySong (int channel, song::Wheel, double beat) const;
         void writeNotes (double position);
         bool insert (Destination&, const Done&);
         bool openInput();

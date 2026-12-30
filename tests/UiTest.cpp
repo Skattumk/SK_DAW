@@ -643,8 +643,21 @@ namespace
         check ("... from the bottom", getAt (modulation, 0.5) == 1.0 && getAt (bend, 0.5) == 0.0 && getAt (modulation, 1.5) == 0.0);
         check ("A dot shows which ones are used", choose (juce::String::fromUTF8 ("Pitch bend •")));
         const auto picture = panel->createComponentSnapshot (panel->getLocalBounds());
+        const auto countBright = [&] (double beat, double height)
+        {
+            // In a small square, because a curve has soft edges
+            const auto p = at (beat, height).toInt();
+            int n = 0;
+
+            for (int x = -3; x <= 3; ++x)
+                for (int y = -3; y <= 3; ++y)
+                    n += picture.getPixelAt (p.x + x, p.y + y).getBrightness() > 0.45f;
+
+            return n;
+        };
         check ("Both can be removed", choose ("Fjern pitch bend") && choose ("Fjern mod-hjul") && session.getSong() == before);
-        check ("... and it is drawn", picture.isValid());
+        check ("... and it is drawn", countBright (3.5, 0.2) > 5 && countBright (3.5, 0.8) == 0 && countBright (0.6, 0.5) > 5 && countBright (0.6, 0.2) == 0,
+               juce::String (countBright (3.5, 0.2)) + ", " + juce::String (countBright (3.5, 0.8)) + ", " + juce::String (countBright (0.6, 0.5)) + ", " + juce::String (countBright (0.6, 0.2)));
         check ("The velocities are still there", choose ("Velocity"));
     }
 

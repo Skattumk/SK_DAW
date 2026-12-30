@@ -910,6 +910,13 @@ namespace
             if (wheel)
             {
                 drawWheelCurve (g, lane.withLeft (keysWidth));
+
+                if (const auto& c = session.getSong().channels[(size_t) session.getChannel()]; ! c.instrument && ! Session::isSynth (c.sound))
+                {
+                    g.setColour (theme::textDim);
+                    g.drawText (theme::utf8 ("Denne kanalen spiller en lydfil, og den følger ikke hjulene"), lane.withLeft (keysWidth + 8).withHeight (24), juce::Justification::centredLeft, true);
+                }
+
                 g.setColour (theme::wellEdge);
                 return g.fillRect (lane.withHeight (1));
             }
@@ -1031,6 +1038,12 @@ namespace
                 knownNotes = getNotes();
                 fitPattern();
                 resized();
+
+                // Without any notes, a wheel would be easy to miss.
+                if (! wheel && getNotes().empty())
+                    for (auto w : { song::Wheel::modulation, song::Wheel::bend })
+                        if (! getMoves (w).empty())
+                            wheel = w;
             }
 
             update();

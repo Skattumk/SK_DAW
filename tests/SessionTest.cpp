@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /*  The open song as the panels see it: playback on a simulated sound card, undo, and selection. */
+#include "MidiProbe.h"
 #include "SessionRig.h"
 #include "ui/Actions.h"
 #include "ui/Controls.h"
@@ -16,13 +17,14 @@ namespace
     /** Plays in real time without a sound card, and remembers how loud it was. */
     struct Player
     {
-        explicit Player (te::Engine& e) : engine (e)
+        explicit Player (te::Engine& e, int outputLatency = 0) : engine (e)
         {
             te::HostedAudioDeviceInterface::Parameters p;
             p.sampleRate = sampleRate;
             p.blockSize = buffer.getNumSamples();
             p.inputChannels = 0;
             p.outputChannels = 2;
+            p.outputLatencyNumSamples = outputLatency;
             engine.getDeviceManager().setCpuLimitBeforeMuting (1000.0);
             device.initialise (p);
             device.prepareToPlay (sampleRate, buffer.getNumSamples());
@@ -37,10 +39,11 @@ namespace
             engine.getDeviceManager().removeHostedAudioDeviceInterface();
         }
 
-        /** Returns the peak. */
+        /** Returns the peak. The left side of it is in `heard` until the next time. */
         float run (double seconds)
         {
             float peak = 0.0f;
+            heard.clear();
             juce::MidiBuffer midi;
             const auto start = juce::Time::getMillisecondCounterHiRes();
 
@@ -49,6 +52,7 @@ namespace
                 buffer.clear();
                 device.processBlock (buffer, midi);
                 peak = juce::jmax (peak, buffer.getMagnitude (0, buffer.getNumSamples()));
+                heard.insert (heard.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + buffer.getNumSamples());
 
                 while (juce::Time::getMillisecondCounterHiRes() - start < (i + 1) * 1000.0 * buffer.getNumSamples() / sampleRate)
                     juce::MessageManager::getInstance()->runDispatchLoopUntil (1);
@@ -60,6 +64,7 @@ namespace
         te::Engine& engine;
         te::HostedAudioDeviceInterface& device { engine.getDeviceManager().getHostedAudioDeviceInterface() };
         juce::AudioBuffer<float> buffer { 2, 480 };
+        std::vector<float> heard;
     };
 
     void testPlayback (te::Engine& engine, ui::Session& session, Player& player)
@@ -852,6 +857,285 @@ namespace
         session.stop();
     }
 
+    /** What the instruments get while somebody plays, and while it is recorded. */
+    void testWheelsHeard (te::Engine& engine, Player& player)
+    {
+        std::cout << "\nWheels in the hand and in the song" << std::endl;
+        constexpr auto bend = song::Wheel::bend, modulation = song::Wheel::modulation;
+        SessionRig rig (engine);
+        auto& session = rig.session;
+        auto& live = session.getLiveInput();
+        ui::Recorder recorder (session, rig.settings);
+
+        auto song = song::createEmptySong();
+        song.bpm = 120.0;
+        song.channels[0].sound = song.channels[1].sound = "synth:lead";
+        std::vector<te::Plugin::Ptr> owners;
+        std::vector<MidiProbe*> probes;
+        const auto open = [&] (const song::Song& s)
+        {
+            owners.clear();
+            probes.clear();
+            session.openSong (s);
+            session.setSongMode (false);
+            session.selectChannel (0);
+
+            // In front of the instruments, on the tracks after those of the mixer. The newest edit is ours.
+            const auto edits = engine.getActiveEdits().getEdits();
+            const auto tracks = te::getAudioTracks (*edits.getLast());
+
+            for (size_t i = 0; i < 2 && tracks.size() > (int) (s.inserts.size() + i); ++i)
+            {
+                probes.push_back (SilentPlugin::create<MidiProbe> (*edits.getLast(), owners.emplace_back()));
+                tracks[(int) (s.inserts.size() + i)]->pluginList.insertPlugin (owners.back(), 2, nullptr);
+            }
+
+            player.run (0.2);
+        };
+        const auto turn = [&] (song::Wheel w, double value) { live.handleMessage (WheelPlayer::toMessage (w, value)); };
+
+        /** What came since the last time: "b" and "m" with the value of the wheel, and "n" for a note. */
+        const auto getHeard = [&] (size_t channel)
+        {
+            juce::StringArray result;
+
+            for (auto& [at, m] : std::exchange (probes[channel]->messages, {}))
+                if (m.isPitchWheel())               result.add ("b" + juce::String (m.getPitchWheelValue()));
+                else if (m.isControllerOfType (1))  result.add ("m" + juce::String (m.getControllerValue()));
+                else if (m.isNoteOn())              result.add ("n");
+
+            return result.joinIntoString (" ");
+        };
+        const auto waitForBeat = [&] (double beat)
+        {
+            for (int i = 0; i < 800 && session.getPosition() >= beat; ++i)
+                player.run (0.01);
+
+            for (int i = 0; i < 800 && session.getPosition() < beat; ++i)
+                player.run (0.01);
+        };
+        const auto record = [&]
+        {
+            recorder.setArmed (true);
+            session.play();             // without the count-in
+            recorder.setArmed (false);
+            recorder.setArmed (true);
+        };
+
+        // The mod wheel has no spring, so it is often left somewhere.
+        song.patterns[0].notesByChannel[0] = { { 0.0, 0.5, 60, 100 } };
+        auto withWheel = song;
+        withWheel.patterns[0].wheels[{ 0, modulation }] = { { 1.0, 0.3 }, { 2.0, 1.0 } };
+        open (withWheel);
+        check ("There is an instrument to listen to", probes.size() == 2);
+        getHeard (0);
+        turn (modulation, 100.0 / 127.0);
+        player.run (0.1);
+        auto heard = getHeard (0);
+        check ("The wheel is heard while nothing plays", heard == "m100", heard);
+        session.play();
+        waitForBeat (3.0);
+        heard = getHeard (0);
+        check ("The song decides from the first beat", heard == "m0 n m38 m127", heard);
+        waitForBeat (3.0);
+        heard = getHeard (0);
+        check ("... and in the next round", heard == "m0 n m38 m127", heard);
+        session.stop();
+        player.run (0.1);
+        heard = getHeard (0);
+        check ("... until it stops", heard == "m100", heard);
+
+        // Turned while it plays
+        withWheel.patterns[0].wheels[{ 0, modulation }] = { { 0.0, 1.0 }, { 3.0, 0.5 } };
+        withWheel.patterns[0].wheels[{ 1, modulation }] = { { 0.0, 1.0 } };
+        turn (modulation, 0.0);
+        open (withWheel);
+        session.play();
+        waitForBeat (0.5);
+        getHeard (0);
+        turn (modulation, 60.0 / 127.0);
+        player.run (0.05);
+        turn (modulation, 40.0 / 127.0);
+        waitForBeat (3.5);
+        heard = getHeard (0);
+        check ("The hand has it until the song has something new", heard == "m60 m40 m64", heard);
+        waitForBeat (0.5);
+        heard = getHeard (0);
+        check ("... or starts again", heard == "m127 n", heard);
+        live.handleMessage (juce::MidiMessage::pitchWheel (1, 8192 + 40));
+        player.run (0.05);
+        getHeard (0);
+        getHeard (1);
+        session.selectChannel (1);
+        player.run (0.05);
+        session.selectChannel (0);
+        player.run (0.05);
+        heard = getHeard (0) + getHeard (1);
+        check ("To choose another channel is not to turn a wheel", ! heard.contains ("m"), heard);
+        session.stop();
+        turn (modulation, 0.0);
+        turn (bend, 0.0);
+
+        // Up and back again, while it is recorded
+        for (auto isSong : { false, true })
+        {
+            open (song);
+            session.setSongMode (isSong);
+            record();
+            player.run (0.3);
+            getHeard (0);
+
+            for (int i = 1; i <= 10; ++i)
+            {
+                turn (bend, i / 10.0);
+                player.run (0.02);
+            }
+
+            turn (bend, 0.0);
+            player.run (0.6);
+            heard = getHeard (0).removeCharacters ("bn");
+            const auto values = juce::StringArray::fromTokens (heard, " ", {});
+            bool isUp = values.size() > 5;
+
+            for (int i = 1; i + 1 < values.size(); ++i)
+                isUp = isUp && values[i].getIntValue() > values[i - 1].getIntValue();
+
+            check (isSong ? "... and in the song" : "What is recorded is heard once", isUp && values[values.size() - 1] == "8192", heard);
+            recorder.stop();
+            recorder.setArmed (false);
+        }
+
+        // Over something that was there
+        withWheel = song;
+
+        for (int i = 0; i < 32; ++i)
+            withWheel.patterns[0].wheels[{ 0, bend }].push_back ({ i / 8.0, i % 2 == 0 ? -0.2 : 0.2 });
+
+        open (withWheel);
+        record();
+        player.run (0.3);
+        turn (bend, 0.5);
+        player.run (0.02);
+        getHeard (0);
+
+        for (int i = 1; i <= 10; ++i)
+        {
+            turn (bend, 0.5 + i / 20.0);
+            player.run (0.03);
+        }
+
+        heard = getHeard (0);
+        check ("The old curve is not heard while the hand turns", heard.containsChar ('b') && ! heard.contains ("b6554") && ! heard.contains ("b9830"), heard);
+        turn (bend, 0.0);
+        recorder.stop();
+        recorder.setArmed (false);
+
+        // Another channel, with the wheel up
+        const auto getMoves = [&] (int channel, song::Wheel w)
+        {
+            const auto& wheels = session.getSong().patterns[0].wheels;
+            const auto it = wheels.find ({ channel, w });
+            return it != wheels.end() ? it->second : std::vector<song::WheelMove>();
+        };
+        open (song);
+        record();
+        player.run (0.2);
+        turn (modulation, 0.8);
+        player.run (0.2);
+        session.selectChannel (1);
+        player.run (0.1);
+        live.noteOn (1, 60, 100);
+        player.run (0.2);
+        live.noteOff (1, 60);
+        turn (modulation, 0.0);
+        player.run (0.3);
+        recorder.stop();
+        recorder.setArmed (false);
+        {
+            const auto first = getMoves (0, modulation), second = getMoves (1, modulation);
+            check ("A wheel that comes along to another channel ends in the first", first.size() == 2 && std::abs (first[0].value - 0.8) < 0.01 && first[1].value == 0.0);
+            check ("... and begins in the other", second.size() == 2 && first.size() == 2 && std::abs (second[0].value - 0.8) < 0.01 && std::abs (second[0].beat - first[1].beat) < 0.01 && second[1].value == 0.0);
+        }
+
+        // Another sound, while the wheel is up
+        withWheel = song;
+        withWheel.patterns[0].notesByChannel[0] = { { 0.0, 4.0, 60, 100 } };
+        withWheel.patterns[0].wheels[{ 0, bend }] = { { 0.0, 1.0 } };
+        open (withWheel);
+        const auto getPitch = [&]
+        {
+            waitForBeat (1.0);
+            player.run (0.5);
+            const auto& x = player.heard;
+            double best = 0.0;
+            int period = 1;
+
+            for (int lag = 100; lag < 600; ++lag)
+            {
+                double same = 0.0, all = 1.0e-9;
+
+                for (size_t i = 0; i < 20000 && i + (size_t) lag < x.size(); ++i)
+                {
+                    const double a = x[i], b = x[i + (size_t) lag];
+                    same += a * b;
+                    all += 0.5 * (a * a + b * b);
+                }
+
+                if (same / all > best + 0.01)
+                {
+                    best = same / all;
+                    period = lag;
+                }
+            }
+
+            return sampleRate / period;
+        };
+        session.play();
+        const auto before = getPitch();
+        ui::actions::replaceSound (session, 0, "synth:keys", "Keys");
+        const auto after = getPitch();
+        check ("A new sound knows about the wheels at once", std::abs (before - 293.7) < 5.0 && std::abs (after - 293.7) < 5.0, juce::String (before, 1) + " and " + juce::String (after, 1) + " Hz");
+        session.stop();
+    }
+
+    /** Whoever plays hears the sound late, and what they do then belongs a little earlier. */
+    void testWheelsAtStart (te::Engine& engine, Player& player)
+    {
+        SessionRig rig (engine);
+        auto& session = rig.session;
+        auto& live = session.getLiveInput();
+        ui::Recorder recorder (session, rig.settings);
+        auto song = song::createEmptySong();
+        song.bpm = 120.0;
+
+        for (auto isLetGo : { true, false })
+        {
+            session.openSong (song);
+            player.run (0.2);
+            live.handleMessage (WheelPlayer::toMessage (song::Wheel::bend, 0.5));
+            player.run (0.1);
+            recorder.setArmed (true);
+            session.play();
+            recorder.setArmed (false);
+            recorder.setArmed (true);
+            player.run (0.03);
+
+            if (isLetGo)
+                live.handleMessage (WheelPlayer::toMessage (song::Wheel::bend, 0.0));
+
+            player.run (0.3);
+            live.noteOn (0, 60, 100);
+            player.run (0.2);
+            live.noteOff (0, 60);
+            player.run (0.6);
+            recorder.stop();
+            recorder.setArmed (false);
+            const auto& patterns = session.getSong().patterns;
+            const bool hasWheels = std::any_of (patterns.begin(), patterns.end(), [] (auto& p) { return ! p.wheels.empty(); });
+            check (isLetGo ? "A wheel let go of before the start is heard is not recorded" : "... but one that is held is", session.getOutputDelay() > 0.09 && hasWheels != isLetGo);
+        }
+    }
+
     /** Notes that are played while the song runs. */
     void testRecordingNotes (te::Engine& engine, Player& player)
     {
@@ -1205,6 +1489,12 @@ int main()
         testRecordingAudio (engine, room);
     }
 
+    {
+        te::Engine engine ("SkDawLatencyTest", nullptr, std::make_unique<Behaviour>());
+        Player player (engine, 4800);
+        testWheelsAtStart (engine, player);
+    }
+
     te::Engine engine ("SkDawSessionTest", nullptr, std::make_unique<Behaviour>());
     Player player (engine);
 
@@ -1221,6 +1511,7 @@ int main()
     testLargePlugins (engine);
     testMovingKnobs (engine, player);
     testLiveInput (engine, player);
+    testWheelsHeard (engine, player);
     testRecordingNotes (engine, player);
     return finish();
 }
