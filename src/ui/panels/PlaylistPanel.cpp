@@ -745,7 +745,7 @@ namespace
         bool isInterestedInDragSource (const SourceDetails& d) override
         {
             const auto text = d.description.toString();
-            return text.startsWith ("sound:") && ! text.startsWith ("sound:synth:");
+            return text.startsWith ("sound:") && ! Session::isSynth (text.fromFirstOccurrenceOf (":", false, false).toStdString());
         }
 
         void itemDragMove (const SourceDetails& d) override     { showDrop (d.localPosition); }

@@ -99,9 +99,11 @@ std::vector<PanelType> MainComponent::makePanels()
 void MainComponent::openPattern()
 {
     const auto& notes = session.getSong().patterns[(size_t) session.getPattern()].notesByChannel;
-    const bool onlySteps = std::all_of (notes.begin(), notes.end(), [] (auto& entry)
+    const auto& channels = session.getSong().channels;
+    const bool onlySteps = std::all_of (notes.begin(), notes.end(), [&] (auto& entry)
     {
-        return std::all_of (entry.second.begin(), entry.second.end(), [] (auto& n) { return n.pitch == 60 && n.lengthBeats < 0.26; });
+        const auto pitch = channels[(size_t) entry.first].stepPitch;
+        return std::all_of (entry.second.begin(), entry.second.end(), [pitch] (auto& n) { return song::isStep (n, pitch); });
     });
     dock.show (onlySteps ? "channels" : "notes");
 }

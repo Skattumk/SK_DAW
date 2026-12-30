@@ -412,6 +412,20 @@ namespace
 
     void testAutomation()
     {
+        {
+            auto s = createFullSong();
+            s.patterns[0].notesByChannel[0].clear();
+            fillSteps (s.patterns[0], 0, 4);
+            s.patterns.push_back ({ "Melody", 4.0, { { 0, { { 0.0, 1.5, 64, 100 } } } } });
+            setStepPitch (s, 0, 36);
+            check ("The steps of a channel move with its pitch, and a melody stays", s.channels[0].stepPitch == 36 && s.patterns[0].notesByChannel[0].at (1).pitch == 36 && isStep (s.patterns[0].notesByChannel[0][1], 36)
+                                                                                       && s.patterns.back().notesByChannel[0][0].pitch == 64);
+            const auto again = fromText (toText (s));
+            check ("... also in a file", std::holds_alternative<Song> (again) && std::get<Song> (again).channels[0].stepPitch == 36);
+            s.channels[0].stepPitch = 128;
+            check ("A step is a note that exists", ! isValid (s));
+        }
+
         std::cout << "\nAutomation" << std::endl;
         const auto isNear = [] (double a, double b) { return std::abs (a - b) < 1.0e-9; };
         const std::vector<Point> points { { 1.0, 0.2 }, { 3.0, 0.8 }, { 3.0, 0.4, 1.0 }, { 5.0, 1.0, -1.0 }, { 7.0, 0.0 } };

@@ -475,6 +475,9 @@ namespace
             take (item, "mute", c.mute);
             take (item, "solo", c.solo);
 
+            if (item.find ("stepPitch") != nullptr)
+                take (item, "stepPitch", c.stepPitch);
+
             if (item.find ("instrument") != nullptr)
                 c.instrument = toPlugin (need (item, "instrument", Value::Type::object));
 
@@ -683,7 +686,7 @@ bool isValid (const Song& s, std::string* why, States states)
             return false;
 
     for (auto& c : s.channels)
-        if (! check (isName (c.name) && isLevel (c.volumeDb, c.pan) && c.sound.size() <= maxSound && isUtf8 (c.sound), "a channel")
+        if (! check (isName (c.name) && isLevel (c.volumeDb, c.pan) && c.sound.size() <= maxSound && isUtf8 (c.sound) && inRange (c.stepPitch, 0, 127), "a channel")
              || ! check (isIndex (c.insert, s.inserts.size()), "the insert of a channel"))
             return false;
 
@@ -825,6 +828,9 @@ std::string toText (const Song& s)
         w.field ("pan", c.pan);
         w.flag ("mute", c.mute);
         w.flag ("solo", c.solo);
+
+        if (c.stepPitch != 60)
+            w.field ("stepPitch", c.stepPitch);
 
         if (c.instrument)
         {

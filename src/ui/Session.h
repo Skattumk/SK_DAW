@@ -182,7 +182,8 @@ namespace ui
         /** The kinds of files that a project may open again. */
         static bool isSoundFile (const juce::File&);
 
-        static bool isSynth (const std::string& sound)      { return sound.rfind ("synth:", 0) == 0; }
+        /** One of the instruments that are a part of the app, and not a file. */
+        static bool isSynth (const std::string& sound)      { return sound.rfind ("synth:", 0) == 0 || sound.rfind ("surr:", 0) == 0; }
         static const std::vector<std::pair<std::string, juce::String>>& getSynths();
 
         /** An instrument that plays a sound, for any edit. */

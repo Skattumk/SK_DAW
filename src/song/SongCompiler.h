@@ -23,6 +23,23 @@ struct SongEngineBehaviour : te::EngineBehaviour
         limits.maxPluginsOnTrack = limits.maxNumMasterPlugins = (int) song::maxEffects + 10;
         return limits;
     }
+
+    /** Plugins that are a part of the app, and not on the computer's list. ui::builtin makes them. */
+    static constexpr const char* builtInPrefix = "skdaw:";
+
+    std::unique_ptr<juce::PluginDescription> findDescriptionForFileOrIDInEdit (te::Edit&, const juce::String& id) override
+    {
+        if (! id.startsWith (builtInPrefix))
+            return {};
+
+        auto d = std::make_unique<juce::PluginDescription>();
+        d->name = id.fromFirstOccurrenceOf (":", false, false).toUpperCase();
+        d->pluginFormatName = "SK_DAW";
+        d->fileOrIdentifier = id;
+        d->isInstrument = true;
+        d->numOutputChannels = 2;
+        return d;
+    }
 };
 
 /** Turns our Song into Tracktion tracks and clips, and keeps them in sync.
@@ -64,6 +81,9 @@ public:
 
         std::function<Knob (te::Plugin&, const song::Plugin&, const std::string& parameter)> getKnob;
 
+        /** From 0 to 1, where the user has put a knob of a plugin that keeps its own settings. Automation does not change this. */
+        std::function<double (te::Plugin&, te::AutomatableParameter&)> getUserValue;
+
         /** Makes what goes before the instrument of a channel, for playing along. Not needed for an export. */
         std::function<te::Plugin::Ptr (te::Edit&, int channel)> createInput;
     };
@@ -78,9 +98,6 @@ public:
 
     /** True if a knob with automation was turned in the window of a VST3. It counts before the first clip, after the next sync(). */
     bool hasUserTurnedKnob() const;
-
-    /** From 0 to 1, where the user has put a knob of a VST3. Automation does not change this. */
-    static double getUserValue (const te::AutomatableParameter&);
 
     /** The running plugin with this id, or nullptr if it could not be made. */
     te::Plugin* getPlugin (int id) const;

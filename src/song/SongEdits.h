@@ -69,7 +69,13 @@ namespace song
     void rotateSteps (Pattern&, int channel, int steps);
 
     /** Replaces the notes of a channel with a hit on every n-th step. */
-    void fillSteps (Pattern&, int channel, int every);
+    void fillSteps (Pattern&, int channel, int every, int pitch = 60);
+
+    /** Short notes on the grid of sixteenths, all at the pitch of the channel, are shown as steps. Everything else belongs in the notes. */
+    bool isStep (const Note&, int stepPitch);
+
+    /** Gives a channel another pitch for its steps, and moves those it has. */
+    void setStepPitch (Song&, int channel, int pitch);
 
     //==============================================================================
     // Channels

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "Effects.h"
+#include "BuiltIn.h"
 
 namespace effects
 {
@@ -130,6 +131,19 @@ static te::AutomatableParameter::Ptr findParameter (te::ExternalPlugin& plugin, 
     return {};
 }
 
+double getUserValue (te::Plugin& plugin, te::AutomatableParameter& p)
+{
+    const auto toValue = [&] { return p.valueRange.convertTo0to1 (p.getCurrentExplicitValue()); };
+
+    // SURR knows this itself. It has an undo and sounds of its own, and the engine only hears what comes out of them.
+    if (auto* external = dynamic_cast<te::ExternalPlugin*> (&plugin); external != nullptr && p.paramID.containsOnly ("0123456789"))
+        if (const auto chosen = ui::builtin::getChosen (*external, p.paramID.getIntValue()); chosen && std::abs (*chosen - toValue()) > 1.0e-6f)
+            p.setParameter (p.valueRange.convertFrom0to1 (*chosen), juce::dontSendNotification);
+
+    const auto value = (double) toValue();
+    return std::isfinite (value) ? juce::jlimit (0.0, 1.0, value) : 0.0;
+}
+
 void storeKnobs (te::ExternalPlugin& plugin, song::Plugin& p, const song::Song& s)
 {
     p.settings.clear();
@@ -137,24 +151,28 @@ void storeKnobs (te::ExternalPlugin& plugin, song::Plugin& p, const song::Song& 
     for (auto& a : s.automation)
         if (a.target.kind == song::Target::Kind::plugin && a.target.index == p.id)
             if (const auto parameter = findParameter (plugin, a.target.parameter))
-                p.settings[a.target.parameter] = SongCompiler::getUserValue (*parameter);
+                p.settings[a.target.parameter] = getUserValue (plugin, *parameter);
 }
 
 void restoreKnobs (te::ExternalPlugin& plugin, const song::Plugin& p)
 {
     for (auto& [id, value] : p.settings)
         if (const auto parameter = findParameter (plugin, id))
-            parameter->setParameter (parameter->valueRange.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, (float) value)), juce::dontSendNotification);
+        {
+            const auto position = juce::jlimit (0.0f, 1.0f, (float) value);
+            ui::builtin::setChosen (plugin, parameter->paramID.getIntValue(), position);
+            parameter->setParameter (parameter->valueRange.convertFrom0to1 (position), juce::dontSendNotification);
+        }
 }
 
 SongCompiler::PluginFactory::Knob getKnob (te::Plugin& plugin, const song::Plugin& p, const std::string& id)
 {
-    if (p.isVst3())
+    if (p.keepsState())
     {
         auto* external = dynamic_cast<te::ExternalPlugin*> (&plugin);
 
         if (const auto parameter = external != nullptr ? findParameter (*external, id) : nullptr)
-            return { parameter, [range = parameter->valueRange] (double v) { return range.convertFrom0to1 ((float) v); }, true, SongCompiler::getUserValue (*parameter) };
+            return { parameter, [range = parameter->valueRange] (double v) { return range.convertFrom0to1 ((float) v); }, true, getUserValue (plugin, *parameter) };
 
         return {};
     }

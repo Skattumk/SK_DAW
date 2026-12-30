@@ -101,7 +101,7 @@ te::Plugin* SongCompiler::updatePlugin (const song::Plugin& wanted)
         if (running.settings.on != wanted.on)
             plugin->setEnabled (wanted.on);
 
-        if (! wanted.isVst3() && factory.apply != nullptr && (isNew || running.settings.settings != wanted.settings))
+        if (! wanted.keepsState() && factory.apply != nullptr && (isNew || running.settings.settings != wanted.settings))
             factory.apply (*plugin, wanted);
     }
 
@@ -405,10 +405,10 @@ SongCompiler::PluginFactory::Knob SongCompiler::findKnob (const song::Song& s, c
             return {};
 
         // A VST3 can have thousands of parameters, so it is not searched again for every change of the song.
-        if (const auto it = curves.find (t); p->isVst3() && it != curves.end() && it->second.owner == owner)
+        if (const auto it = curves.find (t); p->keepsState() && it != curves.end() && it->second.owner == owner)
             if (auto knob = it->second.knob; knob.parameter != nullptr && owner->getAutomatableParameterByID (knob.parameter->paramID) == knob.parameter)
             {
-                knob.normal = getUserValue (*knob.parameter);
+                knob.normal = factory.getUserValue (*owner, *knob.parameter);
                 return knob;
             }
 
@@ -485,18 +485,12 @@ namespace
     }
 }
 
-double SongCompiler::getUserValue (const te::AutomatableParameter& p)
-{
-    const auto value = (double) p.valueRange.convertTo0to1 (p.getCurrentExplicitValue());
-    return std::isfinite (value) ? std::clamp (value, 0.0, 1.0) : 0.0;
-}
-
 bool SongCompiler::hasUserTurnedKnob() const
 {
-    return std::any_of (curves.begin(), curves.end(), [] (auto& entry)
+    return factory.getUserValue != nullptr && std::any_of (curves.begin(), curves.end(), [this] (auto& entry)
     {
         const auto& knob = entry.second.knob;
-        return dynamic_cast<te::ExternalPlugin*> (entry.second.owner.get()) != nullptr && getUserValue (*knob.parameter) != knob.normal;
+        return dynamic_cast<te::ExternalPlugin*> (entry.second.owner.get()) != nullptr && factory.getUserValue (*entry.second.owner, *knob.parameter) != knob.normal;
     });
 }
 

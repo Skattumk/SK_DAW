@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#include "BuiltIn.h"
 #include "PluginLibrary.h"
 
 namespace ui
@@ -11,6 +12,7 @@ namespace
 PluginLibrary::PluginLibrary (te::Engine& e, juce::PropertiesFile& f)
     : Thread ("Plugin search"), engine (e), settings (f)
 {
+    builtin::install (engine);
     engine.getPluginManager().setUsesSeparateProcessForScanning (true);
     engine.getPluginManager().knownPluginList.addChangeListener (this);
 }
@@ -46,6 +48,9 @@ song::Plugin PluginLibrary::describe (const juce::PluginDescription& d)
 
 std::optional<juce::PluginDescription> PluginLibrary::find (const song::Plugin& p) const
 {
+    if (p.type == "surr")
+        return builtin::describeSurr();
+
     std::optional<juce::PluginDescription> sameId;
 
     for (auto& d : engine.getPluginManager().knownPluginList.getTypes())

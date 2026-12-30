@@ -25,9 +25,10 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
   - `PatternTest` checks every note, sample by sample.
   - `EngineTest` checks automation and VST3 hosting in Tracktion, with our patches.
   - `SessionTest` checks playback, undo, selection and recording the way the panels use them, with simulated sound cards.
-  - `ProjectTest` checks project files, backups, recovery, export, every knob of every effect, and VST3 plugins, one of which crashes. Give it a name to run one part, for example `ProjectTest effects`.
+  - `ProjectTest` checks project files, backups, recovery, export, every knob of every effect, SURR as an instrument, and VST3 plugins, one of which crashes. Give it a name to run one part, for example `ProjectTest effects`.
   - `DockTest` checks the window layout, with random moves and damaged files.
   - `UiTest` drags tabs and moves real windows with simulated mouse events.
+  - After changes to `synth/`: `SurrSoundTest` and `SurrEditorTest`, built on their own with `cmake -S synth -B synth-build`. See `synth/README.md`.
 - `cmake -DSKDAW_SANITIZE=ON` on Linux finds memory errors in our own code. Use it after changes to `src/dock` or `src/ui`.
 - `SK_DAW --snapshot=file.png --layout=Mikse` draws the main window to a file and quits. Look at the picture after every visual change.
 - Kevin wants every change reviewed by a separate agent: run `reviewer` (`.claude/agents/reviewer.md`) on the diff before each push. Fix the real findings, and tell him about any that you leave.
@@ -44,6 +45,7 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 - `ui::actions` holds what menus, keys and dragging have in common. `ui::Project` is the file behind the song, and `ui::PluginLibrary` the VST3 plugins on the computer.
 - A plugin id is never used twice in a session, so that undo cannot mix up two plugins. Get one from `Session::makePluginId()`.
 - A plugin changes inside its own window, where the song does not see it. `Session::updatePluginStates()` copies its state into the song before saving, and `numPluginTouches` goes up when there is something new to save.
+- `synth/` is SURR, our own synth. It knows nothing about the rest of the app. `ui::builtin` gives it to the engine as a plugin that is always there (`skdaw:surr`), so it has a window, a state and automation like a VST3. A song has it as a plugin of type `surr`, and the library has its presets as `surr:<id>`. Its parameter ids are in people's songs and never change. It knows itself what the user has chosen and what automation has set (`surr::getChosen()`), so `effects::getUserValue()` asks it, and not the engine.
 - `ui::LiveInput` takes in what is played now, and gives it to the audio thread without a lock. `LiveClock` says which place in the song belongs to which moment.
 - `ui::Recorder` is the record button: it turns notes from `LiveInput` into a pattern, and files from `ui::AudioRecorder` into audio clips. We do not use Tracktion's own recording, because it throws the take away when a device comes or goes.
 - A `song::Placement` plays a part of a pattern, of a `song::Audio` or of a `song::Automation`. Its offset and length are in beats, but in seconds for audio, which does not follow the tempo.

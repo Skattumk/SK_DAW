@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "Session.h"
+#include "BuiltIn.h"
 #include "Effects.h"
 #include "Sounds.h"
 #include "song/SongFile.h"
@@ -237,7 +238,7 @@ namespace
     {
         auto* external = dynamic_cast<te::ExternalPlugin*> (plugin);
 
-        if (! p.isVst3() || external == nullptr || external->getAudioPluginInstance() == nullptr)
+        if (! p.keepsState() || external == nullptr || external->getAudioPluginInstance() == nullptr)
             return;
 
         effects::storeKnobs (*external, p, s);
@@ -279,7 +280,7 @@ SongCompiler::PluginFactory Session::getPluginFactory() const
 {
     return { [this] (te::Edit& e, const song::Plugin& p) -> te::Plugin::Ptr
              {
-                 if (! p.isVst3())
+                 if (! p.keepsState())
                  {
                      const auto* effect = effects::find (p.type);
                      return effect != nullptr ? effects::create (e, *effect) : nullptr;
@@ -307,6 +308,7 @@ SongCompiler::PluginFactory Session::getPluginFactory() const
              [] (te::Plugin& plugin, const song::Plugin& p) { effects::apply (plugin, p); },
              [this] (const std::string& sound) { return getSoundFile (sound); },
              effects::getKnob,
+             effects::getUserValue,
              nullptr };
 }
 
@@ -421,6 +423,10 @@ juce::File Session::getSoundFile (const std::string& sound) const
     for (auto& s : getBuiltInSounds())
         if (s.first == sound)
             return soundFolder.getChildFile (juce::String (sound) + ".wav");
+
+    // Only to listen to. In a song it is an instrument.
+    if (builtin::isSurr (sound))
+        return builtin::getSurrPreview (sound, soundFolder);
 
     const auto path = juce::String::fromUTF8 (sound.c_str());
     return juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();

@@ -120,7 +120,7 @@ class PluginWindows::Window : public juce::DocumentWindow,
 public:
     Window (PluginWindows& o, const song::Plugin& p, te::Plugin::Ptr running)
         : DocumentWindow ({}, theme::satinBottom, closeButton, false), owner (o), id (p.id), plugin (std::move (running)),
-          key ("window " + juce::String (p.isVst3() ? p.uid : p.type))
+          key ("window " + juce::String (p.uid.empty() ? p.type : p.uid))
     {
         const auto* effect = effects::find (p.type);
         const auto name = effect != nullptr ? theme::utf8 (effect->name) : juce::String::fromUTF8 (p.name.c_str());
@@ -141,6 +141,10 @@ public:
             {
                 setContentOwned (editor, true);
                 setResizable (editor->isResizable(), false);
+
+                // So that the window keeps the shape of what is in it
+                if (editor->isResizable() && editor->getConstrainer() != nullptr)
+                    setConstrainer (&limits);
             }
             else
             {
@@ -165,6 +169,10 @@ public:
         setTopLeftPosition (bounds.getPosition());
         TopLevelWindow::addToDesktop();
         setVisible (true);
+
+        // SURR has an undo of its own, which needs the keys at once.
+        if (p.type == "surr" && getContentComponent() != nullptr)
+            getContentComponent()->grabKeyboardFocus();
     }
 
     ~Window() override
@@ -174,6 +182,7 @@ public:
         if (instance != nullptr)
             instance->removeListener (this);
 
+        setConstrainer (nullptr);
         clearContentComponent();        // the editor goes before the plugin
     }
 
@@ -184,6 +193,10 @@ public:
     {
         if (k == juce::KeyPress (juce::KeyPress::escapeKey))
             return closeButtonPressed(), true;
+
+        // What is changed inside a plugin is not in the history of the song. Undo would take away something else.
+        if (instance != nullptr && k.getModifiers().isCommandDown() && (k.getKeyCode() == 'z' || k.getKeyCode() == 'Z' || k.getKeyCode() == 'y' || k.getKeyCode() == 'Y'))
+            return true;
 
         return owner.onKey != nullptr && owner.onKey (k);
     }
@@ -217,6 +230,32 @@ private:
             ++owner.session.numPluginTouches;
     }
 
+    /** The limits of the editor, with room for the frame of the window. */
+    struct Limits : public juce::BorderedComponentBoundsConstrainer
+    {
+        explicit Limits (Window& w) : window (w) {}
+
+        juce::ComponentBoundsConstrainer* getWrappedConstrainer() const override
+        {
+            auto* editor = dynamic_cast<juce::AudioProcessorEditor*> (window.getContentComponent());
+            return editor != nullptr ? editor->getConstrainer() : nullptr;
+        }
+
+        juce::BorderSize<int> getAdditionalBorder() const override
+        {
+            const auto inside = window.getContentComponentBorder();
+            const auto* peer = window.getPeer();
+
+            if (const auto frame = peer != nullptr ? peer->getFrameSizeIfPresent() : juce::ComponentPeer::OptionalBorderSize())
+                return frame->addedTo (inside);
+
+            return inside;
+        }
+
+        Window& window;
+    };
+
+    Limits limits { *this };
     PluginWindows& owner;
     const int id;
     te::Plugin::Ptr plugin;             ///< keeps it alive as long as the window is open

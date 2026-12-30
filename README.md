@@ -11,6 +11,7 @@ En gratis, open source DAW for Windows, bygget rundt patterns. Den er i en tidli
 - **Spill og ta opp noter:** Bruk et MIDI-keyboard, eller PC-tastaturet med **Ctrl+T**. I pattern-modus legger hver runde til mer. Pedalen gjør tonene lengre, men pitch bend og modulasjon blir ikke tatt opp.
 - **Automation:** Høyreklikk på en knott eller fader og velg **Lag automation-klipp**. Klippet legges i playlisten, og kurven redigeres i et eget vindu. Høyreklikk på et punkt for å holde verdien til neste punkt, som en trapp. Ligger to klipp for samme knott oppå hverandre, gjelder det som startet sist. For VST3-plugins ligger valget i menyen til pluginen, med knotten du rørte sist øverst.
 - **Ta opp lyd:** Fra mikrofon eller lydkort, rett inn i playlisten på et eget mixer-spor. Trykk **R**, velg **Lyd**, og start.
+- **SURR:** Vår egen synth, et leketøy som ble reparert med teip. 64 presets, FM, ringmodulasjon og alt under lokket. Finnes både i appen og som en VST3 du kan bruke i andre programmer.
 - **Mixer:** Volum, pan, målere og en effektkjede per spor og på master.
 - **Effekter:** EQ, kompressor, klang, ekko, lavpass, høypass, chorus og phaser, og dine egne VST3-effekter.
 - **Eksport:** WAV i 16, 24 eller 32 bit, av låten eller ett pattern, også som en loop uten skjøt.
@@ -20,7 +21,7 @@ En gratis, open source DAW for Windows, bygget rundt patterns. Den er i en tidli
 
 - Chorus, phaser og tiden i ekkoet kan ikke automatiseres. Det kan heller ikke tempoet, demping, effekter av og på, og volum og pan for et lydklipp. Knotter beveger seg ikke på skjermen mens automation styrer dem, og du kan ikke ta opp bevegelser.
 - Lyd følger ikke tempoet. En loop i et annet tempo passer ikke, og endrer du tempoet, glir delte klipp fra hverandre. Bestem tempoet før du tar opp. Du kan heller ikke høre deg selv gjennom mixeren mens du tar opp, eller måle forsinkelsen i lydkortet. Ligger et opptak litt feil, dra det med Alt.
-- De tre innebygde synthene har fast lyd, og samples kan ikke klippes eller stemmes.
+- De tre enkle synthene (Bass, Keys og Lead) har fast lyd, og samples kan ikke klippes eller stemmes.
 - Limiter, sends og sidechain. Ekko stilles i millisekunder, ikke i steps.
 - Swing, tempoendringer, andre taktarter enn 4/4, MIDI-import og eksport av hvert spor for seg.
 - VST2-plugins (`.dll`) støttes ikke.
@@ -61,7 +62,7 @@ De følger FL Studio der det samme finnes her. **F1** viser hele listen.
 
 ## Last ned
 
-GitHub Actions bygger `SK_DAW.exe` ved hver push. Åpne **Actions**, velg det øverste bygget med grønn hake, og last ned **SK_DAW-windows** nederst på siden. Windows advarer om ukjent utgiver, fordi filen ikke er signert.
+GitHub Actions bygger `SK_DAW.exe` ved hver push. Åpne **Actions**, velg det øverste bygget med grønn hake, og last ned **SK_DAW-windows** nederst på siden. Samme sted ligger **SURR-windows-vst3**. Pakk ut mappen `SURR.vst3` i `C:\Program Files\Common Files\VST3` for å bruke synthen i for eksempel FL Studio. Windows advarer om ukjent utgiver, fordi filen ikke er signert.
 
 ## Bygg selv
 
@@ -84,6 +85,7 @@ Første bygg laster ned JUCE og Tracktion Engine og tar en stund. Alle tester: `
 | `src/song/SongCompiler.*` | Eneste sted som oversetter modellen til Tracktion, så motoren kan byttes |
 | `src/dock/` | Modellen for vindusoppsettet, også uten JUCE |
 | `src/ui/` | Appen: vinduer, paneler, prosjekter, plugins og utseende |
+| `synth/` | SURR, synthen, med sine egne tester og sin egen README |
 | `tests/` | Testene. `CLAUDE.md` sier hva hver av dem sjekker |
 | `assets/` | Skrifttypen, med kilde og lisens |
 | `patches/` | Våre rettelser i JUCE og Tracktion Engine |
@@ -91,4 +93,4 @@ Første bygg laster ned JUCE og Tracktion Engine og tar en stund. Alle tester: `
 
 ## Lisens
 
-AGPL-3.0-only, se [LICENSE](LICENSE). Bruker [JUCE](https://github.com/juce-framework/JUCE) under AGPLv3 og [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) under GPLv3. Alle innebygde lyder lages i koden, så ingen samples følger med. Skrifttypen er [Geist](https://github.com/vercel/geist-font), under [SIL Open Font License 1.1](assets/fonts/OFL.txt).
+AGPL-3.0-only, se [LICENSE](LICENSE). Bruker [JUCE](https://github.com/juce-framework/JUCE) under AGPLv3 og [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) under GPLv3. Alle innebygde lyder lages i koden, så ingen samples følger med. Skrifttypen er [Geist](https://github.com/vercel/geist-font), under [SIL Open Font License 1.1](assets/fonts/OFL.txt). SURR bruker [Caveat Brush](https://github.com/google/fonts/tree/main/ofl/caveatbrush) under [samme lisens](synth/assets/fonts/CaveatBrush-OFL.txt), og bildene i den er laget med CC0-teksturer, se [synth/assets/README.md](synth/assets/README.md).

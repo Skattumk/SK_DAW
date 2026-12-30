@@ -10,8 +10,8 @@ from mathutils import Vector, Matrix, noise
 W, H, S = 1080, 700, 100.0
 TILT = math.radians(18)
 CT, ST = math.cos(TILT), math.sin(TILT)
-GEN = os.environ.get('SURR_GEN', '/home/claude/synth-work/gen')
-EXT = os.environ.get('SURR_EXT', '/home/claude/synth-work/tex/npm/aframe-enviropacks/package/asset')
+GEN = os.environ.get('SURR_GEN', '/tmp/gen')
+EXT = os.environ.get('SURR_EXT', '/tmp/pack/package/asset')
 
 
 def px(x, y, z=0.0):

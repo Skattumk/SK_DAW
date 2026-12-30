@@ -57,6 +57,9 @@ namespace effects
 
     std::vector<Parameter> getParameters (te::Plugin&);
 
+    /** From 0 to 1, where the user has put a knob of a VST3 or SURR, whatever automation does with it. */
+    double getUserValue (te::Plugin&, te::AutomatableParameter&);
+
     /** Where the knobs of a VST3 are that automation turns. What it remembers itself is where the automation had them. */
     void storeKnobs (te::ExternalPlugin&, song::Plugin&, const song::Song&);
     void restoreKnobs (te::ExternalPlugin&, const song::Plugin&);

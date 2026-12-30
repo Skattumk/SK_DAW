@@ -28,13 +28,14 @@ namespace song
     struct Plugin
     {
         int id = 0;                                 ///< unique in the song
-        std::string type;                           ///< "vst3", or one of our own effects, such as "reverb"
+        std::string type;                           ///< "vst3", "surr" for our own synth, or one of our own effects, such as "reverb"
         std::string name, maker, uid;               ///< how a VST3 is found again on this computer. Never a path to a file.
         bool on = true;
-        std::map<std::string, double> settings;     ///< of our own effects. What is not here has its normal value. Of a VST3: where automated knobs are without automation, 0 to 1.
-        std::shared_ptr<const std::string> state;   ///< what a VST3 remembers, in its own format. Shared, because it can be large.
+        std::map<std::string, double> settings;     ///< of our own effects. What is not here has its normal value. Of the others: where automated knobs are without automation, 0 to 1.
+        std::shared_ptr<const std::string> state;   ///< what a VST3 or the synth remembers, in its own format. Shared, because it can be large.
 
-        bool isVst3() const                         { return type == "vst3"; }
+        /** It looks after its own settings, and we only keep them for it. */
+        bool keepsState() const                     { return type == "vst3" || type == "surr"; }
 
         bool operator== (const Plugin& o) const
         {
@@ -65,6 +66,7 @@ namespace song
         double pan = 0.0;
         bool mute = false, solo = false;
         std::optional<Plugin> instrument;   ///< a VST3 that plays instead of `sound`
+        int stepPitch = 60;                 ///< what the steps play. Lower for a bass.
 
         bool operator== (const Channel&) const = default;
     };

@@ -116,8 +116,14 @@ add_dependencies(EngineTest TestEffect_VST3)
 
 juce_add_binary_data(daw_fonts SOURCES assets/fonts/Geist-Regular.ttf assets/fonts/Geist-SemiBold.ttf)
 
+# Our own synth. It is also a VST3 of its own, which is built and tested from its own folder: cmake -S synth
+set(SURR_BUILD_PLUGIN OFF CACHE BOOL "Build SURR as a VST3")
+set(SURR_BUILD_TESTS OFF CACHE BOOL "Build the tests of SURR")
+add_subdirectory(synth)
+
 add_library(daw_ui STATIC
     src/ui/Actions.cpp
+    src/ui/BuiltIn.cpp
     src/ui/Dialogs.cpp
     src/ui/DockManager.cpp
     src/ui/Effects.cpp
@@ -139,7 +145,7 @@ add_library(daw_ui STATIC
     src/ui/panels/MixerPanel.cpp
     src/ui/panels/NotesPanel.cpp
     src/ui/panels/PlaylistPanel.cpp)
-target_link_libraries(daw_ui PUBLIC daw_engine daw_dock PRIVATE daw_fonts)
+target_link_libraries(daw_ui PUBLIC daw_engine daw_dock PRIVATE daw_fonts surr_synth)
 target_compile_definitions(daw_ui PUBLIC SKDAW_VERSION="0.1.0")
 
 juce_add_gui_app(SkDaw PRODUCT_NAME "SK_DAW" COMPANY_NAME "SK_DAW" VERSION 0.1.0)
@@ -166,7 +172,7 @@ add_dependencies(ProjectTest TestEffect_VST3 TestSynth_VST3 CrashEffect_VST3)
 # Finds memory errors in our own code (gcc and clang). The engine is left out, because it needs too much memory to compile.
 option(SKDAW_SANITIZE "Build the UI and its tests with the address and undefined behaviour sanitizers" OFF)
 if(SKDAW_SANITIZE)
-    foreach(t daw_song daw_dock daw_ui SkDaw SongTest SessionTest UiTest ProjectTest DockTest)
+    foreach(t daw_song daw_dock daw_ui surr_synth SkDaw SongTest SessionTest UiTest ProjectTest DockTest)
         target_compile_options(${t} PRIVATE -fsanitize=address,undefined -fno-sanitize=vptr -g1)
         target_link_options(${t} PUBLIC -fsanitize=address,undefined)
     endforeach()

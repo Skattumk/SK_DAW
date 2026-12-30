@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "ui/Actions.h"
+#include "ui/BuiltIn.h"
 #include "ui/EditTools.h"
 #include "ui/Effects.h"
 #include "ui/Panels.h"
@@ -43,6 +44,7 @@ namespace
             toolbar.addAndMakeVisible (addFolder);
 
             roots.push_back ({ theme::utf8 ("Innebygde lyder"), {}, true, Kind::builtIn });
+            roots.push_back ({ "SURR", {}, false, Kind::surr });
             roots.push_back ({ "Effekter", {}, false, Kind::effects });
             roots.push_back ({ "VST3-instrumenter", {}, false, Kind::instruments });
             roots.push_back ({ "VST3-effekter", {}, false, Kind::pluginEffects });
@@ -133,7 +135,7 @@ namespace
         }
 
     private:
-        enum class Kind { builtIn, effects, instruments, pluginEffects, folder };
+        enum class Kind { builtIn, surr, effects, instruments, pluginEffects, folder };
 
         struct Root
         {
@@ -194,6 +196,23 @@ namespace
                             for (auto& s : *sounds)
                                 if (matches (s.second))
                                     rows.push_back ({ s.second, s.first, {}, false, false, false, 1, root.kind, {}, {} });
+
+                        break;
+
+                    case Kind::surr:
+                        for (auto& group : builtin::getSurrSounds())
+                        {
+                            const bool isOpen = openGroups.contains (group.name) || text.isNotEmpty();
+
+                            // While searching, only the hits are listed, and a whole group if that is what was searched for.
+                            if (text.isEmpty())
+                                rows.push_back ({ group.name, {}, {}, true, isOpen, false, 1, root.kind, {}, {} });
+
+                            if (isOpen)
+                                for (auto& s : group.sounds)
+                                    if (matches (s.second) || matches (group.name))
+                                        rows.push_back ({ s.second, s.first, {}, false, false, false, text.isEmpty() ? 2 : 1, root.kind, {}, {} });
+                        }
 
                         break;
 
@@ -330,6 +349,13 @@ namespace
                         if (r.folder == row.folder && r.kind == row.kind)
                             r.open = ! r.open;
                 }
+                else if (row.kind == Kind::surr)
+                {
+                    if (openGroups.contains (row.name))
+                        openGroups.removeString (row.name);
+                    else
+                        openGroups.add (row.name);
+                }
                 else if (openFolders.contains (row.folder.getFullPathName()))
                     openFolders.removeString (row.folder.getFullPathName());
                 else
@@ -368,7 +394,7 @@ namespace
         void listen (const Row& row)
         {
             const bool hadPreview = selectedName.isNotEmpty();
-            selectedName = row.sound.empty() || Session::isSynth (row.sound) ? juce::String() : row.name;
+            selectedName = row.sound.empty() || (Session::isSynth (row.sound) && ! builtin::isSurr (row.sound)) ? juce::String() : row.name;
 
             if (selectedName.isNotEmpty())
             {
@@ -516,6 +542,7 @@ namespace
         Toolbar toolbar { addFolder };
         std::vector<Root> roots;
         std::vector<Row> rows;
+        juce::StringArray openGroups;
         juce::StringArray openFolders;
         std::map<juce::String, std::pair<juce::Array<juce::File>, juce::Array<juce::File>>> contents;      ///< folders and files, by path
         int foldersRead = 0;

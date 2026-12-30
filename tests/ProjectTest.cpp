@@ -4,9 +4,13 @@
 #include "song/SongEdits.h"
 #include "song/SongFile.h"
 #include "ui/Actions.h"
+#include "ui/BuiltIn.h"
 #include "ui/Effects.h"
 #include "ui/Export.h"
+#include "ui/PluginWindows.h"
 #include "ui/Project.h"
+
+#include <set>
 
 using namespace test;
 
@@ -801,6 +805,204 @@ namespace
     }
 }
 
+namespace
+{
+    /** Our own synth, which is run as a plugin. Its sound has tests of its own, in synth/. */
+    void testSurr (te::Engine& engine)
+    {
+        std::cout << "\nSURR" << std::endl;
+        TemporaryFolder folder;
+        SessionRig rig (engine);
+        auto& session = rig.session;
+        ui::Project project (session, rig.settings, rig.data.folder);
+        const auto file = folder.getChildFile ("surr.wav");
+        const auto level = [] (const juce::AudioBuffer<float>& b) { return juce::Decibels::gainToDecibels (b.getRMSLevel (0, 0, b.getNumSamples())); };
+        project.startNew();
+
+        const auto& groups = ui::builtin::getSurrSounds();
+        size_t numSounds = 0;
+        juce::String silent;
+        auto slowest = 0.0, slowestPreview = 0.0;
+
+        for (auto& group : groups)
+            for (auto& [sound, name] : group.sounds)
+            {
+                ++numSounds;
+                auto start = juce::Time::getMillisecondCounterHiRes();
+                const auto plugin = ui::builtin::createSurr (sound);
+                slowest = juce::jmax (slowest, juce::Time::getMillisecondCounterHiRes() - start);
+                start = juce::Time::getMillisecondCounterHiRes();
+                double rate = 0.0;
+                const auto preview = readWav (session.getSoundFile (sound), rate);
+                slowestPreview = juce::jmax (slowestPreview, juce::Time::getMillisecondCounterHiRes() - start);
+
+                if (plugin.state == nullptr || plugin.state->empty() || preview.getMagnitude (0, preview.getNumSamples()) < 0.02f || preview.getMagnitude (0, preview.getNumSamples()) > 1.0f)
+                    silent << name << " ";
+            }
+
+        check ("Every preset can be listened to", numSounds > 40 && groups.size() > 5 && silent.isEmpty(), juce::String ((int) numSounds) + " presets. " + silent);
+        std::cout << "INFO  Slowest to make: " << juce::String (slowest, 1) << " ms, and to listen to: " << juce::String (slowestPreview, 1) << " ms" << std::endl;
+
+        const auto getFirst = [&] (const char* group) { return std::find_if (groups.begin(), groups.end(), [group] (auto& g) { return g.name == group; })->sounds.at (0); };
+        const auto [bass, bassName] = getFirst ("Bass");
+        const auto [bell, bellName] = getFirst ("Klokker");
+        ui::actions::addChannel (session, bass, bassName);
+        ui::actions::fillSteps (session, 4);
+        const auto channel = (size_t) session.getChannel();
+        const auto getId = [&] { return session.getSong().channels[channel].instrument->id; };
+        const auto getInstance = [&]() -> juce::AudioPluginInstance*
+        {
+            auto* external = dynamic_cast<te::ExternalPlugin*> (session.getPlugin (getId()));
+            return external != nullptr ? external->getAudioPluginInstance() : nullptr;
+        };
+        check ("A preset becomes an instrument on a channel", session.getSong().channels[channel].instrument.has_value() && getInstance() != nullptr && session.getMissingPlugins().isEmpty(),
+               juce::String::fromUTF8 (session.getSong().channels[channel].name.c_str()));
+
+        if (getInstance() == nullptr)
+            return;
+
+        check ("The steps of a bass are low", session.getSong().patterns[(size_t) session.getPattern()].notesByChannel.at ((int) channel).at (0).pitch == 36);
+        const auto first = renderEffect (session, file);
+        check ("It sounds the same every time", getDifference (first, renderEffect (session, file)) < 1.0e-5f);
+        check ("It is heard", level (first) > -40.0f, juce::String (level (first), 1) + " dB");
+
+        // The knobs of its own window
+        std::set<std::string> knobs;
+
+        for (auto& p : effects::getParameters (*session.getPlugin (getId())))
+            knobs.insert (p.id);
+
+        const auto touches = session.numPluginTouches.load();
+        check ("Its knobs can be automated", knobs.size() > 100, juce::String ((int) knobs.size()));
+
+        ui::actions::replaceSound (session, (int) channel, bell, bellName);
+        const auto second = renderEffect (session, file);
+        check ("Another preset sounds different, and gives the channel its name", getDifference (first, second) > 0.02f && session.getSong().channels[channel].name == bellName.toStdString());
+        check ("... and the steps play its own note", session.getSong().patterns[(size_t) session.getPattern()].notesByChannel.at ((int) channel).at (0).pitch == 60);
+        session.undo();
+        check ("Undo brings back the first", getDifference (renderEffect (session, file), first) < 1.0e-5f && session.getSong().channels[channel].name == bassName.toStdString());
+
+        project.save (folder.getChildFile ("surr.skdaw"));
+        const auto text = folder.getChildFile ("surr.skdaw").loadFileAsString();
+        project.startNew();
+        project.open (folder.getChildFile ("surr.skdaw"));
+        check ("It is the same after it is saved and opened", getInstance() != nullptr && getDifference (renderEffect (session, file), first) < 1.0e-5f && ! project.isModified()
+                                                               && session.numPluginTouches == touches, juce::String (text.length()) + " characters");
+
+        getInstance()->prepareToPlay (48000.0, 512);        // there is no sound card here that does it
+        check ("It says how late it is", getInstance()->getLatencySamples() == 16, juce::String (getInstance()->getLatencySamples()));
+
+        // The window of the app, more than once
+        {
+            juce::Component mainArea;
+            mainArea.setBounds (0, 0, 1000, 700);
+            ui::PluginWindows windows (session, rig.settings, mainArea);
+            const auto getWindow = []() -> juce::DocumentWindow*
+            {
+                for (int i = 0; i < juce::TopLevelWindow::getNumTopLevelWindows(); ++i)
+                    if (auto* w = dynamic_cast<juce::DocumentWindow*> (juce::TopLevelWindow::getTopLevelWindow (i)); w != nullptr && dynamic_cast<juce::AudioProcessorEditor*> (w->getContentComponent()) != nullptr)
+                        return w;
+
+                return nullptr;
+            };
+            juce::StringArray sizes;
+
+            for (int i = 0; i < 3; ++i)
+            {
+                windows.show (getId());
+                pump (60);
+
+                if (auto* w = getWindow(); w != nullptr && dynamic_cast<juce::GenericAudioProcessorEditor*> (w->getContentComponent()) == nullptr)
+                    sizes.addIfNotAlreadyThere (juce::String (w->getContentComponent()->getWidth()) + " x " + juce::String (w->getContentComponent()->getHeight()));
+                else
+                    sizes.add ("none");
+
+                windows.toggle (getId());
+                pump (60);
+            }
+
+            check ("Its window is the same every time it is opened", sizes.size() == 1 && sizes[0] != "none", sizes.joinIntoString (", "));
+            windows.show (getId());
+            pump (60);
+
+            if (auto* w = getWindow())
+            {
+                const auto getShape = [&] { return (double) w->getContentComponent()->getWidth() / w->getContentComponent()->getHeight(); };
+                const auto shape = getShape();
+                const auto before = w->getBounds();
+                w->setBoundsConstrained (before.withSize (before.getWidth() * 3 / 4, before.getHeight() / 2));
+                pump (60);
+                check ("... and keeps its shape", std::abs (getShape() - shape) < 0.02 && w->getBounds() != before, juce::String (getShape(), 3) + " for " + juce::String (shape, 3) + ", " + w->getBounds().toString());
+            }
+        }
+
+        // The editor alone. It is closed before the plugin.
+        {
+            const std::unique_ptr<juce::AudioProcessorEditor> editor (getInstance()->createEditorAndMakeActive());
+            check ("It has a window", editor != nullptr && editor->getWidth() > 300 && editor->createComponentSnapshot (editor->getLocalBounds()).isValid(),
+                   editor != nullptr ? juce::String (editor->getWidth()) + " x " + juce::String (editor->getHeight()) : juce::String());
+
+            if (editor != nullptr && editor->isResizable())
+            {
+                editor->setSize (editor->getWidth() * 3 / 4, editor->getHeight() * 3 / 4);
+                check ("... that can be made smaller", editor->getNumChildComponents() > 0 && editor->getChildComponent (0)->getBounds() == editor->getLocalBounds());
+            }
+        }
+
+        // From silence to full, with the volume knob of the synth
+        check ("It has a volume knob", knobs.count ("volume") == 1);
+
+        {
+            session.change ([&] (song::Song& s) { s.playlist = { { 1, session.getPattern(), 0.0, 0 } }; });
+            session.setSongMode (true);
+            const auto clip = ui::actions::addAutomation (session, { song::Target::Kind::plugin, getId(), "volume" });
+            session.change ([] (song::Song& s) { s.automation.back().points = { { 0.0, 0.0, song::hold }, { 2.0, 0.7 } }; });
+            const auto automated = renderEffect (session, file);
+            const auto half = juce::roundToInt (2.0 * 60.0 / session.getSong().bpm * 48000.0);
+            check ("... which automation can turn", clip != 0 && automated.getMagnitude (0, half - 600) < 0.003f && automated.getMagnitude (half, automated.getNumSamples() - half) > 0.03f,
+                   juce::String (automated.getMagnitude (0, half - 600), 4) + ", " + juce::String (automated.getMagnitude (half, automated.getNumSamples() - half), 3));
+        }
+
+        // Automation has one of the knobs. The user's own place for it must not be lost, whatever is done meanwhile.
+        {
+            ui::actions::replaceSound (session, (int) channel, bass, bassName);
+            const auto getTarget = [&] { return song::Target { song::Target::Kind::plugin, getId(), "volume" }; };     // it gets another id when it is opened
+            const auto getKnob = [&] { return session.getKnob (getTarget()).normal; };
+            const auto getHeard = [&] { return session.getKnob (getTarget()).parameter != nullptr ? getInstance()->getParameters()[session.getKnob (getTarget()).parameter->paramID.getIntValue()]->getValue() : -1.0f; };
+            const auto play = [&] { session.getKnob (getTarget()).parameter->updateFromAutomationSources (tracktion::TimePosition::fromSeconds (0.1)); };
+            const auto preset = getKnob();
+            ui::actions::addAutomation (session, getTarget());
+            session.change ([] (song::Song& s) { s.automation.back().points = { { 0.0, 0.25 } }; });
+            play();
+            pump (60);
+            check ("Automation of SURR does not move the user's knob", std::abs (getKnob() - preset) < 1.0e-5 && std::abs (getHeard() - 0.25f) < 1.0e-4f, juce::String (getKnob(), 3) + ", " + juce::String (getHeard(), 3));
+
+            // As when it is turned in its window, and automation is there again before the message is
+            ui::builtin::setChosen (dynamic_cast<te::ExternalPlugin&> (*session.getPlugin (getId())), session.getKnob (getTarget()).parameter->paramID.getIntValue(), 0.66f);
+            play();
+            pump (60);
+            check ("... and what is chosen in its window counts", std::abs (getKnob() - 0.66) < 1.0e-5, juce::String (getKnob(), 3));
+            play();
+            project.save (folder.getChildFile ("surr.skdaw"));
+            project.startNew();
+            project.open (folder.getChildFile ("surr.skdaw"));
+            check ("... and is there after it is saved and opened", std::abs (getKnob() - 0.66) < 1.0e-5, juce::String (getKnob(), 3));
+            play();
+            session.change ([] (song::Song& s) { std::erase_if (s.playlist, [] (auto& p) { return p.kind == song::Placement::Kind::automation; }); s.automation.clear(); });
+            pump (60);
+            check ("... and is heard without the clip", std::abs (getHeard() - 0.66f) < 1.0e-4f, juce::String (getHeard(), 3));
+        }
+
+        while (session.canUndo())
+            session.undo();
+
+        while (session.canRedo())
+            session.redo();
+
+        check ("Undo and redo of everything leaves it running", getInstance() != nullptr);
+    }
+}
+
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -822,6 +1024,7 @@ int main (int argc, char* argv[])
         if (wants ("export"))       testExport (engine);
         if (wants ("effects"))      { testEffects (engine); testManyEffects (engine); testEffectAutomation (engine); }
         if (wants ("plugins"))      testPlugins (engine);
+        if (wants ("surr"))         testSurr (engine);
         if (wants ("actions"))      testActions (engine);
     }
 

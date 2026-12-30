@@ -772,6 +772,41 @@ namespace
         pump (50);
     }
 
+    /** Steps that are copied from a bass, which is played low, to a drum */
+    void testCopiedSteps (te::Engine& engine)
+    {
+        std::cout << "\nCopied steps" << std::endl;
+        SessionRig rig (engine);
+        auto& session = rig.session;
+        juce::Component mainArea;
+        ui::PluginWindows windows (session, rig.settings, mainArea);
+        const auto panel = ui::createChannelPanel (session, windows, [] {}, [] {});
+        panel->setBounds (0, 0, 800, 400);
+        const auto press = [&] (int key) { return panel->handleKey (juce::KeyPress (key, juce::ModifierKeys::ctrlModifier, 0)); };
+        const auto notes = [&] (int channel) { return session.getSong().patterns[(size_t) session.getPattern()].notesByChannel.at (channel); };
+        const auto isAll = [] (const std::vector<song::Note>& row, int pitch) { return ! row.empty() && std::all_of (row.begin(), row.end(), [pitch] (auto& n) { return n.pitch == pitch; }); };
+
+        ui::actions::addChannel (session, "synth:bass", "Bass");
+        const auto bass = session.getChannel();
+        ui::actions::fillSteps (session, 4);
+        const auto low = isAll (notes (bass), 36);
+        press ('c');
+        ui::actions::addChannel (session, "synth:keys", "Keys");
+        const auto keys = session.getChannel();
+        press ('v');
+        check ("Steps from a bass are steps on another channel", low && isAll (notes (keys), 60) && notes (keys).size() == notes (bass).size());
+        press ('c');
+        session.selectChannel (bass);
+        press ('v');
+        check ("... and the other way round", isAll (notes (bass), 36));
+
+        session.change ([&] (song::Song& s) { s.patterns[(size_t) session.getPattern()].notesByChannel[bass] = { { 0.0, 1.5, 40, 100 }, { 2.0, 0.25, 36, 100 } }; });
+        press ('c');
+        session.selectChannel (keys);
+        press ('v');
+        check ("A melody keeps its notes", notes (keys) == notes (bass));
+    }
+
     void testCurve (te::Engine& engine)
     {
         std::cout << "\nCurve editor" << std::endl;
@@ -955,6 +990,7 @@ int main (int argc, char* argv[])
         testTransport (engine);
         testPiano (engine);
         testPlaylist (engine);
+        testCopiedSteps (engine);
         testCurve (engine);
         testPreviewWithoutDevice (engine);
         testMainWindow (engine);

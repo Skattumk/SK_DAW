@@ -1,5 +1,5 @@
 diff --git a/modules/tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h b/modules/tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h
-index 58f610f..f8d4259 100644
+index 58f610f..0017d00 100644
 --- a/modules/tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h
 +++ b/modules/tracktion_engine/plugins/external/tracktion_ExternalAutomatableParameter.h
 @@ -119,7 +119,14 @@ public:
@@ -17,3 +17,56 @@ index 58f610f..f8d4259 100644
      }
  
      juce::String getParameterName() const override
+@@ -261,6 +268,7 @@ public:
+ 
+ private:
+     const int parameterIndex;
++    std::atomic<float> reportedValue { -1.0f };
+     juce::String displayName;
+ 
+     const VSTXML::Param* param = nullptr;
+@@ -285,12 +293,26 @@ private:
+         getEdit().pluginChanged (*plugin);
+     }
+ 
+-    void parameterValueChanged (int index, float /*newValue*/) override
++    void parameterValueChanged (int index, float newValue) override
+     {
+         if (parameterIndex == index)
++        {
++            // While automation runs, the plugin can have another value again before the message
++            // arrives. So the one it reported is kept, unless it is what automation gave it.
++            if (isAutomationActive())
++            {
++                if (std::abs (newValue - getCurrentValue()) < 0.001f)
++                    return;
++
++                reportedValue.store (newValue);
++            }
++
+             triggerAsyncUpdate();
++        }
+         else
++        {
+             jassertfalse;
++        }
+     }
+ 
+     void parameterGestureChanged (int index, bool gestureIsStarting) override
+@@ -324,10 +346,15 @@ private:
+         // It would be nice to be able to rely on the begin/end gestures to figure out if the user
+         // is actively changing the parameter but as this isn't mandated by the plguin APIs, we can't
+         // do this and we just have to disable control from the plugin UI when there are active Modifiers
++        const auto reported = reportedValue.exchange (-1.0f);
++
+         if (automatableEditElement.edit.isLoading() || hasActiveModifierAssignments())
+             return;
+ 
+-        valueChangedByPlugin();
++        if (reported >= 0.0f)
++            setParameter (reported, juce::sendNotification);
++        else
++            valueChangedByPlugin();
+     }
+ 
+     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ExternalAutomatableParameter)

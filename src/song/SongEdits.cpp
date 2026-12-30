@@ -3,6 +3,7 @@
 
 #include <cctype>
 #include <cmath>
+#include <utility>
 
 namespace song
 {
@@ -302,13 +303,30 @@ void rotateSteps (Pattern& p, int channel, int steps)
     }
 }
 
-void fillSteps (Pattern& p, int channel, int every)
+void fillSteps (Pattern& p, int channel, int every, int pitch)
 {
     auto& notes = p.notesByChannel[channel];
     notes.clear();
 
     for (int step = 0; step * 0.25 < p.lengthBeats - tiny; step += std::max (1, every))
-        notes.push_back ({ step * 0.25, 0.25, 60, 100 });
+        notes.push_back ({ step * 0.25, 0.25, pitch, 100 });
+}
+
+bool isStep (const Note& n, int stepPitch)
+{
+    return n.pitch == stepPitch && std::abs (n.startBeat * 4.0 - std::round (n.startBeat * 4.0)) < 0.001 && n.lengthBeats < 0.26;
+}
+
+void setStepPitch (Song& s, int channel, int pitch)
+{
+    const auto old = std::exchange (s.channels[(size_t) channel].stepPitch, pitch);
+
+    if (old != pitch)
+        for (auto& p : s.patterns)
+            if (const auto row = p.notesByChannel.find (channel); row != p.notesByChannel.end())
+                if (auto& notes = row->second; std::all_of (notes.begin(), notes.end(), [old] (auto& n) { return isStep (n, old); }))
+                    for (auto& n : notes)
+                        n.pitch = pitch;
 }
 
 //==============================================================================

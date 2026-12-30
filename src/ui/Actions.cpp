@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "Actions.h"
+#include "BuiltIn.h"
 #include "Effects.h"
 #include "song/SongEdits.h"
 #include "song/SongFile.h"
@@ -31,23 +32,55 @@ namespace
         return (int) s.inserts.size() - 1;
     }
 
+    /** The sounds of SURR are not files, but settings of a plugin. */
+    void setSound (Session& session, song::Song& s, int channel, const std::string& sound)
+    {
+        auto& c = s.channels[(size_t) channel];
+        song::setStepPitch (s, channel, builtin::getStepPitch (sound));
+        c.instrument.reset();
+        c.sound = sound;
+
+        if (builtin::isSurr (sound))
+        {
+            c.sound.clear();
+            c.instrument = builtin::createSurr (sound);
+            c.instrument->id = session.makePluginId();
+        }
+    }
+
     /** "Kick" and "Kick 2" are the names of a sound, but "Min kick" was chosen by the user. */
     bool isNamedAfterSound (const Session& session, const song::Channel& c)
     {
+        const auto name = juce::String::fromUTF8 (c.name.c_str());
         juce::String sound;
+
+        // "Kick 2" is a copy of "Kick".
+        const auto isNameOf = [&] (const juce::String& s)
+        {
+            return name == juce::String::fromUTF8 (toName (s).c_str()) || (name.startsWith (s + " ") && name.substring (s.length() + 1).containsOnly ("0123456789"));
+        };
 
         for (auto* list : { &Session::getBuiltInSounds(), &Session::getSynths() })
             for (auto& [id, name] : *list)
                 if (id == c.sound)
                     sound = name;
 
+        if (c.instrument && c.instrument->type == "surr")
+        {
+            for (auto& group : builtin::getSurrSounds())
+                for (auto& entry : group.sounds)
+                    if (isNameOf (entry.second))
+                        return true;
+
+            return false;
+        }
+
         if (c.instrument)
             sound = juce::String::fromUTF8 (c.instrument->name.c_str());
         else if (sound.isEmpty())
             sound = session.getSoundFile (c.sound).getFileNameWithoutExtension();
 
-        const auto name = juce::String::fromUTF8 (c.name.c_str());
-        return name == juce::String::fromUTF8 (toName (sound).c_str()) || (name.startsWith (sound + " ") && name.substring (sound.length() + 1).containsOnly ("0123456789"));
+        return isNameOf (sound);
     }
 }
 
@@ -56,7 +89,8 @@ void addChannel (Session& session, const std::string& sound, const juce::String&
 {
     session.change ([&] (song::Song& s)
     {
-        song::addChannel (s, toName (name), sound, Session::isSynth (sound) ? getInsertForInstrument (s, toName (name)) : session.getInsertForNewChannel());
+        const auto i = song::addChannel (s, toName (name), sound, Session::isSynth (sound) ? getInsertForInstrument (s, toName (name)) : session.getInsertForNewChannel());
+        setSound (session, s, i, sound);
     });
     session.selectChannel ((int) session.getSong().channels.size() - 1);
 }
@@ -77,8 +111,7 @@ void replaceSound (Session& session, int channel, const std::string& sound, cons
     {
         auto& c = s.channels[(size_t) channel];
         c.name = isNamedAfterSound (session, c) ? toName (name) : c.name;
-        c.sound = sound;
-        c.instrument.reset();
+        setSound (session, s, channel, sound);
     });
 }
 
@@ -89,6 +122,7 @@ void replaceSound (Session& session, int channel, const juce::PluginDescription&
         auto& c = s.channels[(size_t) channel];
         c.name = isNamedAfterSound (session, c) ? toName (d.name) : c.name;
         c.instrument = createPlugin (session, d);
+        song::setStepPitch (s, channel, 60);
     });
 }
 
@@ -114,7 +148,7 @@ void moveChannel (Session& session, int from, int to)
 
 void fillSteps (Session& session, int every)
 {
-    session.change ([&] (song::Song& s) { song::fillSteps (s.patterns[(size_t) session.getPattern()], session.getChannel(), every); });
+    session.change ([&] (song::Song& s) { song::fillSteps (s.patterns[(size_t) session.getPattern()], session.getChannel(), every, s.channels[(size_t) session.getChannel()].stepPitch); });
 }
 
 //==============================================================================
@@ -231,6 +265,19 @@ juce::PopupMenu createSoundMenu (Session& session, ChooseSound chooseSound, Choo
         sounds.addItem (name, [chooseSound, id = id, name = name] { chooseSound (id, name); });
 
     menu.addSubMenu ("Trommer", sounds);
+    juce::PopupMenu surr;
+
+    for (auto& group : builtin::getSurrSounds())
+    {
+        juce::PopupMenu sub;
+
+        for (auto& [id, name] : group.sounds)
+            sub.addItem (name, [chooseSound, id = id, name = name] { chooseSound (id, name); });
+
+        surr.addSubMenu (group.name, sub);
+    }
+
+    menu.addSubMenu ("SURR", surr);
 
     for (auto& [id, name] : Session::getSynths())
         menu.addItem (name, [chooseSound, id = id, name = name] { chooseSound (id, name); });
@@ -448,7 +495,7 @@ void addAutomationMenu (juce::PopupMenu& menu, Session& session, int id)
     const auto* p = song::findPlugin (session.getSong(), id);
     auto* plugin = session.getPlugin (id);
 
-    if (p == nullptr || ! p->isVst3() || plugin == nullptr)
+    if (p == nullptr || ! p->keepsState() || plugin == nullptr)
         return;
 
     const auto parameters = effects::getParameters (*plugin);

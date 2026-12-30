@@ -10,12 +10,6 @@ namespace
 {
     constexpr int rowHeight = 36, nameWidth = 104, knobWidth = 34, insertWidth = 40, footer = 44, top = 20;
 
-    bool isStep (const song::Note& n)
-    {
-        // Notes on the 1/16 grid at the normal pitch are shown as steps. Everything else belongs in the note view.
-        return n.pitch == 60 && std::abs (n.startBeat * 4.0 - std::round (n.startBeat * 4.0)) < 0.001 && n.lengthBeats < 0.26;
-    }
-
     class Rows : public juce::Component,
                  public juce::DragAndDropTarget,
                  public juce::FileDragAndDropTarget,
@@ -156,7 +150,7 @@ namespace
                 dropLine = -1;
 
                 // A key is held down, so that long sounds stop when the mouse is let go.
-                return session.playNote (row, 60);
+                return session.playNote (row, getStepPitch (row));
             }
 
             if (e.x > getWidth() - 14 - insertWidth)
@@ -282,7 +276,7 @@ namespace
             if (isKey (k, KeyPress::rightKey, ctrl | shift))    return rotate (1);
             if (isKey (k, 'c', ctrl))                           return copySteps(), true;
             if (isKey (k, 'x', ctrl))                           return copySteps(), setNotes ({}), true;
-            if (isKey (k, 'v', ctrl))                           return clipboard ? (setNotes (*clipboard), true) : true;
+            if (isKey (k, 'v', ctrl))                           return clipboard ? (pasteSteps(), true) : true;
             if (isKey (k, KeyPress::deleteKey))                 return setNotes ({}), true;
 
             // 1 to 9 and 0 are the first ten channels.
@@ -332,10 +326,12 @@ namespace
             return it != getPattern().notesByChannel.end() && ! it->second.empty() ? &it->second : nullptr;
         }
 
+        int getStepPitch (int row) const        { return session.getSong().channels[(size_t) row].stepPitch; }
+
         bool isStepRow (int row) const
         {
             const auto* notes = getNotes (row);
-            return notes == nullptr || std::all_of (notes->begin(), notes->end(), isStep);
+            return notes == nullptr || std::all_of (notes->begin(), notes->end(), [pitch = getStepPitch (row)] (auto& n) { return song::isStep (n, pitch); });
         }
 
         const song::Note* findStep (int row, int step) const
@@ -358,7 +354,7 @@ namespace
                 auto& notes = s.patterns[(size_t) pattern].notesByChannel[row];
 
                 if (on)
-                    notes.push_back ({ step * 0.25, 0.25, 60, 100 });
+                    notes.push_back ({ step * 0.25, 0.25, s.channels[(size_t) row].stepPitch, 100 });
                 else
                     std::erase_if (notes, [step] (auto& n) { return juce::roundToInt (n.startBeat * 4.0) == step; });
             });
@@ -418,6 +414,19 @@ namespace
         {
             const auto* notes = getNotes (session.getChannel());
             clipboard = notes != nullptr ? *notes : std::vector<song::Note>();
+            clipboardPitch = getStepPitch (session.getChannel());
+        }
+
+        void pasteSteps()
+        {
+            // Steps are steps on another channel too. A melody stays as it is.
+            auto notes = clipboard.value_or (std::vector<song::Note>());
+
+            if (std::all_of (notes.begin(), notes.end(), [this] (auto& n) { return song::isStep (n, clipboardPitch); }))
+                for (auto& n : notes)
+                    n.pitch = getStepPitch (session.getChannel());
+
+            setNotes (notes);
         }
 
         void setNotes (const std::vector<song::Note>& notes)
@@ -473,7 +482,7 @@ namespace
 
             menu.addSubMenu ("Fyll steps", fill);
             add ("Kopier steps", "Ctrl+C", getNotes (row) != nullptr, [this] { copySteps(); });
-            add ("Lim inn steps", "Ctrl+V", clipboard.has_value(), [this] { setNotes (*clipboard); });
+            add ("Lim inn steps", "Ctrl+V", clipboard.has_value(), [this] { pasteSteps(); });
             menu.addSeparator();
             add ("Klon", "Alt+C", true, [this] { actions::cloneChannel (session); });
             add ("Flytt opp", "Alt+Opp", row > 0, [this, row] { actions::moveChannel (session, row, row - 1); });
@@ -684,6 +693,7 @@ namespace
         std::function<void()> openNotes, searchPlugins;
         KeyButton addButton { "Legg til kanal", KeyButton::Style::flat };
         std::optional<std::vector<song::Note>> clipboard;
+        int clipboardPitch = 60;
         size_t shownRows = 0;
         int hoveredRow = -1, dropRow = -1, dropLine = -1, namePressed = -1;
 
