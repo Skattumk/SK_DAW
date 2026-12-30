@@ -13,13 +13,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Fetching JUCE and Tracktion can take half an hour. A build without the copy works too.
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: deps
         with:
           path: |
             build/_deps/*-src
             build/_deps/*-subbuild
           key: deps-${{ runner.os }}-${{ hashFiles('cmake/**', 'patches/**') }}
       - run: cmake --preset windows
+      # Kept at once, so that it is there next time also when a test fails.
+      - uses: actions/cache/save@v4
+        if: steps.deps.outputs.cache-hit != 'true'
+        with:
+          path: |
+            build/_deps/*-src
+            build/_deps/*-subbuild
+          key: ${{ steps.deps.outputs.cache-primary-key }}
       - run: cmake --build --preset windows-release --parallel
       - run: ctest --test-dir build -C Release --output-on-failure
       - uses: actions/upload-artifact@v4
