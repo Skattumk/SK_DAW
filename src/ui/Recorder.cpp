@@ -306,8 +306,8 @@ void Recorder::selectionChanged()
     whenFree ([this, destination = to, done = std::exchange (take->done, {})] () mutable { insert (destination, done); });
     recordInto (session.getPattern());
 
-    if (take->hasBegun)
-        startWheels (take->lastPosition);
+    if (take->hasWheels)
+        startWheels();
 }
 
 void Recorder::update()
@@ -340,10 +340,13 @@ void Recorder::update()
     if (! take->hasBegun && (take->destination.isSong ? position >= take->start - 0.01 : take->pass >= take->firstPass))
     {
         take->hasBegun = true;
-        startWheels (take->destination.isSong ? take->start : 0.0);
         session.setCountIn (0.0, 0.0);
         changed();
     }
+
+    // Not a moment too early, because the song can take a wheel back right at the start.
+    if (take->hasBegun && ! take->isAudio && ! take->hasWheels && (! take->destination.isSong || position >= take->start - 1.0e-6))
+        startWheels();
 
     if (take->isAudio && take->hasBegun)
         updateLiveClip (position);
@@ -444,7 +447,7 @@ void Recorder::handleWheel (const LiveInput::Event& e, double beat, int pass)
     auto& turning = take->wheels[{ e.channel, *e.wheel }];
 
     // Before it begins, only where the wheel ends up is needed.
-    if (std::exchange (turning.value, e.value) == e.value || ! take->hasBegun)
+    if (std::exchange (turning.value, e.value) == e.value || ! take->hasWheels)
         return;
 
     // Heard before it began, but it has begun when we get to know. Then it was there from the start.
@@ -507,30 +510,34 @@ void Recorder::endMove (Turning& turning)
 }
 
 /** Where the wheels are when the recording begins, or goes on in another pattern. */
-void Recorder::startWheels (double beat)
+void Recorder::startWheels()
 {
-    if (take->isAudio)
-        return;
-
+    take->hasWheels = true;
     take->wheels.clear();
     take->atStart.clear();
     take->isStartWritten = false;
     const auto channel = session.getChannel(), pass = juce::jmax (take->pass, take->firstPass);
+    const bool isSong = take->destination.isSong;
+    const auto start = isSong ? take->start : 0.0;
+
+    // It can begin in the middle of a pattern. In one that is shorter than the last, playback jumps, and the song decides again.
+    const auto now = isSong ? start : juce::jmax (0.0, take->lastPosition - session.toBeats (session.getOutputDelay()));
+    const bool willJump = ! isSong && take->lastPosition >= getPatternLength();
 
     for (auto wheel : { song::Wheel::bend, song::Wheel::modulation })
     {
         const auto value = session.getLiveInput().getWheel (wheel);
         take->wheels[{ channel, wheel }].value = value;
 
-        if (isHeardOverSong (channel, wheel, beat, pass))
-            moveWheel (channel, wheel, value, beat, pass);
+        if (! willJump && isHeardOverSong (channel, wheel, now, pass))
+            moveWheel (channel, wheel, value, now, pass);
         else
-            setStart (channel, wheel, value, beat, pass);
+            setStart (channel, wheel, value, start, pass);
     }
 
     // A note that was a little early
     if (! take->held.empty() || ! take->done.notes.empty())
-        addStart (channel, beat, pass);
+        addStart (channel, start, pass);
 }
 
 /** Then WheelPlayer lets the song decide where the wheel is, unless it is in somebody's hand. */

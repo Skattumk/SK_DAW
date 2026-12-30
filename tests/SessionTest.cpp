@@ -17,7 +17,7 @@ namespace
     /** Plays in real time without a sound card, and remembers how loud it was. */
     struct Player
     {
-        explicit Player (te::Engine& e, int outputLatency = 0) : engine (e)
+        explicit Player (te::Engine& e, int outputLatency = 0, int blockSize = 480) : engine (e), buffer (2, blockSize)
         {
             te::HostedAudioDeviceInterface::Parameters p;
             p.sampleRate = sampleRate;
@@ -63,7 +63,7 @@ namespace
 
         te::Engine& engine;
         te::HostedAudioDeviceInterface& device { engine.getDeviceManager().getHostedAudioDeviceInterface() };
-        juce::AudioBuffer<float> buffer { 2, 480 };
+        juce::AudioBuffer<float> buffer;
         std::vector<float> heard;
     };
 
@@ -1134,6 +1134,50 @@ namespace
         }
 
         turn (modulation, 0.0);
+        const auto playUntil = [&] (double beat)
+        {
+            for (int i = 0; i < 1000 && session.isPlaying() && session.getPosition() < beat; ++i)
+                player.run (0.01);
+        };
+
+        // The record button in the middle of a round, with the wheel already in the hand
+        withWheel = song;
+        withWheel.patterns[0].wheels[{ 0, modulation }] = { { 0.0, 0.1 }, { 0.5, 0.2 }, { 1.0, 0.3 } };
+        open (withWheel);
+        session.play();
+        playUntil (1.5);
+        turn (modulation, 0.8);
+        playUntil (2.0);
+        recorder.setArmed (true);
+        playUntil (2.4);
+        playNote();
+        player.run (0.3);
+        recorder.stop();
+        recorder.setArmed (false);
+        {
+            const auto old = withWheel.patterns[0].wheels.at ({ 0, modulation }), moves = getMoves (0, modulation);
+            check ("To begin in the middle leaves what is before it alone", moves.size() == 4 && std::equal (old.begin(), old.end(), moves.begin()) && std::abs (moves[3].beat - 2.0) < 0.15 && std::abs (moves[3].value - 0.8) < 0.01,
+                   juce::String ((int) moves.size()) + " moves, the last at " + juce::String (moves.empty() ? -1.0 : moves.back().beat, 2));
+        }
+
+        // From a long pattern to a short one
+        turn (modulation, 0.0);
+        withWheel.patterns[0].wheels.clear();
+        withWheel.patterns[0].lengthBeats = 16.0;
+        withWheel.patterns.push_back ({ "Short", 4.0 });
+        withWheel.patterns[1].wheels[{ 0, modulation }] = { { 0.0, 0.1 }, { 2.0, 0.2 } };
+        open (withWheel);
+        record();
+        playUntil (5.0);
+        turn (modulation, 0.8);
+        playUntil (5.6);
+        session.selectPattern (1);
+        player.run (0.6);
+        recorder.stop();
+        recorder.setArmed (false);
+        check ("A shorter pattern does not get longer because a wheel is up", session.getSong().patterns[1] == withWheel.patterns[1] && ! session.getSong().patterns[0].wheels.empty(),
+               juce::String (session.getSong().patterns[1].lengthBeats, 1) + " beats");
+        turn (modulation, 0.0);
 
         // Another sound, while the wheel is up. The pattern is long, so that it does not start again before the last note.
         withWheel = song;
@@ -1215,6 +1259,46 @@ namespace
             const bool hasWheels = std::any_of (patterns.begin(), patterns.end(), [] (auto& p) { return ! p.wheels.empty(); });
             check (isLetGo ? "A wheel let go of before the start is heard is not recorded" : "... but one that is held is", session.getOutputDelay() > 0.09 && hasWheels != isLetGo);
         }
+    }
+
+    /** The song takes a wheel back right where a recording begins, after somebody turned it in the count-in. */
+    void testWheelsAfterCountIn (te::Engine& engine, Player& player)
+    {
+        SessionRig rig (engine);
+        auto& session = rig.session;
+        ui::Recorder recorder (session, rig.settings);
+        rig.settings.setValue ("recordCountIn", true);
+        auto song = song::createEmptySong();
+        song.bpm = 120.0;
+        song.patterns[0].wheels[{ 0, song::Wheel::modulation }] = { { 0.0, 0.1 }, { 1.0, 0.2 } };
+        song.playlist = { { 1, 0, 4.0, 0 } };
+        int numWrong = 0;
+
+        for (int i = 0; i < 12; ++i)
+        {
+            session.openSong (song);
+            session.setSongMode (true);
+            session.setPosition (4.0);
+            recorder.setArmed (true);
+            recorder.play();
+            player.run (0.5 + i * 0.003);
+            session.getLiveInput().handleMessage (WheelPlayer::toMessage (song::Wheel::modulation, 0.8));
+
+            for (int j = 0; j < 1000 && session.getPosition() < 4.3; ++j)
+                player.run (0.005);
+
+            session.getLiveInput().noteOn (0, 60, 100);
+            player.run (0.05);
+            session.getLiveInput().noteOff (0, 60);
+            player.run (0.2);
+            recorder.stop();
+            recorder.setArmed (false);
+            const auto& now = session.getSong();
+            numWrong += now.playlist.size() != 2 || ! now.patterns[(size_t) now.playlist.back().item].wheels.empty();
+            session.getLiveInput().handleMessage (WheelPlayer::toMessage (song::Wheel::modulation, 0.0));
+        }
+
+        check ("After a count-in, the song has its wheels back, also with small blocks", numWrong == 0, juce::String (numWrong) + " wrong");
     }
 
     /** Notes that are played while the song runs. */
@@ -1574,6 +1658,12 @@ int main()
         te::Engine engine ("SkDawLatencyTest", nullptr, std::make_unique<Behaviour>());
         Player player (engine, 4800);
         testWheelsAtStart (engine, player);
+    }
+
+    {
+        te::Engine engine ("SkDawSmallBlockTest", nullptr, std::make_unique<Behaviour>());
+        Player player (engine, 0, 128);
+        testWheelsAfterCountIn (engine, player);
     }
 
     te::Engine engine ("SkDawSessionTest", nullptr, std::make_unique<Behaviour>());

@@ -294,8 +294,8 @@ void SongCompiler::syncWheels (const song::Song& s)
     for (auto& p : s.playlist)
         if (p.kind == song::Placement::Kind::pattern && ! s.patterns[(size_t) p.item].wheels.empty())
             for (auto& [key, moves] : s.patterns[(size_t) p.item].wheels)
-                if (const auto length = song::getLength (s, p); ! moves.empty() && length > 0.0)
-                    clipsOfWheel[key].push_back ({ p.startBeat, p.startBeat + length, p.startBeat - p.offset, &moves });
+                if (const auto end = p.startBeat + song::getLength (s, p); ! moves.empty() && end > p.startBeat)
+                    clipsOfWheel[key].push_back ({ p.startBeat, end, p.startBeat - p.offset, &moves });
 
     std::vector<WheelPlayer::Moves> all (channelTracks.size());
 
@@ -331,7 +331,7 @@ void SongCompiler::syncWheels (const song::Song& s)
                 events.push_back ({ it->beat + c.toSong, moved, i, (float) it->value });
         }
 
-        std::sort (events.begin(), events.end(), [] (auto& a, auto& b) { return std::tie (a.beat, a.what, a.clip) < std::tie (b.beat, b.what, b.clip); });
+        std::stable_sort (events.begin(), events.end(), [] (auto& a, auto& b) { return std::tie (a.beat, a.what, a.clip) < std::tie (b.beat, b.what, b.clip); });
 
         std::vector<float> values (clips.size());
         std::set<std::pair<double, int>> latest;            // of the clips that play and have moved the wheel: when, and which one

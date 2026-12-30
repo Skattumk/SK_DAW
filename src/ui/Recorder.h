@@ -124,7 +124,7 @@ namespace ui
             std::map<std::pair<int, int>, Held> held;       ///< channel and pitch
             std::map<song::Pattern::WheelKey, Turning> wheels;
             std::vector<DoneMove> atStart;                  ///< wheels that were turned already. Written with the next thing that is played on their channel.
-            bool isStartWritten = false;
+            bool isStartWritten = false, hasWheels = false;     ///< hasWheels: past the start, so that the wheels are recorded
             Done done;
             Destination destination;
             size_t numPatterns = 0;
@@ -148,7 +148,7 @@ namespace ui
         void leaveWheel (int channel, song::Wheel, double beat, int pass);
         void moveWheel (int channel, song::Wheel, double value, double beat, int pass);
         void endMove (Turning&);
-        void startWheels (double beat);
+        void startWheels();
         void setStart (int channel, song::Wheel, double value, double beat, int pass);
         void addStart (int channel, double beat, int pass);
         bool isTurnedBySong (int channel, song::Wheel, double beat) const;

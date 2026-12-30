@@ -634,7 +634,7 @@ bool sliceClip (Song& s, int id, double beat)
     second.offset += first;
     second.length = second.length > 0.0 ? whole - first : 0.0;
     it->length = first;
-    s.playlist.push_back (second);
+    s.playlist.insert (it + 1, second);     // what is made later counts more where clips lie on top of each other
     return true;
 }
 
