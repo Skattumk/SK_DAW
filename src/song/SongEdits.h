@@ -147,7 +147,8 @@ namespace song
     void trimClips (Song&, const Ids&, double startBeats, double endBeats, double shortest = shortestClip);
 
     /** Says what the tempo in a sound is, or 0 if it is not to follow the song. So all the clips of it become longer or shorter.
-        Those that go on where another ends still do. False if the tempo is impossible. */
+        The pieces of a sound that has been cut stay together, and all other clips begin where they did. So a tempo there and
+        back changes nothing. False if the tempo is impossible. */
     bool setAudioTempo (Song&, int audio, double bpm);
 
     /** Makes a clip with audio last this many beats, in the same way. */

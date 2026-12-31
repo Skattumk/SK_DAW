@@ -528,7 +528,7 @@ namespace
             writer = nullptr;
             int numAsked = 0;
             const auto result = stretcher::render (formats, packed.getFile(), target.getFile(), 1.5, [&] { ++numAsked; return false; });
-            check ("A packed file that is too long is refused before it is unpacked", result.failed() && numAsked == 0);
+            check ("A packed file that is too long is refused before it is unpacked", result.getErrorMessage() == "too long" && numAsked == 0);
         }
 
         target.getFile().deleteFile();

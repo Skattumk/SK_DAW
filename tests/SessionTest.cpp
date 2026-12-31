@@ -987,14 +987,14 @@ namespace
         session.play();
         player.run (0.2);
         const auto last = getPitch (300);
-        check ("Only the last of many tempos counts", session.getSong().bpm == 139.0 && isAbout (last, 300) && duration < 30000, juce::String (last) + " Hz after " + juce::String (duration) + " ms");
+        check ("After many tempos in a short time, the last one is heard", session.getSong().bpm == 139.0 && isAbout (last, 300) && duration < 30000, juce::String (last) + " Hz after " + juce::String (duration) + " ms");
         session.stop();
 
         // A hundred times as long takes a while to make, and then it is not wanted after all.
         const auto clipId = session.getSong().playlist[0].id;
         check ("A clip with a copy says so", session.getCopyState (clipId) == stretcher::Copy::State::ready);
         session.change ([] (song::Song& s) { s.audio[0].bpm = 999.0; s.bpm = 10.0; });
-        const bool wasWaiting = session.getCopyState (clipId) && session.getCopyState (clipId) != stretcher::Copy::State::ready;
+        const bool wasWaiting = session.getCopyState (clipId) == stretcher::Copy::State::waiting;
         session.change ([&] (song::Song& s) { s.audio[0].sound = folder.getChildFile ("pad-100bpm-Cm.wav").getFullPathName().toStdString(); s.audio[0].seconds = 9.9; s.audio[0].bpm = 100.0; s.bpm = 90.0; });
         waitForCopy();
         check ("... and when it is on its way", wasWaiting && session.getCopyState (clipId) == stretcher::Copy::State::ready);

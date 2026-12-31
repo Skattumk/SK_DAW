@@ -657,8 +657,8 @@ bool setAudioTempo (Song& s, int audio, double bpm)
 
     std::sort (clips.begin(), clips.end(), [] (auto& a, auto& b) { return std::tie (a.placement->track, a.placement->startBeat) < std::tie (b.placement->track, b.placement->startBeat); });
 
-    // And which one each of them comes right after. Best is the one that it goes on from in the file, because copies of a loop
-    // can lie on top of each other.
+    // And which one each of them goes on from, both in the song and in the file. Two that only happen to lie next to each other
+    // have nothing to do with each other.
     constexpr double close = 1.0e-4;
     std::vector<int> byEnd (clips.size()), before (clips.size(), -1);
     std::iota (byEnd.begin(), byEnd.end(), 0);
@@ -673,14 +673,11 @@ bool setAudioTempo (Song& s, int audio, double bpm)
         for (auto it = std::lower_bound (byEnd.begin(), byEnd.end(), std::pair (p.track, p.startBeat - close), [&] (int c, auto& wanted) { return getEnd (c) < wanted; });
              it != byEnd.end() && getEnd (*it) < std::pair (p.track, p.startBeat + close) && ++numTried < 1000; ++it)
         {
-            // Something without a length does not come before anything.
-            if (*it >= (int) i)
-                continue;
-
-            before[i] = *it;
-
-            if (std::abs (clips[(size_t) *it].endInFile - p.offset) < close)
+            if (*it < (int) i && std::abs (clips[(size_t) *it].endInFile - p.offset) < close)
+            {
+                before[i] = *it;
                 break;
+            }
         }
     }
 

@@ -420,26 +420,31 @@ namespace
             check ("... and when it goes back", setAudioTempo (t, 0, 100.0) && near (t.playlist[2].startBeat, 6.0) && near (t.playlist[1].startBeat, 8.0));
 
             // Two loops in four pieces each. When they are twice as long they lie on top of each other, but nothing is mixed up.
-            t.playlist.clear();
+            for (auto second : { 13.0, 12.0, 8.0 })
+            {
+                t.playlist.clear();
 
-            for (int i = 0; i < 8; ++i)
-                t.playlist.push_back ({ i + 1, 0, (i < 4 ? 0.0 : 5.0) + i * 2.0, 0, false, audio, (i % 4) * 1.2, i % 4 == 3 ? 0.0 : 1.2 });
+                for (int i = 0; i < 8; ++i)
+                    t.playlist.push_back ({ i + 1, 0, (i < 4 ? 0.0 : second) + (i % 4) * 2.0, 0, false, audio, (i % 4) * 1.2, i % 4 == 3 ? 0.0 : 1.2 });
 
-            t.audio[0].bpm = 100.0;
-            const auto original = t;
-            const bool isDouble = setAudioTempo (t, 0, 200.0);
-            bool areTogether = isDouble;
+                const auto isAt = [&] (double beats)
+                {
+                    bool result = true;
 
-            for (int i = 0; i < 8; ++i)
-                areTogether = areTogether && near (t.playlist[(size_t) i].startBeat, (i < 4 ? 0.0 : 13.0) + (i % 4) * 4.0);
+                    for (int i = 0; i < 8; ++i)
+                        result = result && near (t.playlist[(size_t) i].startBeat, (i < 4 ? 0.0 : second) + (i % 4) * beats);
 
-            setAudioTempo (t, 0, 100.0);
-            bool isBack = true;
+                    return result;
+                };
+                t.audio[0].bpm = 100.0;
+                const bool isRight = setAudioTempo (t, 0, 200.0) && isAt (4.0) && setAudioTempo (t, 0, 100.0) && isAt (2.0) && setAudioTempo (t, 0, 50.0) && isAt (1.0) && setAudioTempo (t, 0, 100.0) && isAt (2.0);
+                check ("... also with another loop from beat " + std::to_string ((int) second), isRight);
+            }
 
-            for (size_t i = 0; i < 8; ++i)
-                isBack = isBack && near (t.playlist[i].startBeat, original.playlist[i].startBeat);
-
-            check ("... also when two of them end up on top of each other", areTogether && isBack);
+            // Whole loops begin where they did.
+            t.playlist = { { 1, 0, 0.0, 0, false, audio }, { 2, 0, 8.0, 0, false, audio }, { 3, 0, 16.0, 0, false, audio } };
+            check ("... and whole ones begin where they did", setAudioTempo (t, 0, 200.0) && t.playlist[1].startBeat == 8.0 && t.playlist[2].startBeat == 16.0
+                                                               && setAudioTempo (t, 0, 50.0) && t.playlist[1].startBeat == 8.0 && t.playlist[2].startBeat == 16.0);
 
             auto slow = t, fast = t, none = t;
             slow.audio[0].bpm = 9.0;
