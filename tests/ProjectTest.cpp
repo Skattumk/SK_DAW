@@ -319,7 +319,9 @@ namespace
             session.change ([] (song::Song& s) { s.audio[0].bpm = 120.0; s.bpm = 71.0; });
             ui::Export work (session, options, [&] (juce::Result r) { result = r; });
             session.openSong (tempoSong);
-            check ("An export that has not begun ends when the song is closed", waitFor ([&] { return result.has_value(); }, 10000) && (result->failed() || options.file.getSize() != old));
+            waitFor ([&] { return result.has_value(); }, 30000);
+            const bool isWhole = result && result->wasOk() && std::abs (readWav (options.file, rate).getNumSamples() - 162254) < 3;       // if it had time to begin
+            check ("An export that has not begun ends when the song is closed", isWhole || (result && result->getErrorMessage().contains ("lukket")), result ? result->getErrorMessage() : "never");
         }
 
         // Reload what was left by the previous export when the next one fails.

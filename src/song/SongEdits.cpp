@@ -3,6 +3,7 @@
 
 #include <cctype>
 #include <cmath>
+#include <numeric>
 #include <utility>
 
 namespace song
@@ -643,23 +644,54 @@ bool setAudioTempo (Song& s, int audio, double bpm)
     if (audio < 0 || audio >= (int) s.audio.size() || ! (bpm == 0.0 || (bpm >= minBpm && bpm <= maxBpm)))
         return false;
 
-    // The clips of this sound on each track, in order, with where each of them ends now
-    std::vector<std::pair<Placement*, double>> clips;
+    // The clips of this sound, in order, with where they end now: in the song, and in the file
+    struct Clip { Placement* placement; double end, endInFile; };
+    std::vector<Clip> clips;
 
     for (auto& p : s.playlist)
         if (p.kind == Placement::Kind::audio && p.item == audio)
-            clips.push_back ({ &p, p.startBeat + getLength (s, p) });
+        {
+            const auto length = getLength (s, p);
+            clips.push_back ({ &p, p.startBeat + length, p.offset + fromBeats (s, p, length) });
+        }
 
-    std::sort (clips.begin(), clips.end(), [] (auto& a, auto& b) { return std::tie (a.first->track, a.first->startBeat) < std::tie (b.first->track, b.first->startBeat); });
+    std::sort (clips.begin(), clips.end(), [] (auto& a, auto& b) { return std::tie (a.placement->track, a.placement->startBeat) < std::tie (b.placement->track, b.placement->startBeat); });
+
+    // And which one each of them comes right after. Best is the one that it goes on from in the file, because copies of a loop
+    // can lie on top of each other.
+    constexpr double close = 1.0e-4;
+    std::vector<int> byEnd (clips.size()), before (clips.size(), -1);
+    std::iota (byEnd.begin(), byEnd.end(), 0);
+    const auto getEnd = [&] (int c) { return std::pair (clips[(size_t) c].placement->track, clips[(size_t) c].end); };
+    std::sort (byEnd.begin(), byEnd.end(), [&] (int a, int b) { return getEnd (a) < getEnd (b); });
+
+    for (size_t i = 0; i < clips.size(); ++i)
+    {
+        const auto& p = *clips[i].placement;
+        int numTried = 0;
+
+        for (auto it = std::lower_bound (byEnd.begin(), byEnd.end(), std::pair (p.track, p.startBeat - close), [&] (int c, auto& wanted) { return getEnd (c) < wanted; });
+             it != byEnd.end() && getEnd (*it) < std::pair (p.track, p.startBeat + close) && ++numTried < 1000; ++it)
+        {
+            // Something without a length does not come before anything.
+            if (*it >= (int) i)
+                continue;
+
+            before[i] = *it;
+
+            if (std::abs (clips[(size_t) *it].endInFile - p.offset) < close)
+                break;
+        }
+    }
+
     s.audio[(size_t) audio].bpm = bpm;
 
-    for (size_t i = 1; i < clips.size(); ++i)
-    {
-        const auto& [before, oldEnd] = clips[i - 1];
-
-        if (auto* p = clips[i].first; p->track == before->track && std::abs (p->startBeat - oldEnd) < 1.0e-4)
-            p->startBeat = std::min (maxSongBeats, before->startBeat + getLength (s, *before));
-    }
+    for (size_t i = 0; i < clips.size(); ++i)
+        if (before[i] >= 0)
+        {
+            const auto& last = *clips[(size_t) before[i]].placement;
+            clips[i].placement->startBeat = std::min (maxSongBeats, last.startBeat + getLength (s, last));
+        }
 
     return true;
 }

@@ -342,6 +342,10 @@ juce::Result render (juce::AudioFormatManager& formats, const juce::File& source
     if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels == 0 || ! (reader->sampleRate >= 1000.0 && reader->sampleRate <= highestRate))
         return juce::Result::fail ("cannot read the sound");
 
+    // Before anything is written. A small file can hold many hours of silence.
+    if (! (speed > 0.0) || std::max (1.0, 1.0 / speed) * (double) reader->lengthInSamples > maxSeconds * reader->sampleRate)
+        return juce::Result::fail ("too long");
+
     // The ones that are not packed can be read from any place. Others can miss by a little after a jump, and a sound is
     // read in many small bits, so they are unpacked first.
     std::unique_ptr<juce::TemporaryFile> unpacked;
@@ -370,9 +374,6 @@ juce::Result render (juce::AudioFormatManager& formats, const juce::File& source
         if (reader == nullptr || reader->lengthInSamples <= 0)
             return juce::Result::fail ("cannot write");
     }
-
-    if (! (speed > 0.0) || (double) reader->lengthInSamples / speed > maxSeconds * reader->sampleRate)
-        return juce::Result::fail ("too long");
 
     const auto numIn = reader->lengthInSamples, numOut = getLength (numIn, speed);
     const auto toFrames = [&] (double seconds) { return juce::roundToInt (reader->sampleRate * seconds); };

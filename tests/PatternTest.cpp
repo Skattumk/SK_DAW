@@ -514,6 +514,23 @@ namespace
             check ("A packed file is stretched just as well", result.wasOk() && sound.getNumSamples() == 120000 && where.isEmpty(), where);
         }
 
+        // Hours of nothing in a small file
+        {
+            packed.getFile().deleteFile();
+            std::unique_ptr<juce::OutputStream> stream (packed.getFile().createOutputStream());
+            auto writer = juce::OggVorbisAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (8000.0).withNumChannels (1).withBitsPerSample (16).withQualityOptionIndex (0));
+            juce::AudioBuffer<float> silence (1, 8000 * 60);
+            silence.clear();
+
+            for (int minute = 0; minute < 61; ++minute)
+                writer->writeFromAudioSampleBuffer (silence, 0, silence.getNumSamples());
+
+            writer = nullptr;
+            int numAsked = 0;
+            const auto result = stretcher::render (formats, packed.getFile(), target.getFile(), 1.5, [&] { ++numAsked; return false; });
+            check ("A packed file that is too long is refused before it is unpacked", result.failed() && numAsked == 0);
+        }
+
         target.getFile().deleteFile();
         int asked = 0;
         writeNoise (source.getFile(), 48000.0, 5.0);
