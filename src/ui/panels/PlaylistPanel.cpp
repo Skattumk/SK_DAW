@@ -1198,6 +1198,7 @@ namespace
             {
                 g.setColour (tone.name.withMultipliedAlpha (alpha));
                 auto title = b.withHeight (15.0f);
+                title.setRight (juce::jmin (title.getRight(), (float) lanes.getRight()));       // so that what is at the right shows on a long clip too
 
                 // The tempo in the file, and the one it is played at
                 if (p.kind == song::Placement::Kind::audio)
