@@ -7,7 +7,8 @@ namespace ui
 {
     /** Writes the song, or the pattern in pattern mode, to a WAV file in the background.
         It has its own copy of everything, so the user can go on working. */
-    class Export
+    class Export : private Session::Listener,
+                   private juce::Timer
     {
     public:
         enum class End { cut, tail, loop };     ///< stop at the last bar, let the sound die out, or put the rest at the start
@@ -22,12 +23,22 @@ namespace ui
 
         /** Must be made and deleted on the message thread. onDone is called there too, but never after it is deleted. */
         Export (Session&, const Options&, std::function<void (juce::Result)> onDone);
-        ~Export();
+        ~Export() override;
 
+        /** Below 0 while it waits for sounds to be stretched. */
         float getProgress() const;
 
     private:
+        void begin();
         void finish (juce::Result);
+        void finishLater (juce::Result);
+        void timerCallback() override;
+        void engineWillStop() override;
+
+        Session* session;                       ///< nullptr when it is not needed any more
+        const Options options;
+        const int pattern;                      ///< -1 for the song
+        std::vector<std::pair<std::string, std::shared_ptr<const stretcher::Copy>>> copies;     ///< and the names of the sounds
 
         std::function<void (juce::Result)> onDone;
         std::shared_ptr<bool> isAlive = std::make_shared<bool> (true);      ///< only used on the message thread

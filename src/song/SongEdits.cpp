@@ -638,6 +638,32 @@ bool sliceClip (Song& s, int id, double beat)
     return true;
 }
 
+bool setAudioTempo (Song& s, int audio, double bpm)
+{
+    if (audio < 0 || audio >= (int) s.audio.size() || ! (bpm == 0.0 || (bpm >= minBpm && bpm <= maxBpm)))
+        return false;
+
+    // The clips of this sound on each track, in order, with where each of them ends now
+    std::vector<std::pair<Placement*, double>> clips;
+
+    for (auto& p : s.playlist)
+        if (p.kind == Placement::Kind::audio && p.item == audio)
+            clips.push_back ({ &p, p.startBeat + getLength (s, p) });
+
+    std::sort (clips.begin(), clips.end(), [] (auto& a, auto& b) { return std::tie (a.first->track, a.first->startBeat) < std::tie (b.first->track, b.first->startBeat); });
+    s.audio[(size_t) audio].bpm = bpm;
+
+    for (size_t i = 1; i < clips.size(); ++i)
+    {
+        const auto& [before, oldEnd] = clips[i - 1];
+
+        if (auto* p = clips[i].first; p->track == before->track && std::abs (p->startBeat - oldEnd) < 1.0e-4)
+            p->startBeat = std::min (maxSongBeats, before->startBeat + getLength (s, *before));
+    }
+
+    return true;
+}
+
 bool stretchClip (Song& s, int id, double beats)
 {
     const auto it = std::find_if (s.playlist.begin(), s.playlist.end(), [id] (auto& p) { return p.id == id; });
@@ -645,13 +671,8 @@ bool stretchClip (Song& s, int id, double beats)
     if (it == s.playlist.end() || it->kind != Placement::Kind::audio)
         return false;
 
-    const auto seconds = fromBeats (s, *it, getLength (s, *it)), bpm = seconds > 0.0 ? beats * 60.0 / seconds : 0.0;
-
-    if (! (bpm >= minBpm && bpm <= maxBpm))
-        return false;
-
-    s.audio[(size_t) it->item].bpm = bpm;
-    return true;
+    const auto seconds = fromBeats (s, *it, getLength (s, *it));
+    return seconds > 0.0 && beats > 0.0 && setAudioTempo (s, it->item, beats * 60.0 / seconds);
 }
 
 void trimClips (Song& s, const Ids& selected, double startBeats, double endBeats, double shortest)

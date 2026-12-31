@@ -384,6 +384,12 @@ void SongCompiler::syncWheels (const song::Song& s)
             player->setMoves (std::move (all[i]));
 }
 
+std::optional<stretcher::Copy::State> SongCompiler::getCopyState (int clip) const
+{
+    const auto it = audioClips.find (clip);
+    return it != audioClips.end() && it->second.stretched != nullptr ? std::optional (it->second.stretched->state.load()) : std::nullopt;
+}
+
 bool SongCompiler::isWheelInHand (int channel, song::Wheel wheel) const
 {
     const auto* player = channel >= 0 && channel < (int) wheelPlayers.size() ? dynamic_cast<const WheelPlayer*> (wheelPlayers[(size_t) channel].get()) : nullptr;
@@ -514,8 +520,9 @@ void SongCompiler::syncAudioClips (const song::Song& s)
             if (compiled.clip != nullptr)
                 compiled.clip->removeFromParent();
 
-            // The copy is still good if the clip has only been moved or cut.
-            auto copy = isStretched && compiled.audio.sound == audio.sound && compiled.speed == speed ? compiled.stretched : nullptr;
+            // The copy is still good if the clip has only been moved or cut. One that failed is tried again, because there can be room on the disk now.
+            const bool isGood = compiled.stretched != nullptr && compiled.stretched->state != stretcher::Copy::State::failed;
+            auto copy = isGood && isStretched && compiled.audio.sound == audio.sound && compiled.speed == speed ? compiled.stretched : nullptr;
             compiled = {};
             compiled.stretched = std::move (copy);
             compiled.speed = speed;

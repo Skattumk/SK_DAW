@@ -53,7 +53,11 @@ Session::Session (te::Engine& e, PluginLibrary& l) : engine (e), library (l), so
         writeSound (soundFolder, s.first);
 
     formats.registerBasicFormats();
-    stretches.onReady = [this] { syncEngine(); };
+    stretches.onDone = [this]
+    {
+        syncEngine();
+        listeners.call (&Listener::copiesChanged);
+    };
     previewThread.startThread();
     previewPlayer.setSource (&previewSource);
     engine.getDeviceManager().deviceManager.addAudioCallback (&previewPlayer);
@@ -486,37 +490,49 @@ double Session::findTempo (const std::string& sound, const juce::String& name)
         isPossible (bpm) && beats >= 2.0 && std::abs (getBeats (bpm) - beats) < 0.1 && data.getValue (juce::WavAudioFormat::acidOneShot, "0").getIntValue() == 0)
         return bpm;
 
-    // "Loop 128 bpm", "BPM128", "loop_92.5bpm". Then a number alone, if the sound is a whole number of bars at that tempo.
+    // "Loop 128 bpm", "BPM128", "loop_92.5bpm". Then a number alone, if the sound lasts as a loop at that tempo would.
     const auto text = name.toLowerCase().replaceCharacter (',', '.');
-    const auto isDigit = [&] (int i) { return i >= 0 && i < text.length() && juce::CharacterFunctions::isDigit (text[i]); };
+    const auto isDigit = [&] (int at) { return at >= 0 && at < text.length() && juce::CharacterFunctions::isDigit (text[at]); };
+    const auto isLoop = [&] (double bpm)
+    {
+        const auto bars = getBeats (bpm) / song::beatsPerBar;
+        const auto known = { 1, 2, 4, 8, 16, 32 };
+        return std::any_of (known.begin(), known.end(), [bars] (int n) { return std::abs (bars - n) < 0.01; });
+    };
+
+    // Many sounds that are no loops last a whole number of seconds, and that is also a number of bars at 60 or 120.
+    const bool canBeAlone = std::abs (seconds - std::round (seconds)) > 0.001 || text.contains ("loop") || text.contains ("beat");
+    std::vector<double> named;
     double alone = 0.0;
 
-    for (int i = 0; i < text.length(); ++i)
+    for (int start = 0; start < text.length(); ++start)
     {
-        if (! isDigit (i) || isDigit (i - 1))
+        if (! isDigit (start) || isDigit (start - 1))
             continue;
 
-        auto end = i;
+        auto end = start;
+
         while (isDigit (end) || (text[end] == '.' && isDigit (end + 1)))
             ++end;
 
-        const auto bpm = text.substring (i, end).getDoubleValue();
-        const auto before = text.substring (0, i).trimCharactersAtEnd (" _-."), after = text.substring (end).trimCharactersAtStart (" _-.");
-        i = end;
+        const auto bpm = text.substring (start, end).getDoubleValue();
+        const auto before = text.substring (0, start).trimCharactersAtEnd (" _-.:="), after = text.substring (end).trimCharactersAtStart (" _-.");
+        const bool hasUnit = juce::CharacterFunctions::isLetter (text[end]);
+        start = end;
 
         if (! isPossible (bpm) || getBeats (bpm) < 1.98)
             continue;
 
         if (after.startsWith ("bpm") || before.endsWith ("bpm"))
-            return bpm;
-
-        const auto bars = getBeats (bpm) / song::beatsPerBar;
-
-        if (alone == 0.0 && bpm >= 60.0 && bpm <= 200.0 && std::abs (bars - std::round (bars)) < 0.01)
+            named.push_back (bpm);
+        else if (alone == 0.0 && canBeAlone && ! hasUnit && ! after.startsWith ("sek") && ! after.startsWith ("min") && bpm >= 60.0 && bpm <= 200.0 && isLoop (bpm))
             alone = bpm;
     }
 
-    return alone;
+    // "Loop 47 BPM 124": there can be a number on both sides. The most likely one is a loop, and neither very slow nor very fast.
+    const auto getLikelihood = [&] (double bpm) { return (isLoop (bpm) ? 2 : 0) + (bpm >= 70.0 && bpm <= 180.0 ? 1 : 0); };
+    const auto best = std::max_element (named.begin(), named.end(), [&] (double a, double b) { return getLikelihood (a) < getLikelihood (b); });
+    return best != named.end() ? *best : alone;
 }
 
 void Session::stopPreview()

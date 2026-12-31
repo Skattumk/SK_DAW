@@ -410,6 +410,15 @@ namespace
             const auto before = t;
             check ("... but not to a tempo that is impossible", ! stretchClip (t, 1, 0.0) && ! stretchClip (t, 1, 1000.0) && ! stretchClip (t, 1, -4.0) && ! stretchClip (t, 77, 4.0) && t == before);
 
+            // A loop in three pieces after each other, another one further on, and one on the next track
+            t.playlist = { { 1, 0, 4.0, 0, false, audio, 0.0, 1.2 }, { 2, 0, 0.0, 0, false, audio, 2.4, 0.0 }, { 3, 0, 0.0, 0, false, audio, 1.2, 1.2 }, { 4, 0, 40.0, 0, false, audio }, { 5, 0, 6.0, 1, false, audio } };
+            t.audio[0].bpm = 100.0;
+            t.playlist[2].startBeat = 6.0;
+            t.playlist[1].startBeat = 8.0;
+            check ("Pieces of a sound still go on after each other when it is stretched", setAudioTempo (t, 0, 200.0) && t.playlist[0].startBeat == 4.0 && near (t.playlist[2].startBeat, 8.0) && near (t.playlist[1].startBeat, 12.0)
+                                                                                            && t.playlist[3].startBeat == 40.0 && t.playlist[4].startBeat == 6.0 && isValid (t));
+            check ("... and when it goes back", setAudioTempo (t, 0, 100.0) && near (t.playlist[2].startBeat, 6.0) && near (t.playlist[1].startBeat, 8.0));
+
             auto slow = t, fast = t, none = t;
             slow.audio[0].bpm = 9.0;
             fast.audio[0].bpm = 1000.0;

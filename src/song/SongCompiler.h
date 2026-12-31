@@ -107,6 +107,9 @@ public:
     /** From 0 to 1, where automation has a knob at this beat of the song from the last sync(). Nothing if it does not turn it. */
     std::optional<double> getAutomatedValue (const song::Song&, const song::Target&, double beat) const;
 
+    /** How it goes with the copy that a clip needs to keep its pitch at this tempo. Nothing if it does not need one. */
+    std::optional<stretcher::Copy::State> getCopyState (int clip) const;
+
     /** Whether a wheel is in the hand of whoever plays right now, and not where the song has it. */
     bool isWheelInHand (int channel, song::Wheel) const;
 

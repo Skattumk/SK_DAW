@@ -760,6 +760,8 @@ namespace
             const auto& now = session.getSong();
             const auto a = now.playlist[now.playlist.size() - 2], b = now.playlist.back();
             const auto endOfA = a.startBeat + song::getLength (now, a);
+            check ("... each at the tempo it was played at", now.audio[(size_t) a.item].bpm == 120.0 && now.audio[(size_t) b.item].bpm == 150.0 && now.audio[(size_t) a.item].sound == now.audio[(size_t) b.item].sound
+                                                               && std::abs (endOfA - b.startBeat) < 0.05, juce::String (endOfA, 3) + " and " + juce::String (b.startBeat, 3));
             check ("A new tempo in the middle keeps both parts in their places", now.playlist.size() == before.playlist.size() + 2 && a.startBeat == 2.0 && std::abs (b.startBeat - 3.2) < 0.2 && endOfA <= b.startBeat + 1.0e-6
                                                                                     && song::getLength (now, b) > 1.2, juce::String (a.startBeat, 3) + " to " + juce::String (endOfA, 3) + ", " + juce::String (b.startBeat, 3));
         }
@@ -900,6 +902,15 @@ namespace
         expect ("pad-100bpm-Cm", 9.9, 100.0);
         expect ("loop_140_Fm", 4 * 4 * 60.0 / 140.0, 140.0);
         expect ("TR-808 loop 120", 8.0, 120.0);
+        expect ("Drum Loop 47 BPM 124", 4 * 4 * 60.0 / 124.0, 124.0);
+        expect ("Vocal_Loop_64_BPM_128_Am", 4 * 4 * 60.0 / 128.0, 128.0);
+        expect ("Top Loop 101 - BPM 125", 8 * 4 * 60.0 / 125.0, 125.0);
+        expect ("Drums 90 bpm 2", 7.0, 90.0);
+        expect ("Strings 60", 4.0, 0.0);
+        expect ("Synth 90", 8.0, 0.0);
+        expect ("Atmosphere 120", 10.0, 0.0);
+        expect ("Regn 120 sek", 120.0 / 4.0 * 1.0, 0.0);
+        expect ("Track 128kbps", 15.0, 0.0);
         expect ("kick 128 bpm", 0.4, 0.0);
         expect ("Take 120", 7.3, 0.0);
         expect ("Vokal", 8.0, 0.0);
@@ -971,6 +982,17 @@ namespace
         const auto last = getPitch();
         check ("Only the last of many tempos counts", session.getSong().bpm == 139.0 && isAbout (last, 300) && juce::Time::getMillisecondCounter() - started < 5000, juce::String (last) + " Hz");
         session.stop();
+
+        // A sound that would last longer than we are willing to write: 7.5 seconds become more than an hour
+        const auto clipId = session.getSong().playlist[0].id;
+        check ("A clip with a copy says so", session.getCopyState (clipId) == stretcher::Copy::State::ready);
+        session.change ([] (song::Song& s) { s.audio[0].bpm = 999.0; s.bpm = 10.0; });
+        const bool wasWaiting = session.getCopyState (clipId) == stretcher::Copy::State::waiting;
+        session.change ([&] (song::Song& s) { s.audio[0].sound = folder.getChildFile ("pad-100bpm-Cm.wav").getFullPathName().toStdString(); s.audio[0].seconds = 9.9; });
+        waitForCopy();
+        check ("... and when it is on its way", wasWaiting && session.getCopyState (clipId) == stretcher::Copy::State::ready);
+        session.change ([] (song::Song& s) { s.audio[0].bpm = 0.0; });
+        check ("... and when none is needed", ! session.getCopyState (clipId));
 
         // A file that goes away, and one that never was there
         session.change ([] (song::Song& s) { s.bpm = 90.0; s.audio[0].sound = "/gone.wav"; });

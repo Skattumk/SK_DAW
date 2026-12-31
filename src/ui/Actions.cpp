@@ -403,7 +403,7 @@ void addTempoItems (juce::PopupMenu& menu, Session& session, int id, juce::Compo
     const auto item = it->item;
     const auto audio = s.audio[(size_t) item];
     const auto length = song::getLength (s, *it), seconds = song::fromBeats (s, *it, length);
-    const auto change = [&session, item, sound = audio.sound] (std::function<void (song::Song&, song::Audio&)> f)
+    const auto change = [&session, item, sound = audio.sound] (std::function<void (song::Song&)> f)
     {
         return [&session, item, sound, f]
         {
@@ -411,41 +411,47 @@ void addTempoItems (juce::PopupMenu& menu, Session& session, int id, juce::Compo
             session.change ([&] (song::Song& now)
             {
                 if (item < (int) now.audio.size() && now.audio[(size_t) item].sound == sound)
-                    f (now, now.audio[(size_t) item]);
+                    f (now);
             });
         };
     };
+    const auto setTempo = [change, item] (double bpm) { return change ([item, bpm] (song::Song& now) { song::setAudioTempo (now, item, bpm); }); };
     const auto isPossible = [] (double bpm) { return bpm >= song::minBpm && bpm <= song::maxBpm; };
     const bool follows = audio.bpm > 0.0;
     const auto found = follows ? 0.0 : session.findTempo (audio.sound, juce::String::fromUTF8 (audio.name.c_str()));
+    const auto now = song::getBpm (s, audio), suggested = found > 0.0 ? found : now;
 
-    menu.addItem (theme::utf8 ("Følg tempoet i låten"), true, follows, change ([follows, found] (song::Song& now, song::Audio& a) { a.bpm = follows ? 0.0 : found > 0.0 ? found : now.bpm; }));
-    menu.addItem (theme::utf8 ("Behold tonehøyden"), follows, audio.keepsPitch, change ([] (song::Song&, song::Audio& a) { a.keepsPitch = ! a.keepsPitch; }));
+    menu.addItem (theme::utf8 ("Følg tempoet i låten"), true, follows, setTempo (follows ? 0.0 : suggested));
+    menu.addItem (theme::utf8 ("Behold tonehøyden"), follows, audio.keepsPitch, change ([item] (song::Song& n) { auto& a = n.audio[(size_t) item]; a.keepsPitch = ! a.keepsPitch; }));
     menu.addSeparator();
-    menu.addItem (theme::utf8 (follows ? "Tempo i lydfilen: " : "Tempo i lydfilen …") + (follows ? describeTempo (audio.bpm) + theme::utf8 (" …") : juce::String()),
-                  [change, owner = juce::Component::SafePointer (owner), old = found > 0.0 ? found : song::getBpm (s, audio)]
+    menu.addItem (follows ? "Tempo i lydfilen: " + describeTempo (audio.bpm) + theme::utf8 (" …") : theme::utf8 ("Tempo i lydfilen …"),
+                  [setTempo, suggested, safe = juce::Component::SafePointer (owner)]
     {
-        if (owner != nullptr)
-            askForName (owner, "Tempo i lydfilen (BPM)", describeTempo (old), [change] (juce::String text)
+        if (safe != nullptr)
+            askForName (safe, "Tempo i lydfilen (BPM)", describeTempo (suggested), [setTempo, suggested] (juce::String text)
             {
-                const auto bpm = text.replaceCharacter (',', '.').getDoubleValue();
-                change ([bpm] (song::Song&, song::Audio& a) { a.bpm = juce::jlimit (song::minBpm, song::maxBpm, bpm > 0.0 ? bpm : a.bpm); })();
+                // What is shown is rounded. If nobody changed it, the exact tempo still counts.
+                if (const auto bpm = text == describeTempo (suggested) ? suggested : parseTempo (text); bpm > 0.0)
+                    setTempo (bpm)();
             });
     });
 
     juce::PopupMenu bars;
 
     for (int n : { 1, 2, 4, 8, 16, 32 })
-    {
-        const auto bpm = n * song::beatsPerBar * 60.0 / seconds;
-        bars.addItem (n == 1 ? "1 takt" : juce::String (n) + " takter", isPossible (bpm), follows && std::abs (length - n * song::beatsPerBar) < 1.0e-6,
-                      change ([bpm] (song::Song&, song::Audio& a) { a.bpm = bpm; }));
-    }
+        bars.addItem (n == 1 ? "1 takt" : juce::String (n) + " takter", isPossible (n * song::beatsPerBar * 60.0 / seconds), follows && std::abs (length - n * song::beatsPerBar) < 1.0e-6,
+                      change ([id, n] (song::Song& s2) { song::stretchClip (s2, id, n * song::beatsPerBar); }));
 
     menu.addSubMenu (theme::utf8 ("Strekk så klippet varer"), bars);
-    const auto now = song::getBpm (s, audio);
-    menu.addItem (theme::utf8 ("Dobbelt så langt"), isPossible (now * 2.0), false, change ([now] (song::Song&, song::Audio& a) { a.bpm = now * 2.0; }));
-    menu.addItem (theme::utf8 ("Halvparten så langt"), isPossible (now / 2.0), false, change ([now] (song::Song&, song::Audio& a) { a.bpm = now / 2.0; }));
+    menu.addItem (theme::utf8 ("Dobbelt så langt"), isPossible (now * 2.0), false, setTempo (now * 2.0));
+    menu.addItem (theme::utf8 ("Halvparten så langt"), isPossible (now / 2.0), false, setTempo (now / 2.0));
+}
+
+double parseTempo (const juce::String& text)
+{
+    const auto number = text.replaceCharacter (',', '.').fromFirstOccurrenceOf (text.retainCharacters ("0123456789").substring (0, 1), true, false);
+    const auto bpm = number.getDoubleValue();
+    return bpm >= song::minBpm && bpm <= song::maxBpm ? bpm : 0.0;
 }
 
 //==============================================================================

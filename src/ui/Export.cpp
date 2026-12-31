@@ -2,44 +2,88 @@
 #include "Export.h"
 #include "Theme.h"
 
+#include <set>
+
 namespace ui
 {
-Export::Export (Session& session, const Options& options, std::function<void (juce::Result)> f)
-    : onDone (std::move (f)), song (session.getSongForFile()), temporary (options.file)
+Export::Export (Session& from, const Options& o, std::function<void (juce::Result)> f)
+    : session (&from), options (o), pattern (from.isSongMode() ? -1 : from.getPattern()), onDone (std::move (f)), song (from.getSongForFile()), temporary (o.file)
 {
-    edit = te::Edit::createSingleTrackEdit (session.getEngine(), te::Edit::EditRole::forRendering);
-    auto factory = session.getPluginFactory();
-    factory.getStretched = [get = factory.getStretched] (const juce::File& file, double speed)
-    {
-        auto copy = get (file, speed);
-        StretchCache::waitFor (*copy);
-        return copy;
-    };
-    compiler = std::make_unique<SongCompiler> (*edit, [this, &session] (te::Edit& e, int c) { return session.createInstrument (e, song.channels[(size_t) c].sound); },
-                                               std::move (factory));
+    // Copies that are made now, so that they are ready together
+    std::set<std::pair<std::string, double>> known;
+    const auto playback = song::forPlayback (song, pattern);
+    const auto factory = from.getPluginFactory();
 
-    const auto playback = song::forPlayback (song, session.isSongMode() ? -1 : session.getPattern());
+    for (auto& clip : playback.playlist)
+        if (clip.kind == song::Placement::Kind::audio)
+        {
+            const auto& audio = playback.audio[(size_t) clip.item];
+            const auto speed = song::getSpeed (playback, audio);
+
+            if (const auto file = factory.getFile (audio.sound); audio.keepsPitch && std::abs (speed - 1.0) > 1.0e-9 && file.existsAsFile() && known.insert ({ audio.sound, speed }).second)
+                copies.emplace_back (audio.name, factory.getStretched (file, speed));
+        }
+
+    from.addListener (this);
+    timerCallback();
+
+    if (session != nullptr)
+        startTimer (50);
+}
+
+void Export::timerCallback()
+{
+    using State = stretcher::Copy::State;
+
+    if (std::any_of (copies.begin(), copies.end(), [] (auto& c) { return c.second->state == State::waiting; }))
+        return;
+
+    stopTimer();
+    session->removeListener (this);
+
+    // Better no file than one with the wrong pitch in it
+    if (const auto failed = std::find_if (copies.begin(), copies.end(), [] (auto& c) { return c.second->state == State::failed; }); failed != copies.end())
+        finishLater (juce::Result::fail (theme::utf8 ("Kan ikke strekke «") + juce::String::fromUTF8 (failed->first.c_str())
+                                          + theme::utf8 ("» til tempoet i låten. Er det nok plass på disken? Lyden kan ikke bli lengre enn en time.")));
+    else
+        begin();
+
+    session = nullptr;
+}
+
+/** The session is closed or gets another song before we have begun. */
+void Export::engineWillStop()
+{
+    stopTimer();
+    session->removeListener (this);
+    session = nullptr;
+    finishLater (juce::Result::fail (theme::utf8 ("Låten ble lukket før eksporten var i gang.")));
+}
+
+void Export::finishLater (juce::Result result)
+{
+    juce::MessageManager::callAsync ([this, alive = isAlive, result]
+    {
+        if (*alive)
+            finish (result);
+    });
+}
+
+void Export::begin()
+{
+    edit = te::Edit::createSingleTrackEdit (session->getEngine(), te::Edit::EditRole::forRendering);
+    compiler = std::make_unique<SongCompiler> (*edit, [this] (te::Edit& e, int c) { return session->createInstrument (e, song.channels[(size_t) c].sound); }, session->getPluginFactory());
+
+    const auto playback = song::forPlayback (song, pattern);
     compiler->sync (playback);
     const auto beats = std::ceil (song::getLength (playback) / song::beatsPerBar - 1.0e-6) * song::beatsPerBar;
 
-    const auto finishLater = [this, alive = isAlive] (juce::Result result)
-    {
-        juce::MessageManager::callAsync ([this, alive, result]
-        {
-            if (*alive)
-                finish (result);
-        });
-    };
-
     if (beats <= 0.0)
-    {
-        finishLater (juce::Result::fail (theme::utf8 ("Playlisten er tom. Legg inn et pattern først, eller bytt til Pattern-modus.")));
-        return;
-    }
+        return finishLater (juce::Result::fail (theme::utf8 ("Playlisten er tom. Legg inn et pattern først, eller bytt til Pattern-modus.")));
 
     te::Renderer::Parameters p (*edit);
     p.destFile = temporary.getFile();
-    p.audioFormat = session.getEngine().getAudioFileFormatManager().getWavFormat();
+    p.audioFormat = session->getEngine().getAudioFileFormatManager().getWavFormat();
     p.bitDepth = options.bitDepth;
     p.sampleRateForAudio = options.sampleRate;
     p.blockSizeForAudio = 512;
@@ -52,15 +96,24 @@ Export::Export (Session& session, const Options& options, std::function<void (ju
     p.ditheringEnabled = options.bitDepth == 16;
     p.checkNodesForAudio = false;
 
-    handle = te::EditRenderer::render (p, [finishLater] (auto result)
+    handle = te::EditRenderer::render (p, [this, alive = isAlive] (auto result)
     {
-        finishLater (result ? juce::Result::ok() : juce::Result::fail (juce::String (result.error())));
+        // From another thread
+        juce::MessageManager::callAsync ([this, alive, r = result ? juce::Result::ok() : juce::Result::fail (juce::String (result.error()))]
+        {
+            if (*alive)
+                finish (r);
+        });
     });
 }
 
 Export::~Export()
 {
     *isAlive = false;
+
+    if (session != nullptr)
+        session->removeListener (this);
+
     handle = nullptr;           // stops the thread
     compiler = nullptr;
     edit = nullptr;
@@ -77,5 +130,5 @@ void Export::finish (juce::Result result)
         onDone (result);
 }
 
-float Export::getProgress() const       { return handle != nullptr ? handle->getProgress() : 0.0f; }
+float Export::getProgress() const       { return handle != nullptr ? handle->getProgress() : session != nullptr ? -1.0f : 0.0f; }
 }

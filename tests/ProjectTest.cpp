@@ -294,6 +294,34 @@ namespace
                                                                           && slow.getMagnitude (0, 254000, 1900) > 0.2f && slow.getNumSamples() == 256000,
                slowly.getErrorMessage() + juce::String (rises) + " waves, " + juce::String (slow.getNumSamples()) + " samples");
 
+        // One that cannot be stretched: it would last for hours
+        {
+            juce::AudioBuffer<float> silence (1, 8000 * 60);
+            silence.clear();
+            const auto file = folder.getChildFile ("sounds/minute.wav");
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+            format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (8000.0).withNumChannels (1).withBitsPerSample (16))->writeFromAudioSampleBuffer (silence, 0, silence.getNumSamples());
+            const auto old = options.file.getSize();
+            session.openSong (tempoSong);
+            session.setSongMode (true);
+            ui::actions::addAudio (session, file.getFullPathName().toStdString(), "minute", 0.0, 0);
+            session.change ([] (song::Song& s) { s.audio[0].bpm = 999.0; s.bpm = 10.0; });
+            const auto failed = exportNow (session, options);
+            check ("An export says so when a sound cannot be stretched", failed.failed() && failed.getErrorMessage().contains ("minute") && options.file.getSize() == old
+                                                                          && session.getCopyState (session.getSong().playlist[0].id) == stretcher::Copy::State::failed, failed.getErrorMessage());
+
+            // Another song while it waits
+            std::optional<juce::Result> result;
+            session.openSong (tempoSong);
+            session.setSongMode (true);
+            ui::actions::addAudio (session, toneFile.getFullPathName().toStdString(), "tone", 0.0, 0);
+            session.change ([] (song::Song& s) { s.audio[0].bpm = 120.0; s.bpm = 71.0; });
+            ui::Export work (session, options, [&] (juce::Result r) { result = r; });
+            session.openSong (tempoSong);
+            check ("An export that has not begun ends when the song is closed", waitFor ([&] { return result.has_value(); }, 10000) && (result->failed() || options.file.getSize() != old));
+        }
+
         // Reload what was left by the previous export when the next one fails.
         session.openSong (song::createEmptySong());
         session.setSongMode (true);

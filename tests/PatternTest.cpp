@@ -265,6 +265,17 @@ namespace
             ->writeFromAudioSampleBuffer (sound, 0, sound.getNumSamples());
     }
 
+    /** 32 bits with anything in them */
+    void writeFloats (const juce::File& file, const juce::AudioBuffer<float>& sound, double rate)
+    {
+        juce::WavAudioFormat format;
+        file.deleteFile();
+        std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+        format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (sound.getNumChannels()).withBitsPerSample (32)
+                                            .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint))
+            ->writeFromAudioSampleBuffer (sound, 0, sound.getNumSamples());
+    }
+
     juce::AudioBuffer<float> readSound (const juce::File& file)
     {
         juce::AudioFormatManager formats;
@@ -441,6 +452,67 @@ namespace
             }
 
         check ("Very short sounds are no problem", strange.isEmpty(), strange);
+
+        // More samples a second than anybody can hear
+        juce::String high;
+
+        for (auto rate : { 8000.0, 192000.0, 352800.0, 384000.0, 705600.0 })
+        {
+            const auto loop = makeLoop (rate, 1.0, { 0.0, 0.25, 0.5 }, 0.05f);
+            writeSound (source.getFile(), loop, rate);
+            const auto result = stretcher::render (formats, source.getFile(), target.getFile(), 0.8);
+            const auto sound = readSound (target.getFile());
+
+            if (result.failed() || sound.getNumSamples() != (int) std::lround (rate / 0.8) || getLikeness (loop, (int) (rate / 4), sound, (int) (rate / 4 / 0.8), (int) (rate / 100)) < 0.95)
+                high << " " << rate;
+        }
+
+        check ("Any sample rate that is in use will do", high.isEmpty(), high);
+        writeSound (source.getFile(), makeLoop (48000.0, 5.0, { 0.0, 1.0, 2.0 }, 0.05f), 20.0e6);
+        const auto before = juce::Time::getMillisecondCounter();
+        check ("... and one that makes no sense is refused at once", stretcher::render (formats, source.getFile(), target.getFile(), 0.8).failed() && juce::Time::getMillisecondCounter() - before < 1000);
+
+        // Numbers that are not sound
+        auto damaged = makeLoop (48000.0, 2.0, { 0.0, 1.0 }, 0.1f);
+        damaged.setSample (0, 30000, std::numeric_limits<float>::quiet_NaN());
+        damaged.setSample (1, 40000, 1.0e30f);
+        damaged.setSample (0, 60000, -std::numeric_limits<float>::infinity());
+        writeFloats (source.getFile(), damaged, 48000.0);
+        const bool isDone = stretcher::render (formats, source.getFile(), target.getFile(), 0.8).wasOk();
+        const auto mended = readSound (target.getFile());
+        bool isSound = isDone && mended.getNumSamples() == 120000;
+
+        for (int c = 0; c < mended.getNumChannels(); ++c)
+            for (int i = 0; i < mended.getNumSamples(); ++i)
+                isSound = isSound && std::abs (mended.getSample (c, i)) < 2.0f;
+
+        check ("Numbers in a file that are not sound are left out", isSound && mended.getRMSLevel (0, 100000, 15000) > 0.05f);
+
+        // A packed file
+        const juce::TemporaryFile packed (".ogg");
+        {
+            const auto loop = makeLoop (48000.0, 2.0, hits, 0.0f);
+            std::unique_ptr<juce::OutputStream> stream (packed.getFile().createOutputStream());
+            juce::OggVorbisAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (48000.0).withNumChannels (2).withBitsPerSample (16).withQualityOptionIndex (8))
+                ->writeFromAudioSampleBuffer (loop, 0, loop.getNumSamples());
+            const auto result = stretcher::render (formats, packed.getFile(), target.getFile(), 0.8);
+            const auto sound = readSound (target.getFile()), heard = readSound (packed.getFile());
+            juce::String where;
+
+            // A few samples late or early is less than anybody can hear.
+            for (auto hit : hits)
+            {
+                double best = 0.0;
+
+                for (int offset = -10; offset <= 10; ++offset)
+                    best = std::max (best, getLikeness (heard, (int) (hit * 48000.0), sound, (int) std::lround (hit * 60000.0) + offset, 480));
+
+                if (best < 0.95)
+                    where << " " << hit << ": " << juce::String (best, 2);
+            }
+
+            check ("A packed file is stretched just as well", result.wasOk() && sound.getNumSamples() == 120000 && where.isEmpty(), where);
+        }
 
         target.getFile().deleteFile();
         int asked = 0;

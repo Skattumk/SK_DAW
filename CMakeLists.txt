@@ -177,6 +177,10 @@ if(SKDAW_SANITIZE)
         target_compile_options(${t} PRIVATE -fsanitize=address,undefined -fno-sanitize=vptr -g1)
         target_link_options(${t} PUBLIC -fsanitize=address,undefined)
     endforeach()
+
+    # From the engine's library, only our own files
+    set_source_files_properties(src/song/SongCompiler.cpp src/song/Stretcher.cpp src/song/WheelPlayer.cpp PROPERTIES COMPILE_OPTIONS "-fsanitize=address,undefined;-fno-sanitize=vptr;-g1")
+    target_link_options(daw_engine PUBLIC -fsanitize=address,undefined)
 endif()
 
 if(MSVC)

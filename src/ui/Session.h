@@ -21,6 +21,7 @@ namespace ui
             virtual ~Listener() = default;
             virtual void songChanged() {}
             virtual void selectionChanged() {}
+            virtual void copiesChanged() {}         ///< see getCopyState()
             virtual void engineWillStop() {}        ///< the last chance to let go of plugins
             virtual void playheadMoved() {}         ///< also called when the meters have new values
         };
@@ -187,6 +188,9 @@ namespace ui
 
         /** True while copies of sounds are made at another tempo. Until then, they are heard at another pitch. */
         bool isStretching() const                                       { return stretches.isBusy(); }
+
+        /** The same for one clip. Nothing if it does not need a copy. */
+        std::optional<stretcher::Copy::State> getCopyState (int clip) const     { return compiler->getCopyState (clip); }
 
         /** The tempo that a sound says it has: in the file, or else in its name. 0 if it does not, or if it is not a loop. */
         double findTempo (const std::string& sound, const juce::String& name);

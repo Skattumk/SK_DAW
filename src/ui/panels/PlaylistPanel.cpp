@@ -1203,9 +1203,13 @@ namespace
                 if (p.kind == song::Placement::Kind::audio)
                     if (const auto& audio = song.audio[(size_t) p.item]; std::abs (song::getSpeed (song, audio) - 1.0) > 5.0e-4 && title.getWidth() > 150.0f)
                     {
+                        // Until there is a copy, it has the wrong pitch, and that should not be a riddle.
+                        const auto state = session.getCopyState (p.id);
+                        using State = stretcher::Copy::State;
+                        const auto text = state == State::waiting ? theme::utf8 ("strekkes …") : state == State::failed ? "kan ikke strekkes"
+                                                                                               : actions::describeTempo (audio.bpm) + theme::utf8 (" → ") + actions::describeTempo (song.bpm);
                         g.setFont (theme::font (11.0f));
-                        g.drawText (actions::describeTempo (audio.bpm) + theme::utf8 (" → ") + actions::describeTempo (song.bpm), title.removeFromRight (74.0f).withTrimmedRight (6.0f),
-                                    juce::Justification::centredRight, false);
+                        g.drawText (text, title.removeFromRight (state == State::failed ? 100.0f : 74.0f).withTrimmedRight (6.0f), juce::Justification::centredRight, false);
                     }
 
                 g.setFont (theme::font (12.0f, true));
@@ -1397,6 +1401,8 @@ namespace
             clipboard = {};
             waveforms.clear();
         }
+
+        void copiesChanged() override       { lanes.repaint(); repaint(); }
 
         void songChanged() override
         {

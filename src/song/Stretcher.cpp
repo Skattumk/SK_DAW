@@ -31,6 +31,18 @@ using juce::int64;
 using Buffer = juce::AudioBuffer<float>;
 
 constexpr int chunk = 16384;
+constexpr double highestRate = 800000.0;       // twice what anybody uses
+
+/** Every sample in a file is somebody else's number. One that is not a number, or enormous, would spread to all that comes near it. */
+void read (juce::AudioFormatReader& reader, Buffer& b, int num, int64 from)
+{
+    reader.read (&b, 0, num, from, true, true);
+
+    for (int c = 0; c < b.getNumChannels(); ++c)
+        for (auto *x = b.getWritePointer (c), *end = x + num; x < end; ++x)
+            if (! (std::abs (*x) < 1000.0f))
+                *x = 0.0f;
+}
 
 int64 getLength (int64 frames, double speed)        { return std::max ((int64) 1, (int64) std::llround ((double) frames / speed)); }
 
@@ -50,7 +62,7 @@ std::vector<int64> findOnsets (juce::AudioFormatReader& reader, const std::funct
         if (shouldStop != nullptr && shouldStop())
             return {};
 
-        reader.read (&buffer, 0, buffer.getNumSamples(), start, true, true);
+        read (reader, buffer, buffer.getNumSamples(), start);
 
         for (int s = 0; s < buffer.getNumSamples() && start + s < reader.lengthInSamples; s += step)
         {
@@ -99,22 +111,30 @@ std::vector<int64> findOnsets (juce::AudioFormatReader& reader, const std::funct
 
             if (now > highest + rise && levels[(size_t) i][(size_t) k] > highest + 2.0f && now > loudest[k] + quietest && now > -70.0f)
             {
-                lastFound = i;
-                onsets.push_back ((int64) i * step);
+                // A packed file has a little noise right before each hit. It is the last steep step that counts.
+                auto at = i;
+
+                for (int next = i + 1; next <= i + 8 && next < (int) levels.size(); ++next)
+                    if (levels[(size_t) next][(size_t) k] > levels[(size_t) at][(size_t) k] + rise)
+                        at = next;
+
+                lastFound = at;
+                onsets.push_back ((int64) at * step);
                 break;
             }
         }
     }
 
-    // The exact place: the first sample in the step that is clearly above what was there.
+    // The exact place: the first sample that is clearly above what was there. It can be at the very end of the step before.
     for (auto& onset : onsets)
     {
         const auto start = std::max ((int64) 0, onset - step);
+        const auto numBefore = start < onset ? step * 2 / 3 : 0;
         Buffer around (numChannels, step * 4);
-        reader.read (&around, 0, around.getNumSamples(), start, true, true);
-        const auto old = start < onset ? around.getMagnitude (0, step) : 0.0f, peak = around.getMagnitude (0, around.getNumSamples());
+        read (reader, around, around.getNumSamples(), start);
+        const auto old = numBefore > 0 ? around.getMagnitude (0, numBefore) : 0.0f, peak = around.getMagnitude (0, around.getNumSamples());
 
-        for (int i = start < onset ? step : 0; i < step * 3; ++i)
+        for (int i = numBefore; i < numBefore + 3 * step; ++i)
             if (around.getMagnitude (i, 1) > old + 0.1f * (peak - old))
             {
                 onset = start + i;
@@ -237,11 +257,14 @@ private:
         const auto longest = std::min (toFrames (0.05), numIn / 2), shortest = std::min (toFrames (0.01), longest), compared = std::min (toFrames (0.015), numIn - longest);
         const auto total = (int) (longest + compared);
         Buffer last (numChannels, total);
-        reader.read (&last, 0, total, start + numIn - total, true, true);
+        stretcher::read (reader, last, total, start + numIn - total);
         double best = -2.0;
         int64 length = longest;
 
-        for (auto lag = shortest; lag <= longest; ++lag)
+        // As fine at 48 kHz as at any higher rate
+        const auto everyLag = std::max ((int64) 1, toFrames (1.0 / 48000.0)), everyFrame = std::max ((int64) 1, toFrames (1.0 / 16000.0));
+
+        for (auto lag = shortest; lag <= longest; lag += everyLag)
         {
             double ab = 0.0, aa = 1.0e-9, bb = 1.0e-9;
 
@@ -249,7 +272,7 @@ private:
             {
                 const auto* x = last.getReadPointer (c, total - (int) compared);
 
-                for (int i = 0; i < (int) compared; i += 3)
+                for (int i = 0; i < (int) compared; i += (int) everyFrame)
                 {
                     const double a = x[i], b = x[i - lag];
                     ab += a * b;
@@ -278,7 +301,7 @@ private:
         const auto numThere = (int) std::clamp (numIn - from, (int64) 0, (int64) num);
 
         if (numThere > 0)
-            reader.read (&b, 0, numThere, start + from, true, true);
+            stretcher::read (reader, b, numThere, start + from);
 
         if (const auto length = continuation.getNumSamples(); length > 0)
             for (int c = 0; c < numChannels; ++c)
@@ -299,13 +322,54 @@ private:
 };
 }
 
+static std::unique_ptr<juce::AudioFormatWriter> createWriter (const juce::File& file, const juce::AudioFormatReader& like)
+{
+    std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+
+    if (stream == nullptr)
+        return nullptr;
+
+    juce::WavAudioFormat wav;
+    return wav.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (like.sampleRate).withNumChannels ((int) like.numChannels)
+                                            .withBitsPerSample (32).withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+}
+
 juce::Result render (juce::AudioFormatManager& formats, const juce::File& source, const juce::File& target, double speed, const std::function<bool()>& shouldStop)
 {
     const auto stopped = [&] { return shouldStop != nullptr && shouldStop(); };
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (source));
 
-    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0.0 || reader->numChannels == 0)
+    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels == 0 || ! (reader->sampleRate >= 1000.0 && reader->sampleRate <= highestRate))
         return juce::Result::fail ("cannot read the sound");
+
+    // The ones that are not packed can be read from any place. Others can miss by a little after a jump, and a sound is
+    // read in many small bits, so they are unpacked first.
+    std::unique_ptr<juce::TemporaryFile> unpacked;
+
+    if (! source.hasFileExtension ("wav;aif;aiff;flac"))
+    {
+        unpacked = std::make_unique<juce::TemporaryFile> (target);
+        auto writer = createWriter (unpacked->getFile(), *reader);
+        Buffer buffer ((int) reader->numChannels, chunk);
+
+        for (int64 at = 0; at < reader->lengthInSamples; at += chunk)
+        {
+            if (stopped())
+                return juce::Result::fail ("stopped");
+
+            const auto num = (int) std::min ((int64) chunk, reader->lengthInSamples - at);
+            read (*reader, buffer, num, at);
+
+            if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (buffer, 0, num))
+                return juce::Result::fail ("cannot write");
+        }
+
+        writer = nullptr;
+        reader.reset (formats.createReaderFor (unpacked->getFile()));
+
+        if (reader == nullptr || reader->lengthInSamples <= 0)
+            return juce::Result::fail ("cannot write");
+    }
 
     if (! (speed > 0.0) || (double) reader->lengthInSamples / speed > maxSeconds * reader->sampleRate)
         return juce::Result::fail ("too long");
@@ -332,21 +396,14 @@ juce::Result render (juce::AudioFormatManager& formats, const juce::File& source
         return juce::Result::fail ("stopped");
 
     juce::TemporaryFile temporary (target);
-    auto stream = std::unique_ptr<juce::OutputStream> (temporary.getFile().createOutputStream());
-
-    if (stream == nullptr)
-        return juce::Result::fail ("cannot write");
-
-    juce::WavAudioFormat wav;
-    auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (reader->sampleRate).withNumChannels ((int) reader->numChannels)
-                                                   .withBitsPerSample (32).withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+    auto writer = createWriter (temporary.getFile(), *reader);
 
     if (writer == nullptr)
         return juce::Result::fail ("cannot write");
 
     const auto numChannels = (int) reader->numChannels;
     Output output (*writer, numChannels, fade);
-    Buffer buffer (numChannels, chunk);
+    Buffer buffer (numChannels, std::max (chunk, toFrames (0.06)));
     bool isOk = true;
 
     for (size_t i = 0; i < parts.size() && isOk; ++i)
@@ -362,7 +419,7 @@ juce::Result render (juce::AudioFormatManager& formats, const juce::File& source
 
         if (numCopied > 0)
         {
-            reader->read (&buffer, 0, lead + numCopied, part.in - lead, true, true);
+            read (*reader, buffer, lead + numCopied, part.in - lead);
             Buffer after (numChannels, over);
             piece.take (after, 0, over);
 

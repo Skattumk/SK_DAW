@@ -10,7 +10,9 @@ using Copy = stretcher::Copy;
 constexpr juce::int64 maxBytes = 1024 * 1024 * 1024;
 
 StretchCache::StretchCache (const juce::File& parent)
-    : juce::Thread ("Stretching"), folder (parent.getChildFile ("strekk-" + juce::Uuid().toDashedString()))
+    : folder (parent.getChildFile ("strekk-" + juce::Uuid().toDashedString())),
+      pool (juce::ThreadPoolOptions().withThreadName ("Stretching").withNumberOfThreads (juce::jlimit (1, 8, juce::SystemStats::getNumCpus() / 2))
+                .withDesiredThreadPriority (juce::Thread::Priority::low))
 {
     formats.registerBasicFormats();
 
@@ -22,10 +24,10 @@ StretchCache::StretchCache (const juce::File& parent)
 
 StretchCache::~StretchCache()
 {
+    isClosing = true;
+    pool.removeAllJobs (true, 10000);
     cancelPendingUpdate();
-    signalThreadShouldExit();
-    notify();
-    stopThread (10000);
+    recent.clear();
     folder.deleteRecursively();
 }
 
@@ -47,61 +49,29 @@ std::shared_ptr<const Copy> StretchCache::get (const juce::File& source, double 
     copy->file = folder.getChildFile (juce::String (++lastNumber) + ".wav");
     copies[key] = copy;
     std::erase_if (copies, [] (auto& entry) { return entry.second.expired(); });
-    jobs.push_back ({ key, source, speed, copy });
-    startThread (juce::Thread::Priority::low);
-    notify();
+    pool.addJob ([this, source, speed, weak = std::weak_ptr (copy)] { make (source, speed, weak); });
     return copy;
 }
 
-bool StretchCache::isBusy()
+void StretchCache::make (const juce::File& source, double speed, const std::weak_ptr<Copy>& weak)
 {
-    const std::lock_guard lock (mutex);
-    return isWorking || ! jobs.empty() || isUpdatePending();
-}
+    juce::File target;
 
-void StretchCache::waitFor (const Copy& copy)
-{
-    while (copy.state == Copy::State::waiting)
-        juce::Thread::sleep (5);
-}
+    if (const auto copy = weak.lock())
+        target = copy->file;
+    else
+        return;
 
-void StretchCache::run()
-{
-    while (! threadShouldExit())
+    folder.createDirectory();
+    const auto result = stretcher::render (formats, source, target, speed, [&] { return isClosing || weak.expired(); });
+
+    if (const auto copy = weak.lock(); copy != nullptr && ! isClosing)
     {
-        Job job;
+        copy->state = result.wasOk() ? Copy::State::ready : Copy::State::failed;
+        const std::lock_guard lock (mutex);
 
+        if (result.wasOk())
         {
-            const std::lock_guard lock (mutex);
-            isWorking = ! jobs.empty();
-
-            if (isWorking)
-            {
-                job = jobs.front();
-                jobs.pop_front();
-            }
-        }
-
-        if (job.key.isEmpty())
-        {
-            wait (-1);
-            continue;
-        }
-
-        juce::File target;
-
-        if (const auto copy = job.copy.lock())
-            target = copy->file;
-        else
-            continue;
-
-        folder.createDirectory();
-        const auto result = stretcher::render (formats, job.source, target, job.speed, [&] { return threadShouldExit() || job.copy.expired(); });
-
-        if (const auto copy = job.copy.lock())
-        {
-            copy->state = result.wasOk() ? Copy::State::ready : Copy::State::failed;
-            const std::lock_guard lock (mutex);
             recent.emplace_back (copy, target.getSize());
             juce::int64 total = 0;
 
@@ -111,17 +81,18 @@ void StretchCache::run()
             // The last one is always there, however large it is.
             for (; recent.size() > 16 || (recent.size() > 1 && total > maxBytes); recent.pop_front())
                 total -= recent.front().second;
-
-            triggerAsyncUpdate();
         }
 
-        removeUnused();
+        triggerAsyncUpdate();
     }
+
+    removeUnused();
 }
 
 /** Windows does not delete a file that the engine still has open, so it is tried again later. */
 void StretchCache::removeUnused()
 {
+    const auto files = folder.findChildFiles (juce::File::findFiles, false);
     std::set<juce::String> used;
 
     {
@@ -129,18 +100,18 @@ void StretchCache::removeUnused()
 
         for (auto& [key, weak] : copies)
             if (const auto copy = weak.lock())
-                used.insert (copy->file.getFileName());
+                used.insert (copy->file.getFileNameWithoutExtension());
     }
 
-    // Only this thread writes here, and new copies get higher numbers.
-    for (auto& file : folder.findChildFiles (juce::File::findFiles, false, "*.wav"))
-        if (used.count (file.getFileName()) == 0)
+    // "12.wav", and "12_temp1a2b3c4d.wav" while it is written
+    for (auto& file : files)
+        if (used.count (file.getFileName().initialSectionContainingOnly ("0123456789")) == 0)
             file.deleteFile();
 }
 
 void StretchCache::handleAsyncUpdate()
 {
-    if (onReady != nullptr)
-        onReady();
+    if (onDone != nullptr)
+        onDone();
 }
 }

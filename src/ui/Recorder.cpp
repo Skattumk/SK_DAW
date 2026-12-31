@@ -772,9 +772,8 @@ void Recorder::finishFile()
 /** What came before the start, like the count-in, stays in the file and can be pulled out. */
 void Recorder::insert (const Sound& sound)
 {
-    struct Part { double beat, offset, length; };
+    struct Part { double beat, offset, length, bpm; };
     std::vector<Part> parts;
-    const auto bpm = session.getSong().bpm;
 
     // Usually one. More if playback jumped, because then the file is not from one place in the song.
     for (size_t i = 0; i < sound.pieces.size(); ++i)
@@ -786,10 +785,10 @@ void Recorder::insert (const Sound& sound)
 
         // Not on top of each other, which could be when the tempo went up.
         if (! parts.empty() && beat > parts.back().beat)
-            parts.back().length = juce::jmin (parts.back().length, (beat - parts.back().beat) * 60.0 / bpm);
+            parts.back().length = juce::jmin (parts.back().length, (beat - parts.back().beat) * 60.0 / parts.back().bpm);
 
         if (end - piece.fileStart - cut > 0.05)
-            parts.push_back ({ beat, piece.fileStart + cut, end - piece.fileStart - cut });
+            parts.push_back ({ beat, piece.fileStart + cut, end - piece.fileStart - cut, piece.bpm });
     }
 
     if (parts.empty())
@@ -804,10 +803,11 @@ void Recorder::insert (const Sound& sound)
     song::Ids clips;
     const auto isWritten = seconds > 0.0 && session.record ([&] (song::Song& s)
     {
-        const auto item = actions::addAudio (s, path, sound.file.getFileNameWithoutExtension(), seconds, getInsertName(), bpm);
+        // The same file can be there more than once, because each part has the tempo that it was recorded at.
+        std::map<double, int> items;
 
         // There was room on the track when it began.
-        const auto from = parts.front().beat, to = parts.back().beat + parts.back().length * bpm / 60.0;
+        const auto from = parts.front().beat, to = parts.back().beat + parts.back().length * parts.back().bpm / 60.0;
         const bool isFree = sound.track < (int) s.tracks.size() && std::none_of (s.playlist.begin(), s.playlist.end(), [&] (auto& p)
         {
             return p.track == sound.track && p.startBeat < to && p.startBeat + song::getLength (s, p) > from + 0.01;
@@ -816,9 +816,12 @@ void Recorder::insert (const Sound& sound)
 
         for (auto& part : parts)
         {
+            if (items.count (part.bpm) == 0)
+                items[part.bpm] = actions::addAudio (s, path, sound.file.getFileNameWithoutExtension(), seconds, getInsertName(), part.bpm);
+
             song::Placement p;
             p.id = song::getFreeId (s.playlist);
-            p.item = item;
+            p.item = items[part.bpm];
             p.kind = song::Placement::Kind::audio;
             p.startBeat = part.beat;
             p.track = track;

@@ -520,9 +520,13 @@ namespace
         };
         const auto answer = [] (int number)
         {
-            if (auto* question = juce::ModalComponentManager::getInstance()->getModalComponent (0))
-                question->exitModalState (number);
+            // On a machine that is busy, the question can take a while to come up, and so can what the answer does.
+            auto& modal = *juce::ModalComponentManager::getInstance();
 
+            if (waitFor ([&] { return modal.getNumModalComponents() > 0; }, 5000))
+                modal.getModalComponent (0)->exitModalState (number);
+
+            waitFor ([&] { return modal.getNumModalComponents() == 0; }, 5000);
             pump (100);
         };
 
@@ -792,6 +796,9 @@ namespace
         check ("... and then it lasts as many beats", std::abs (song::getLength (song) - natural) < 1.0e-9);
         check ("It can be stretched to a number of bars", choose ("8 takter") && std::abs (song::getLength (song) - 32.0) < 1.0e-9 && choose (theme::utf8 ("Halvparten så langt")) && std::abs (song::getLength (song) - 16.0) < 1.0e-9);
         check ("... and go along like a record", choose (theme::utf8 ("Behold tonehøyden")) && ! song.audio[0].keepsPitch);
+        const auto parse = [] (const char* text) { return ui::actions::parseTempo (theme::utf8 (text)); };
+        check ("A tempo can be written in many ways", parse ("128") == 128.0 && parse ("ca 128") == 128.0 && parse ("92,5 bpm") == 92.5 && parse (" 174.25") == 174.25
+                                                        && parse ("") == 0.0 && parse ("fort") == 0.0 && parse ("5") == 0.0 && parse ("99999") == 0.0);
         check ("Then it can be as it was again", choose (theme::utf8 ("Følg tempoet i låten")) && song.audio[0].bpm == 0.0);
 
         // Small movements, and clips that are off the grid

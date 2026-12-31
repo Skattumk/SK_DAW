@@ -21,6 +21,9 @@ namespace ui::actions
 
     /** "128", or "92,5" */
     juce::String describeTempo (double bpm);
+
+    /** What somebody wrote, like "ca. 128 bpm". 0 if there is no possible tempo in it. */
+    double parseTempo (const juce::String&);
     void renameAudio (Session&, int audio, juce::Component* owner);
     void renameAutomation (Session&, int automation, juce::Component* owner);
 

@@ -146,8 +146,11 @@ namespace song
         except those that already are. */
     void trimClips (Song&, const Ids&, double startBeats, double endBeats, double shortest = shortestClip);
 
-    /** Makes a clip with audio last this many beats, by saying that this is what is in the file. So it is heard in all the clips
-        with the same audio, and it follows the tempo from then on. False if the tempo of the file would be impossible. */
+    /** Says what the tempo in a sound is, or 0 if it is not to follow the song. So all the clips of it become longer or shorter.
+        Those that go on where another ends still do. False if the tempo is impossible. */
+    bool setAudioTempo (Song&, int audio, double bpm);
+
+    /** Makes a clip with audio last this many beats, in the same way. */
     bool stretchClip (Song&, int id, double beats);
 
     /** For a file. While the song is open it stays, because what was cut out may be put in again. */
