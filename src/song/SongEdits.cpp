@@ -657,29 +657,35 @@ bool setAudioTempo (Song& s, int audio, double bpm)
 
     std::sort (clips.begin(), clips.end(), [] (auto& a, auto& b) { return std::tie (a.placement->track, a.placement->startBeat) < std::tie (b.placement->track, b.placement->startBeat); });
 
-    // And which one each of them goes on from, both in the song and in the file. Two that only happen to lie next to each other
-    // have nothing to do with each other.
+    // And which one each of them follows. Copies of a loop can lie on top of each other, so first the pieces of a cut find the one
+    // that they go on from in the file. Then the others can follow one that no piece goes on from.
     constexpr double close = 1.0e-4;
     std::vector<int> byEnd (clips.size()), before (clips.size(), -1);
+    std::vector<bool> goesOn (clips.size());
     std::iota (byEnd.begin(), byEnd.end(), 0);
     const auto getEnd = [&] (int c) { return std::pair (clips[(size_t) c].placement->track, clips[(size_t) c].end); };
     std::sort (byEnd.begin(), byEnd.end(), [&] (int a, int b) { return getEnd (a) < getEnd (b); });
 
-    for (size_t i = 0; i < clips.size(); ++i)
+    const auto findBefore = [&] (size_t i, auto&& isRight)
     {
         const auto& p = *clips[i].placement;
         int numTried = 0;
 
         for (auto it = std::lower_bound (byEnd.begin(), byEnd.end(), std::pair (p.track, p.startBeat - close), [&] (int c, auto& wanted) { return getEnd (c) < wanted; });
              it != byEnd.end() && getEnd (*it) < std::pair (p.track, p.startBeat + close) && ++numTried < 1000; ++it)
-        {
-            if (*it < (int) i && std::abs (clips[(size_t) *it].endInFile - p.offset) < close)
-            {
-                before[i] = *it;
-                break;
-            }
-        }
-    }
+            if (*it < (int) i && isRight ((size_t) *it))
+                return *it;
+
+        return -1;
+    };
+
+    for (size_t i = 0; i < clips.size(); ++i)
+        if ((before[i] = findBefore (i, [&] (size_t c) { return std::abs (clips[c].endInFile - clips[i].placement->offset) < close; })) >= 0)
+            goesOn[(size_t) before[i]] = true;
+
+    for (size_t i = 0; i < clips.size(); ++i)
+        if (before[i] < 0)
+            before[i] = findBefore (i, [&] (size_t c) { return ! goesOn[c]; });
 
     s.audio[(size_t) audio].bpm = bpm;
 

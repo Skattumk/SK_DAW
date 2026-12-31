@@ -419,32 +419,38 @@ namespace
                                                                                             && t.playlist[3].startBeat == 40.0 && t.playlist[4].startBeat == 6.0 && isValid (t));
             check ("... and when it goes back", setAudioTempo (t, 0, 100.0) && near (t.playlist[2].startBeat, 6.0) && near (t.playlist[1].startBeat, 8.0));
 
-            // Two loops in four pieces each. When they are twice as long they lie on top of each other, but nothing is mixed up.
+            // Two loops in four pieces each, in any order. When they are twice as long they can lie on top of each other, but
+            // nothing is mixed up.
             for (auto second : { 13.0, 12.0, 8.0 })
-            {
-                t.playlist.clear();
-
-                for (int i = 0; i < 8; ++i)
-                    t.playlist.push_back ({ i + 1, 0, (i < 4 ? 0.0 : second) + (i % 4) * 2.0, 0, false, audio, (i % 4) * 1.2, i % 4 == 3 ? 0.0 : 1.2 });
-
-                const auto isAt = [&] (double beats)
+                for (auto& order : std::vector<std::vector<int>> { { 0, 1, 2, 3 }, { 0, 2, 1, 3 }, { 3, 1, 0, 2 } })
                 {
-                    bool result = true;
+                    t.playlist.clear();
 
                     for (int i = 0; i < 8; ++i)
-                        result = result && near (t.playlist[(size_t) i].startBeat, (i < 4 ? 0.0 : second) + (i % 4) * beats);
+                    {
+                        const auto piece = order[(size_t) i % 4];
+                        t.playlist.push_back ({ i + 1, 0, (i < 4 ? 0.0 : second) + (i % 4) * 2.0, 0, false, audio, piece * 1.2, piece == 3 ? 0.0 : 1.2 });
+                    }
 
-                    return result;
-                };
-                t.audio[0].bpm = 100.0;
-                const bool isRight = setAudioTempo (t, 0, 200.0) && isAt (4.0) && setAudioTempo (t, 0, 100.0) && isAt (2.0) && setAudioTempo (t, 0, 50.0) && isAt (1.0) && setAudioTempo (t, 0, 100.0) && isAt (2.0);
-                check ("... also with another loop from beat " + std::to_string ((int) second), isRight);
-            }
+                    // The second one follows if it is right after the first.
+                    const auto isAt = [&] (double beats)
+                    {
+                        bool result = true;
 
-            // Whole loops begin where they did.
-            t.playlist = { { 1, 0, 0.0, 0, false, audio }, { 2, 0, 8.0, 0, false, audio }, { 3, 0, 16.0, 0, false, audio } };
-            check ("... and whole ones begin where they did", setAudioTempo (t, 0, 200.0) && t.playlist[1].startBeat == 8.0 && t.playlist[2].startBeat == 16.0
-                                                               && setAudioTempo (t, 0, 50.0) && t.playlist[1].startBeat == 8.0 && t.playlist[2].startBeat == 16.0);
+                        for (int i = 0; i < 8; ++i)
+                            result = result && near (t.playlist[(size_t) i].startBeat, (i < 4 ? 0.0 : second == 8.0 ? 4.0 * beats : second) + (i % 4) * beats);
+
+                        return result;
+                    };
+                    t.audio[0].bpm = 100.0;
+                    const bool isRight = setAudioTempo (t, 0, 200.0) && isAt (4.0) && setAudioTempo (t, 0, 100.0) && isAt (2.0) && setAudioTempo (t, 0, 50.0) && isAt (1.0) && setAudioTempo (t, 0, 100.0) && isAt (2.0);
+                    check ("... also with another loop from beat " + std::to_string ((int) second) + ", in the order " + std::to_string (order[0]) + std::to_string (order[1]) + std::to_string (order[2]) + std::to_string (order[3]), isRight);
+                }
+
+            // Copies in a row
+            t.playlist = { { 1, 0, 0.0, 0, false, audio }, { 2, 0, 8.0, 0, false, audio }, { 3, 0, 16.0, 0, false, audio }, { 4, 0, 60.0, 0, false, audio } };
+            const auto isAt = [&] (double beats) { return near (t.playlist[1].startBeat, beats) && near (t.playlist[2].startBeat, 2.0 * beats) && t.playlist[3].startBeat == 60.0; };
+            check ("... and copies in a row", setAudioTempo (t, 0, 200.0) && isAt (16.0) && setAudioTempo (t, 0, 50.0) && isAt (4.0) && setAudioTempo (t, 0, 100.0) && isAt (8.0));
 
             auto slow = t, fast = t, none = t;
             slow.audio[0].bpm = 9.0;

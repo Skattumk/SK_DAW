@@ -67,6 +67,7 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 - A VST3 runs in our process, so a crash in one closes the app. The recovery copy is at most a minute old.
 - A VST3 that rounds an automated value, for a knob with steps, can make the engine take it for the user's own. `patches/tracktion-keep-user-value.patch` only knows a value that comes back unchanged.
 - Slicing a clip with a wheel under a newer one, more than `WheelPlayer::hold` after the last move in the newer one, makes the lower one count again from there.
+- `song::setAudioTempo()` keeps clips together that lie right after each other. If a longer clip happens to reach the next one, the gap between them is forgotten, and the next one follows when the tempo is changed back. Undo keeps the gap.
 - Very dense automation points split the audio into very small blocks. The CPU cost is not measured.
 
 ## Audio thread
