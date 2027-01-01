@@ -306,7 +306,7 @@ namespace
 
             const auto width = juce::jmin (parent.getWidth(), juce::jlimit (170, 360, theme::textWidth (theme::font (14.0f), old) + 60));
             // At what gets the name, if the mouse is somewhere else
-            const auto at = owner.isMouseOver (true) ? parent.getMouseXYRelative() : parent.getLocalPoint (&owner, juce::Point<int> (juce::jmin (30, owner.getWidth() / 2), 44));
+            const auto at = owner.getLocalBounds().contains (owner.getMouseXYRelative()) ? parent.getMouseXYRelative() : parent.getLocalPoint (&owner, juce::Point<int> (juce::jmin (30, owner.getWidth() / 2), 44));
             setBounds (juce::Rectangle<int> (at.x - 24, at.y - 40, width, 62).constrainedWithin (parent.getLocalBounds()));
             parent.addAndMakeVisible (this);
             parent.addComponentListener (this);
@@ -429,7 +429,7 @@ int addAudio (song::Song& s, const std::string& sound, const juce::String& name,
     const auto insert = toName (insertName);
     int i = 0;
 
-    while (i < (int) s.inserts.size() && song::getInsertName (s, i) != insert)
+    while (i < (int) s.inserts.size() && s.inserts[(size_t) i].name != insert)
         ++i;
 
     if (i == (int) s.inserts.size())

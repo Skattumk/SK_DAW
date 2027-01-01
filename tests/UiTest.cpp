@@ -299,7 +299,6 @@ namespace
         check ("... and the drags among them reached the windows", rig.numDragMoves > 1000, juce::String (rig.numDragMoves) + " movements");
     }
 
-    /** The whole window, with the panels, the menus and all shortcuts that open no file dialog. */
     /** Those who had the old default get the new one, and nobody loses a layout of their own. */
     void testOldLayout (te::Engine& engine)
     {
@@ -318,6 +317,7 @@ namespace
         check ("A layout of their own stays", ! open (old.replace ("0.55", "0.6").replace ("0.45", "0.4")));
     }
 
+    /** The whole window, with the panels, the menus and all shortcuts that open no file dialog. */
     void testMainWindow (te::Engine& engine)
     {
         std::cout << "\nMain window" << std::endl;
