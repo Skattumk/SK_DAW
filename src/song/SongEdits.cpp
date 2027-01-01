@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "SongEdits.h"
+#include "SongFile.h"
 
 #include <cctype>
 #include <cmath>
@@ -585,7 +586,7 @@ int makeFreeTrack (Song& s)
     const auto track = getFreeTrack (s);
 
     if (track == (int) s.tracks.size())
-        s.tracks.push_back ({ "Spor " + std::to_string (track + 1) });
+        s.tracks.push_back ({});
 
     return track;
 }
@@ -598,7 +599,7 @@ static void renumberTracks (Song& s, const std::function<int (int)>& newIndex)
 
 void insertTrack (Song& s, int before)
 {
-    s.tracks.insert (s.tracks.begin() + before, { "Spor " + std::to_string (s.tracks.size() + 1) });
+    s.tracks.insert (s.tracks.begin() + before, Track());
     renumberTracks (s, [=] (int t) { return t >= before ? t + 1 : t; });
 }
 
@@ -980,6 +981,34 @@ Plugin* findPlugin (Song& s, int id)
 
 const Plugin* findPlugin (const Song& s, int id)        { return findPlugin (const_cast<Song&> (s), id); }
 
+int takeInsert (Song& s, const std::string& name)
+{
+    const auto isUsed = [&s] (int i)
+    {
+        const auto isHere = [i] (auto& x) { return x.insert == i; };
+        return std::any_of (s.channels.begin(), s.channels.end(), isHere) || std::any_of (s.audio.begin(), s.audio.end(), isHere)
+                || std::any_of (s.automation.begin(), s.automation.end(), [i] (auto& a) { return a.target.index == i && (a.target.kind == Target::Kind::insertVolume || a.target.kind == Target::Kind::insertPan); });
+    };
+    const auto count = (int) s.inserts.size();
+
+    for (int i = 0; i < count; ++i)
+        if (s.inserts[(size_t) i].name == name && ! isUsed (i))
+            return i;
+
+    for (int i = 0; i < count; ++i)
+        if (s.inserts[(size_t) i] == Insert() && ! isUsed (i))
+        {
+            s.inserts[(size_t) i].name = name;
+            return i;
+        }
+
+    if (s.inserts.size() >= maxInserts)
+        return 0;
+
+    s.inserts.push_back ({ name });
+    return count;
+}
+
 //==============================================================================
 Song createEmptySong()
 {
@@ -987,14 +1016,11 @@ Song createEmptySong()
     s.bpm = 130.0;
     s.masterDb = -3.0;
 
-    for (auto* name : { "Trommer", "Bass", "Keys", "Lead" })
-        s.inserts.push_back ({ name });
-
-    s.channels = { { "Kick", 0, "kick" }, { "Clap", 0, "clap" }, { "Hat", 0, "hat" }, { "Snare", 0, "snare" } };
+    s.inserts.resize (16);
+    s.channels = { { "Kick", 0, "kick" }, { "Clap", 1, "clap" }, { "Hat", 2, "hat" }, { "Snare", 3, "snare" } };
     s.patterns = { { "Pattern 1", beatsPerBar, {}, 0 } };
 
-    for (int i = 1; i <= 20; ++i)
-        s.tracks.push_back ({ "Spor " + std::to_string (i) });
+    s.tracks.resize (20);
 
     return s;
 }

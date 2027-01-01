@@ -221,10 +221,10 @@ void Editor::showList()
 void Editor::sizeMenu()
 {
     juce::PopupMenu m;
-    m.addSectionHeader (utf8 ("Størrelse på vinduet"));
+    m.addSectionHeader (utf8 ("Window size"));
     const int now = juce::roundToInt (100.0f * float (getWidth()) / layout::width);
     for (int percent : { 75, 100, 125, 150, 175, 200 })
-        m.addItem (percent, juce::String (percent) + " %", percent == now || percent == fitting (percent, screen()), percent == now);
+        m.addItem (percent, juce::String (percent) + "%", percent == now || percent == fitting (percent, screen()), percent == now);
     m.showMenuAsync (juce::PopupMenu::Options().withParentComponent (&root), [safe = juce::Component::SafePointer<Editor> (this)] (int percent)
     {
         if (safe != nullptr && percent > 0)

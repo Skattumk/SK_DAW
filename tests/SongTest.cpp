@@ -38,8 +38,8 @@ namespace
         s.patterns[0].notesByChannel[3] = { { 3.75, 0.25, 0, 127 } };
         s.patterns.push_back ({ "Tomt", 32.0, {}, 7 });
         s.patterns[0].wheels = { { { 0, Wheel::bend }, { { 0.0, -1.0 }, { 1.0 / 3.0, 1.0 / 3.0 }, { 2.0, 0.0 } } }, { { 3, Wheel::modulation }, { { 0.1, 1.0 } } } };
-        s.tracks[4] = { "Spor", true, true };
-        s.audio = { { "Vokal \"1\"", "Opptak/vokal æ.wav", 12.0 + 1.0 / 3.0, 1, -3.3, 0.7, 4 }, { "Loop", "C:\\Lyder\\loop.wav", 2.0, 0, 0.0, 0.0, 5, 92.0 + 1.0 / 3.0, false } };
+        s.tracks[4] = { "Track", true, true };
+        s.audio = { { "Vokal \"1\"", "Recordings/vokal æ.wav", 12.0 + 1.0 / 3.0, 1, -3.3, 0.7, 4 }, { "Loop", "C:\\Lyder\\loop.wav", 2.0, 0, 0.0, 0.0, 5, 92.0 + 1.0 / 3.0, false } };
         s.playlist = { { 1, 0, 0.0, 0 }, { 2, 1, 4.0 / 3.0, 19, true }, { 3, 1, 8.0, 2, false, audio, 0.1, 1.0 / 3.0 }, { 4, 0, 9.0, 3, true, audio }, { 5, 1, 12.0, 0, false, pattern, 1.5, 7.0 } };
 
         // Every kind of target. The plugins have the numbers that they get when a file is opened.

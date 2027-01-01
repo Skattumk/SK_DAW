@@ -23,7 +23,7 @@ void write (std::vector<Ink>& v, const Tapes& tapes, const Notes& notes, const K
 /** The three buttons at the top. */
 void writeTabs (std::vector<Ink>& v, float shift)
 {
-    static constexpr const char* names[] { "KLOSSER", "FORM", "LEDNINGER" };
+    static constexpr const char* names[] { "BLOCKS", "SHAPE", "WIRES" };
     for (size_t i = 0; i < 3; ++i)
         v.push_back ({ names[i], 0.5f * (tabs[i].x0 + tabs[i].x1), 0.5f * (tabs[i].y0 + tabs[i].y1) - 3 + shift, 21 });
 }
@@ -31,7 +31,7 @@ void writeTabs (std::vector<Ink>& v, float shift)
 void writeBlocks (std::vector<Ink>& v, float shift)
 {
     for (int i = 0; i < numOps; ++i)
-        v.push_back ({ "KLOSS " + juce::String (i + 1), 0.5f * (blocks[size_t (i)].x0 + blocks[size_t (i)].x1), 0.5f * (blocks[size_t (i)].y0 + blocks[size_t (i)].y1) - 5 + shift, 25, 0, i == 1 || i == 3 ? ink : paint });
+        v.push_back ({ "BLOCK " + juce::String (i + 1), 0.5f * (blocks[size_t (i)].x0 + blocks[size_t (i)].x1), 0.5f * (blocks[size_t (i)].y0 + blocks[size_t (i)].y1) - 5 + shift, 25, 0, i == 1 || i == 3 ? ink : paint });
 }
 
 void writeModes (std::vector<Ink>& v, float shift)
@@ -43,7 +43,7 @@ void writeModes (std::vector<Ink>& v, float shift)
 std::vector<Ink> trayInk (int index)
 {
     std::vector<Ink> v;
-    v.push_back ({ "UNDER LOKKET", 134, 50.5f, 28, -1.2f });
+    v.push_back ({ "UNDER THE LID", 134, 50.5f, 28, -1.2f });
     writeTabs (v, 0);
     if (index == 0)
     {
@@ -57,7 +57,7 @@ std::vector<Ink> trayInk (int index)
             v.push_back ({ juce::String (i + 1), matrixX + float (i) * matrixDx, 151.5f, 19, 0, i == 1 || i == 3 ? ink : paint });
             v.push_back ({ juce::String (i + 1), 728, matrixY + float (i) * matrixDy - 1.5f, 19, 0, i == 1 || i == 3 ? ink : paint });
         }
-        v.push_back ({ "UT", matrixX + 4 * matrixDx, 153.5f, 20, 1.5f });
+        v.push_back ({ "OUT", matrixX + 4 * matrixDx, 153.5f, 20, 1.5f });
     }
     else if (index == 1)
         write (v, form::tapes, form::notes, form::knobs, form::tiles, form::toggles);
@@ -93,7 +93,7 @@ private:
         if (context.telling())
             return { "SURR", context.message };
         const auto p = context.synth.current();
-        return { utf8 (p.category) + (context.synth.edited() ? "  (endret)" : ""), utf8 (p.name) };
+        return { utf8 (p.category) + (context.synth.edited() ? "  (edited)" : ""), utf8 (p.name) };
     }
     juce::StringArray shown;
 };
@@ -104,7 +104,7 @@ class WaveGraph : public Graph
 public:
     WaveGraph (Context& c, Box b) : Graph (c, b), level (size_t (maxHarmonic + 1))
     {
-        setTooltip (utf8 ("Øverst bølgen til klossen, nederst overtonene den er bygd av"));
+        setTooltip (utf8 ("Top: the waveform of the block. Bottom: its harmonics"));
     }
     void inputs (std::vector<float>& v) const override
     {
@@ -167,7 +167,7 @@ class EnvelopeGraph : public Graph
 public:
     EnvelopeGraph (Context& c, Box b, std::function<int()> f) : Graph (c, b), first (std::move (f))
     {
-        setTooltip (utf8 ("Dra i hjørnene.\nSom regel er det raskere enn å skru"));
+        setTooltip (utf8 ("Drag the corners\nto shape the envelope"));
     }
     void inputs (std::vector<float>& v) const override { for (int i = 0; i < 4; ++i) v.push_back (at (first() + i)); }
     void paint (juce::Graphics& g) override
@@ -245,7 +245,7 @@ private:
 class FilterGraph : public Graph
 {
 public:
-    FilterGraph (Context& c, Box b) : Graph (c, b) { setTooltip (utf8 ("Bortover er Cutoff, oppover er Resonans")); }
+    FilterGraph (Context& c, Box b) : Graph (c, b) { setTooltip (utf8 ("Left and right is cutoff, up and down is resonance")); }
     void inputs (std::vector<float>& v) const override { for (int i = 0; i < 3; ++i) v.push_back (at (P::filter + i)); }
     void paint (juce::Graphics& g) override
     {
@@ -269,7 +269,7 @@ public:
         d.curve (y, b.getX(), 2, b.getBottom(), true);
         if (type == filterOff)
         {
-            const auto text = utf8 ("Filteret er av");
+            const auto text = utf8 ("The filter is off");
             d.text (text, b.getCentreX() - Dots::widthOf (text) / 2, b.getCentreY() + 26);
         }
     }
@@ -329,7 +329,7 @@ private:
 class LfoGraph : public Graph
 {
 public:
-    LfoGraph (Context& c, Box b, int f) : Graph (c, b), first (f) { setTooltip ("Formen LFO-en svinger i"); }
+    LfoGraph (Context& c, Box b, int f) : Graph (c, b), first (f) { setTooltip ("The shape of the LFO"); }
     void inputs (std::vector<float>& v) const override { v.push_back (at (first + P::shape)); v.push_back (at (first + P::depth)); v.push_back (at (first + P::fade)); }
     void paint (juce::Graphics& g) override
     {
@@ -360,7 +360,7 @@ private:
 class Scope : public Graph
 {
 public:
-    Scope (Context& c, Box b) : Graph (c, b) { setTooltip (utf8 ("Det som kommer ut akkurat nå")); }
+    Scope (Context& c, Box b) : Graph (c, b) { setTooltip (utf8 ("The output right now")); }
     void inputs (std::vector<float>&) const override {}
     void refresh() override
     {
@@ -435,7 +435,7 @@ void Tray::addCommon (int index)
     add<UndoButton> (context, true, topDisplay.x1 - 24, 0.5f * (topDisplay.y0 + topDisplay.y1));
     std::vector<Ink> pressed;
     writeTabs (pressed, 2.7f);
-    static constexpr const char* hints[] { "Klossene lyden er bygd av, og hvordan de påvirker hverandre", "Filter, konvolutter og LFO", "Hva som styrer hva, og effektene" };
+    static constexpr const char* hints[] { "The blocks that make up the sound, and how they modulate each other", "Filter, envelopes and LFOs", "Modulation routing and effects" };
     for (int i = 0; i < 3; ++i)
     {
         auto& b = add<PictureButton> (context, tabs[size_t (i)], parts::tabsDown, "tabs", pressed);
@@ -446,8 +446,8 @@ void Tray::addCommon (int index)
     }
     auto& lid = add<PictureButton> (context, Box { innerLidX - 34, innerLidY - 28, innerLidX + 34, innerLidY + 30 }, parts::innerLidDown, "lid2", std::vector<Ink>());
     lid.round = true;
-    lid.setTooltip (utf8 ("Lokket på igjen"));
-    lid.setTitle (utf8 ("Lokket på"));
+    lid.setTooltip (utf8 ("Close the lid"));
+    lid.setTitle (utf8 ("Close the lid"));
     lid.onClick = [this] { if (onLid) onLid(); };
 }
 
@@ -461,8 +461,8 @@ void Tray::addKlosser()
         b.isDown = [this, i] { return context.kloss == i; };
         b.onClick = [this, i] { context.kloss = i; refresh(); };
         b.onRightClick = [this, i, &b] { klossMenu (i, b); };
-        b.setTooltip ("Velg kloss " + juce::String (i + 1) + utf8 (".\nAlt med samme farge gjelder den. Høyreklikk for å kopiere"));
-        b.setTitle ("Kloss " + juce::String (i + 1));
+        b.setTooltip ("Select block " + juce::String (i + 1) + utf8 (".\nEverything in the same color belongs to it. Right-click to copy"));
+        b.setTitle ("Block " + juce::String (i + 1));
     }
     std::vector<Ink> modeInk;
     writeModes (modeInk, 2.2f);
@@ -471,7 +471,7 @@ void Tray::addKlosser()
         auto& b = add<PictureButton> (context, modes[size_t (i)], parts::modesDown, "modes", modeInk);
         b.isDown = [this, i] { return context.ringing == (i == 1); };
         b.onClick = [this, i] { context.ringing = i == 1; refresh(); };
-        b.setTooltip (utf8 (i == 0 ? "FM: klossene vrir på tonehøyden til hverandre" : "Ring: klossene ganges med hverandre"));
+        b.setTooltip (utf8 (i == 0 ? "FM: the blocks modulate each other's pitch" : "Ring: the blocks are multiplied by each other"));
         b.setTitle (i == 0 ? "FM" : "Ring");
     }
     bars = &add<Bars> (context);
@@ -494,11 +494,11 @@ void Tray::klossMenu (int index, juce::Component& tab)
     // What was copied can be pasted in every SURR in the program.
     static std::optional<std::array<float, P::opStride>> copied;
     static int copiedFrom = 0;
-    const auto name = "kloss " + juce::String (index + 1);
+    const auto name = "block " + juce::String (index + 1);
     juce::PopupMenu m;
-    m.addSectionHeader ("Kloss " + juce::String (index + 1));
-    m.addItem (1, "Kopier " + name);
-    m.addItem (2, copied ? "Lim inn kloss " + juce::String (copiedFrom + 1) + " her" : juce::String ("Lim inn"), copied.has_value());
+    m.addSectionHeader ("Block " + juce::String (index + 1));
+    m.addItem (1, "Copy " + name);
+    m.addItem (2, copied ? "Paste block " + juce::String (copiedFrom + 1) + " here" : juce::String ("Paste"), copied.has_value());
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (tab).withParentComponent (this), [safe = juce::Component::SafePointer<Tray> (this), index, name] (int choice)
     {
         if (safe == nullptr || choice == 0) return;
@@ -509,15 +509,15 @@ void Tray::klossMenu (int index, juce::Component& tab)
             copied.emplace();
             copiedFrom = index;
             for (int i = 0; i < P::opStride; ++i) (*copied)[size_t (i)] = values[size_t (P::op (index, i))];
-            c.say ("Kopierte " + name + utf8 (". Høyreklikk på en annen for å lime inn"));
+            c.say ("Copied " + name + utf8 (". Right-click another to paste"));
         }
         else if (copied)
         {
             const auto from = values;
             for (int i = 0; i < P::opStride; ++i) values[size_t (P::op (index, i))] = (*copied)[size_t (i)];
-            c.synth.change ("innliming i " + name, from, values);
+            c.synth.change ("paste into " + name, from, values);
             c.kloss = index;
-            c.say ("Limte inn i " + name);
+            c.say ("Pasted into " + name);
             safe->refresh();
         }
     });
@@ -544,7 +544,7 @@ void Tray::addWires()
         auto& to = add<ui::Tile> (context, [i] { return P::slot (i, 1); }, Box { targetLeft, y - 13, targetRight, y + 13 });
         to.heading = [] (int choice)
         {
-            return choice == dstPitch ? juce::String ("Tone") : (choice == dstLevel1 ? utf8 ("Nivå") : (choice == dstSharp ? juce::String ("Skarphet") : (choice == dstFm ? juce::String ("Resten") : juce::String())));
+            return choice == dstPitch ? juce::String ("Pitch") : (choice == dstLevel1 ? utf8 ("Level") : (choice == dstSharp ? juce::String ("Sharpness") : (choice == dstFm ? juce::String ("Other") : juce::String())));
         };
     }
     graphs.push_back (&add<Scope> (context, ledninger::screens[0].box));

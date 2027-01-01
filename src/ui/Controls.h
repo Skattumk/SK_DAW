@@ -224,7 +224,7 @@ namespace ui
     inline juce::String describePan (double pan)
     {
         const auto percent = juce::roundToInt (std::abs (pan) * 100.0);
-        return percent == 0 ? juce::String ("Midt") : juce::String (percent) + (pan < 0 ? " % V" : theme::utf8 (" % H"));
+        return percent == 0 ? juce::String ("Center") : juce::String (percent) + (pan < 0 ? "% L" : "% R");
     }
 
     /** The dB range of a small volume knob, with 0 dB at three quarters of the way. */

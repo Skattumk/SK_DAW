@@ -75,7 +75,6 @@ namespace ui
 
         //==============================================================================
         /** New channels go to the insert that is selected in the mixer, or to the first if that is the master. */
-        int getInsertForNewChannel() const                  { return insert < (int) song.inserts.size() ? insert : 0; }
 
         /** For a new plugin. A number is never used twice, so that undo cannot mix two of them up. */
         int makePluginId()                                  { return ++lastPluginId; }

@@ -325,7 +325,7 @@ juce::String describeDb (double db)
         return utf8 ("−∞");
 
     const auto rounded = juce::roundToInt (db * 10.0) / 10.0;
-    return (rounded > 0.0 ? "+" : rounded < 0.0 ? utf8 ("−") : juce::String()) + juce::String (std::abs (rounded), 1).replaceCharacter ('.', ',');
+    return (rounded > 0.0 ? "+" : rounded < 0.0 ? utf8 ("−") : juce::String()) + juce::String (std::abs (rounded), 1);
 }
 
 //==============================================================================

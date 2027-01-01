@@ -9,12 +9,12 @@ namespace ui
 namespace
 {
     const std::pair<const char*, const char*> presets[] {
-        { "Standard", "(row 0.145 (tabs 0 browser) 0.855 (column 0.55 (tabs 0 playlist) 0.45 (row 0.54 (tabs 0 channels notes) 0.46 (tabs 0 mixer))))" },
-        { "Komponere", "(row 0.145 (tabs 0 browser) 0.855 (column 0.36 (tabs 0 playlist) 0.64 (row 0.46 (tabs 0 channels) 0.54 (tabs 0 notes))))" },
-        { "Mikse", "(column 0.38 (tabs 0 playlist notes) 0.62 (row 0.46 (tabs 0 channels) 0.54 (tabs 0 mixer)))" },
-        { "Bare playlist", "(tabs 0 playlist channels notes mixer)" } };
+        { "Default", "(row 0.145 (tabs 0 browser) 0.855 (column 0.55 (tabs 0 playlist) 0.45 (row 0.54 (tabs 0 channels notes) 0.46 (tabs 0 mixer))))" },
+        { "Compose", "(row 0.145 (tabs 0 browser) 0.855 (column 0.36 (tabs 0 playlist) 0.64 (row 0.46 (tabs 0 channels) 0.54 (tabs 0 notes))))" },
+        { "Mix", "(column 0.38 (tabs 0 playlist notes) 0.62 (row 0.46 (tabs 0 channels) 0.54 (tabs 0 mixer)))" },
+        { "Playlist only", "(tabs 0 playlist channels notes mixer)" } };
 
-    const std::pair<const char*, juce::uint32> accents[] { { "Oransje", 0xffff8a3c }, { "Blå", 0xff4f8dff }, { "Grønn", 0xff2fc6a0 }, { "Hvit", 0xffefece4 } };
+    const std::pair<const char*, juce::uint32> accents[] { { "Orange", 0xffff8a3c }, { "Blue", 0xff4f8dff }, { "Green", 0xff2fc6a0 }, { "White", 0xffefece4 } };
 
     const char* const projectFiles = "*.skdaw";
 
@@ -33,17 +33,17 @@ MainComponent::MainComponent (te::Engine& e, juce::PropertiesFile& f)
     addAndMakeVisible (transport);
     addAndMakeVisible (dock.getMainArea());
 
-    transport.addMenu ("Fil", [this] { return makeFileMenu(); });
-    transport.addMenu ("Rediger", [this] { return makeEditMenu(); });
-    transport.addMenu ("Legg til", [this] { return makeAddMenu(); });
-    transport.addMenu ("Vis", [this] { return makeViewMenu(); });
-    transport.addMenu ("Oppsett", [this] { return makeLayoutMenu(); });
-    transport.addMenu ("Valg", [this] { return makeOptionsMenu(); });
-    transport.addMenu ("Hjelp", [this] { return makeHelpMenu(); });
+    transport.addMenu ("File", [this] { return makeFileMenu(); });
+    transport.addMenu ("Edit", [this] { return makeEditMenu(); });
+    transport.addMenu ("Add", [this] { return makeAddMenu(); });
+    transport.addMenu ("View", [this] { return makeViewMenu(); });
+    transport.addMenu ("Layout", [this] { return makeLayoutMenu(); });
+    transport.addMenu ("Options", [this] { return makeOptionsMenu(); });
+    transport.addMenu ("Help", [this] { return makeHelpMenu(); });
 
     // Beside the project once it has a place, so that they can be moved together.
-    recorder.getFolder = [this] { return project.getFile() == juce::File() ? getDefaultFolder().getChildFile ("Opptak") : project.getFile().getSiblingFile ("Opptak"); };
-    recorder.onProblem = [this] (const juce::String& text) { dialogs::showMessage (this, "Opptak", text); };
+    recorder.getFolder = [this] { return project.getFile() == juce::File() ? getDefaultFolder().getChildFile ("Recordings") : project.getFile().getSiblingFile ("Recordings"); };
+    recorder.onProblem = [this] (const juce::String& text) { dialogs::showMessage (this, "Recording", text); };
 
     session.onEditCurve = [this] { dock.show ("curve"); };
     dock.onKey = [this] (const juce::KeyPress& k) { return handleKey (k); };
@@ -87,12 +87,12 @@ std::vector<PanelType> MainComponent::makePanels()
     const auto search = [this] { dialogs::searchForPlugins (this, session); };
     return {
         { "playlist", "Playlist", "F5", { {}, Zone::top, 0.55 }, { 1000, 520 }, [this] { return createPlaylistPanel (session, [this] { openPattern(); }); } },
-        { "channels", "Kanaler", "F6", { "playlist", Zone::bottom, 0.45 }, { 720, 540 },
+        { "channels", "Channels", "F6", { "playlist", Zone::bottom, 0.45 }, { 720, 540 },
           [this, search] { return createChannelPanel (session, windows, [this] { dock.show ("notes"); }, search); } },
-        { "notes", "Noter", "F7", { "channels", Zone::centre, 0.5 }, { 900, 560 }, [this] { return createNotesPanel (session); } },
+        { "notes", "Piano roll", "F7", { "channels", Zone::centre, 0.5 }, { 900, 560 }, [this] { return createNotesPanel (session); } },
         { "curve", "Automation", "", { "notes", Zone::centre, 0.5 }, { 900, 420 }, [this] { return createCurvePanel (session); } },
         { "mixer", "Mixer", "F9", { "channels", Zone::right, 0.46 }, { 640, 560 }, [this, search] { return createMixerPanel (session, windows, search); } },
-        { "browser", "Bibliotek", "Alt+F8", { {}, Zone::left, 0.15 }, { 300, 620 }, [this, search] { return createBrowserPanel (session, windows, settings, search); } } };
+        { "browser", "Browser", "Alt+F8", { {}, Zone::left, 0.15 }, { 300, 620 }, [this, search] { return createBrowserPanel (session, windows, settings, search); } } };
 }
 
 /** Steps are shown in the channel rack, and everything else in the notes. */
@@ -127,13 +127,13 @@ void MainComponent::start (const juce::File& file)
 
     if (const auto recovery = project.findRecovery())
     {
-        const auto name = recovery->original == juce::File() ? theme::utf8 ("et prosjekt som ikke var lagret") : recovery->original.getFileNameWithoutExtension();
+        const auto name = recovery->original == juce::File() ? theme::utf8 ("a project that was never saved") : recovery->original.getFileNameWithoutExtension();
         project.startNew();
         isAskingAboutRecovery = true;
-        juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle (theme::utf8 ("SK_DAW ble ikke lukket som den skulle"))
-                                          .withMessage (theme::utf8 ("Det finnes en kopi av ") + name + " fra "
-                                                         + recovery->time.formatted (theme::utf8 ("%d.%m. kl. %H.%M")) + theme::utf8 (". Vil du hente den nå? Hvis ikke, finner du den under Fil > Vis sikkerhetskopier."))
-                                          .withButton ("Hent kopien", 1).withButton ("Nei", 2).withAssociatedComponent (this),
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle (theme::utf8 ("SK_DAW did not close properly"))
+                                          .withMessage (theme::utf8 ("A recovery copy of ") + name + " from "
+                                                         + recovery->time.formatted (theme::utf8 ("%d %b at %H:%M")) + theme::utf8 (" is available. Do you want to restore it? You can also find it later under File > Show backups."))
+                                          .withButton ("Restore", 1).withButton ("Not now", 2).withAssociatedComponent (this),
                                       [safe = SafePointer<MainComponent> (this), file] (int answer)
                                       {
                                           if (safe == nullptr)
@@ -219,14 +219,14 @@ void MainComponent::open (const juce::File& file)
         return;
 
     if (const auto missing = project.getMissing(); ! missing.isEmpty())
-        dialogs::showMessage (this, "Noe mangler", theme::utf8 ("Prosjektet er åpnet, men dette finnes ikke på maskinen:\n\n") + missing.joinIntoString ("\n", 0, 14)
-                                                     + theme::utf8 ("\n\nIngenting av det går tapt når du lagrer."));
+        dialogs::showMessage (this, "Missing items", theme::utf8 ("The project is open, but these items were not found on this computer:\n\n") + missing.joinIntoString ("\n", 0, 14)
+                                                     + theme::utf8 ("\n\nSaving the project keeps all references to them."));
 }
 
 bool MainComponent::report (const juce::Result& result)
 {
     if (result.failed())
-        dialogs::showMessage (this, "Det gikk ikke", result.getErrorMessage());
+        dialogs::showMessage (this, "Something went wrong", result.getErrorMessage());
 
     return result.wasOk();
 }
@@ -236,7 +236,7 @@ void MainComponent::chooseAndOpen()
     saveChangesThen ([this]
     {
         const auto start = project.getFile() == juce::File() ? getDefaultFolder() : project.getFile().getParentDirectory();
-        chooser = std::make_unique<juce::FileChooser> (theme::utf8 ("Åpne prosjekt"), start, projectFiles);
+        chooser = std::make_unique<juce::FileChooser> (theme::utf8 ("Open project"), start, projectFiles);
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe = SafePointer<MainComponent> (this)] (const juce::FileChooser& c)
         {
             if (safe != nullptr && c.getResult() != juce::File())
@@ -257,8 +257,8 @@ void MainComponent::save (std::function<void()> next)
 void MainComponent::saveAs (std::function<void()> next)
 {
     getDefaultFolder().createDirectory();
-    const auto start = project.getFile() == juce::File() ? getDefaultFolder().getChildFile (theme::utf8 ("Ny låt") + Project::extension) : project.getFile();
-    chooser = std::make_unique<juce::FileChooser> ("Lagre prosjekt", start, projectFiles);
+    const auto start = project.getFile() == juce::File() ? getDefaultFolder().getChildFile (theme::utf8 ("New song") + Project::extension) : project.getFile();
+    chooser = std::make_unique<juce::FileChooser> ("Save project", start, projectFiles);
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
                           [safe = SafePointer<MainComponent> (this), next = std::move (next)] (const juce::FileChooser& c)
     {
@@ -312,7 +312,7 @@ void MainComponent::applyStoredLayout()
 {
     // A damaged settings file must never stop the app from starting.
     if (! applyLayoutText (settings.getValue ("layout").toStdString()))
-        applyPreset ("Standard");
+        applyPreset ("Default");
 }
 
 std::unique_ptr<juce::XmlElement> MainComponent::getSavedLayouts() const
@@ -358,19 +358,19 @@ juce::PopupMenu MainComponent::makeFileMenu()
         add (recent, file.getFileNameWithoutExtension(), "", file.existsAsFile(), [this, file] { saveChangesThen ([this, file] { open (file); }); });
     }
 
-    add (menu, "Nytt prosjekt", "", true, [this] { saveChangesThen ([this] { project.startNew(); }); });
-    add (menu, theme::utf8 ("Åpne …"), "Ctrl+O", true, [this] { chooseAndOpen(); });
-    menu.addSubMenu (theme::utf8 ("Åpne nylige"), recent, number > 0);
-    add (menu, theme::utf8 ("Demolåten"), "", true, [this] { saveChangesThen ([this] { project.startDemo(); }); });
+    add (menu, "New project", "", true, [this] { saveChangesThen ([this] { project.startNew(); }); });
+    add (menu, theme::utf8 ("Open…"), "Ctrl+O", true, [this] { chooseAndOpen(); });
+    menu.addSubMenu (theme::utf8 ("Open recent"), recent, number > 0);
+    add (menu, theme::utf8 ("Open demo song"), "", true, [this] { saveChangesThen ([this] { project.startDemo(); }); });
     menu.addSeparator();
-    add (menu, "Lagre", "Ctrl+S", true, [this] { save(); });
-    add (menu, theme::utf8 ("Lagre som …"), "Ctrl+Shift+S", true, [this] { saveAs(); });
-    add (menu, "Lagre ny versjon", "Ctrl+N", true, [this] { saveNewVersion(); });
-    add (menu, "Vis sikkerhetskopier", "", project.getBackupFolder().isDirectory(), [this] { project.getBackupFolder().revealToUser(); });
+    add (menu, "Save", "Ctrl+S", true, [this] { save(); });
+    add (menu, theme::utf8 ("Save as…"), "Ctrl+Shift+S", true, [this] { saveAs(); });
+    add (menu, "Save new version", "Ctrl+N", true, [this] { saveNewVersion(); });
+    add (menu, "Show backups", "", project.getBackupFolder().isDirectory(), [this] { project.getBackupFolder().revealToUser(); });
     menu.addSeparator();
-    add (menu, theme::utf8 ("Eksporter WAV …"), "Ctrl+R", true, [this] { dialogs::exportWav (this, session, project.getName()); });
+    add (menu, theme::utf8 ("Export WAV…"), "Ctrl+R", true, [this] { dialogs::exportWav (this, session, project.getName()); });
     menu.addSeparator();
-    add (menu, "Avslutt", "Alt+F4", true, [this] { quitWhenReady(); });
+    add (menu, "Exit", "Alt+F4", true, [this] { quitWhenReady(); });
     return menu;
 }
 
@@ -378,8 +378,8 @@ juce::PopupMenu MainComponent::makeEditMenu()
 {
     juce::PopupMenu menu;
     using actions::Pattern;
-    add (menu, "Angre", "Ctrl+Z", session.canUndo(), [this] { session.undo(); });
-    add (menu, theme::utf8 ("Gjør om"), "Ctrl+Y", session.canRedo(), [this] { session.redo(); });
+    add (menu, "Undo", "Ctrl+Z", session.canUndo(), [this] { session.undo(); });
+    add (menu, theme::utf8 ("Redo"), "Ctrl+Y", session.canRedo(), [this] { session.redo(); });
     menu.addSeparator();
 
     if (auto* panel = dock.getActivePanel())
@@ -391,10 +391,10 @@ juce::PopupMenu MainComponent::makeEditMenu()
             menu.addSeparator();
     }
 
-    add (menu, "Nytt pattern", "Ctrl+F4", true, [this] { actions::goToEmptyPattern (session, Pattern::nextEmpty); });
-    add (menu, theme::utf8 ("Gi patternet navn …"), "F2", true, [this] { actions::renamePattern (session, this); });
-    add (menu, "Klon patternet", "Ctrl+Shift+C", true, [this] { actions::clonePattern (session); });
-    add (menu, "Slett patternet", "Ctrl+Shift+Del", true, [this] { actions::removePattern (session); });
+    add (menu, "New pattern", "Ctrl+F4", true, [this] { actions::goToEmptyPattern (session, Pattern::nextEmpty); });
+    add (menu, theme::utf8 ("Rename pattern…"), "F2", true, [this] { actions::renamePattern (session, this); });
+    add (menu, "Clone pattern", "Ctrl+Shift+C", true, [this] { actions::clonePattern (session); });
+    add (menu, "Delete pattern", "Ctrl+Shift+Del", true, [this] { actions::removePattern (session); });
     return menu;
 }
 
@@ -410,11 +410,11 @@ juce::PopupMenu MainComponent::makeAddMenu()
                                                   windows.show (instrument->id);
                                           }, search);
     menu.addSeparator();
-    actions::addPlugins (menu, "VST3-effekter", library.getEffects(), [this] (const juce::PluginDescription& d)
+    actions::addPlugins (menu, "VST3 effects", library.getEffects(), [this] (const juce::PluginDescription& d)
     {
         windows.show (actions::addEffect (session, session.getInsert(), d));
     }, search);
-    menu.addItem ("Mixer-spor", [this] { actions::addInsert (session); });
+    menu.addItem ("Mixer track", [this] { actions::addInsert (session); });
     return menu;
 }
 
@@ -435,7 +435,7 @@ juce::PopupMenu MainComponent::makeViewMenu()
     }
 
     menu.addSeparator();
-    menu.addSubMenu (theme::utf8 ("Åpne i eget vindu"), windows, windows.getNumItems() > 0);
+    menu.addSubMenu (theme::utf8 ("Open in new window"), windows, windows.getNumItems() > 0);
     menu.addSeparator();
 
     for (auto& a : accents)
@@ -449,10 +449,10 @@ juce::PopupMenu MainComponent::makeViewMenu()
     }
 
     for (auto percent : { 80, 90, 100, 110, 125, 150 })
-        sizes.addItem (juce::String (percent) + " %", true, percent == settings.getIntValue ("uiSize", 100), [this, percent] { setInterfaceSize (percent); });
+        sizes.addItem (juce::String (percent) + "%", true, percent == settings.getIntValue ("uiSize", 100), [this, percent] { setInterfaceSize (percent); });
 
-    menu.addSubMenu ("Aksentfarge", colours);
-    menu.addSubMenu (theme::utf8 ("Størrelse"), sizes);
+    menu.addSubMenu ("Accent color", colours);
+    menu.addSubMenu (theme::utf8 ("Interface size"), sizes);
     return menu;
 }
 
@@ -463,9 +463,9 @@ juce::PopupMenu MainComponent::makeLayoutMenu()
     for (auto& p : presets)
         menu.addItem (p.first, [this, name = juce::String (p.first)] { applyPreset (name); });
 
-    menu.addItem ("Mixer i eget vindu", [this]
+    menu.addItem ("Mixer in separate window", [this]
     {
-        applyPreset ("Standard");
+        applyPreset ("Default");
         dock.moveToOwnWindow ("mixer");
     });
 
@@ -487,20 +487,20 @@ juce::PopupMenu MainComponent::makeLayoutMenu()
     }
 
     menu.addSeparator();
-    menu.addItem (theme::utf8 ("Lagre oppsettet som …"), [this]
+    menu.addItem (theme::utf8 ("Save layout as…"), [this]
     {
-        actions::askForName (this, "Lagre oppsett", "Mitt oppsett", [this] (juce::String name) { saveLayout (name.substring (0, 60)); });
+        actions::askForName (this, "Save layout", "My layout", [this] (juce::String name) { saveLayout (name.substring (0, 60)); });
     });
-    menu.addSubMenu ("Slett et oppsett", remove, remove.getNumItems() > 0);
+    menu.addSubMenu ("Delete layout", remove, remove.getNumItems() > 0);
     menu.addSeparator();
-    menu.addItem (theme::utf8 ("Lås oppsettet"), true, dock.isLocked(), [this] { dock.setLocked (! dock.isLocked()); });
+    menu.addItem (theme::utf8 ("Lock layout"), true, dock.isLocked(), [this] { dock.setLocked (! dock.isLocked()); });
     return menu;
 }
 
 juce::PopupMenu MainComponent::makeOptionsMenu()
 {
     juce::PopupMenu menu;
-    add (menu, theme::utf8 ("Lydenhet …"), "F10", true, [this] { showAudioSettings(); });
+    add (menu, theme::utf8 ("Audio settings…"), "F10", true, [this] { showAudioSettings(); });
 
     // All of them play the selected channel.
     juce::PopupMenu midi;
@@ -513,20 +513,20 @@ juce::PopupMenu MainComponent::makeOptionsMenu()
         });
 
     if (midi.getNumItems() == 0)
-        midi.addItem ("Ingen er koblet til", false, false, nullptr);
+        midi.addItem ("No devices connected", false, false, nullptr);
 
-    menu.addSubMenu ("MIDI-keyboard", midi);
+    menu.addSubMenu ("MIDI keyboards", midi);
     menu.addSeparator();
-    add (menu, theme::utf8 ("Søk etter VST3-plugins …"), "", true, [this] { dialogs::searchForPlugins (this, session); });
-    add (menu, theme::utf8 ("Mapper med plugins …"), "", true, [this] { dialogs::showPluginFolders (this, library); });
+    add (menu, theme::utf8 ("Scan for VST3 plugins…"), "", true, [this] { dialogs::searchForPlugins (this, session); });
+    add (menu, theme::utf8 ("Plugin folders…"), "", true, [this] { dialogs::showPluginFolders (this, library); });
     return menu;
 }
 
 juce::PopupMenu MainComponent::makeHelpMenu()
 {
     juce::PopupMenu menu;
-    add (menu, "Hurtigtaster", "F1", true, [this] { dialogs::showShortcuts (this); });
-    add (menu, "Om SK_DAW", "", true, [this] { dialogs::showAbout (this); });
+    add (menu, "Keyboard shortcuts", "F1", true, [this] { dialogs::showShortcuts (this); });
+    add (menu, "About SK_DAW", "", true, [this] { dialogs::showAbout (this); });
     return menu;
 }
 
@@ -539,7 +539,7 @@ void MainComponent::showAudioSettings()
     selector->setSize (480, 400);
     juce::DialogWindow::LaunchOptions options;
     options.content.setOwned (selector.release());
-    options.dialogTitle = "Lydenhet";
+    options.dialogTitle = "Audio settings";
     options.dialogBackgroundColour = theme::satinBottom;
     options.useNativeTitleBar = true;
     options.resizable = false;
@@ -598,7 +598,7 @@ bool MainComponent::handleKey (const juce::KeyPress& k)
     if (isKey (k, KeyPress::tabKey))                                        return dock.activateNext(), true;
     if (isKey (k, KeyPress::returnKey))                                     return dock.isOpen ("playlist") && dock.getMaximised() == "playlist" ? (dock.toggleMaximised ("playlist"), true)
                                                                                                                                               : (dock.show ("playlist"), dock.toggleMaximised ("playlist"), true);
-    if (isKey (k, 'h', ctrl | shift))                                       return applyPreset ("Standard"), true;
+    if (isKey (k, 'h', ctrl | shift))                                       return applyPreset ("Default"), true;
     if (isKey (k, KeyPress::spaceKey, shift))                               return dock.maximiseUnderMouse(), true;
 
     if (isKey (k, KeyPress::escapeKey))
@@ -681,7 +681,7 @@ void MainComponent::toggleAllWindows()
     }
     else if (! applyLayoutText (layoutBeforeClosing))
     {
-        applyPreset ("Standard");
+        applyPreset ("Default");
     }
 }
 }

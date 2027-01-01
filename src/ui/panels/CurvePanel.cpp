@@ -57,7 +57,7 @@ namespace
             {
                 g.setColour (theme::textDim);
                 g.setFont (theme::font (14.0f));
-                g.drawFittedText (theme::utf8 ("Høyreklikk på en knott eller en fader, og velg Lag automation-klipp.\nEller dobbeltklikk på et automation-klipp i playlisten."),
+                g.drawFittedText (theme::utf8 ("Right-click a knob or fader and choose Create automation clip,\nor double-click an automation clip in the playlist."),
                                   getLocalBounds().reduced (20), juce::Justification::centred, 3);
                 return;
             }
@@ -427,17 +427,17 @@ namespace
             const auto isHeld = getPoint (i)->bend == song::hold;
             const auto changePoint = forPoint (i);
             juce::PopupMenu menu;
-            menu.addItem ("Linje til neste punkt", ! isLast, ! isLast && ! isHeld, [changePoint, isHeld]
+            menu.addItem ("Line to next point", ! isLast, ! isLast && ! isHeld, [changePoint, isHeld]
             {
                 if (isHeld)
                     changePoint ([] (auto& points, size_t p) { points[p].bend = 0.0; });
             });
-            menu.addItem ("Hold verdien til neste punkt", ! isLast, ! isLast && isHeld, [changePoint] { changePoint ([] (auto& points, size_t p) { points[p].bend = song::hold; }); });
+            menu.addItem ("Hold value until next point", ! isLast, ! isLast && isHeld, [changePoint] { changePoint ([] (auto& points, size_t p) { points[p].bend = song::hold; }); });
             menu.addSeparator();
-            menu.addItem (theme::utf8 ("Skriv inn verdi …"), [safe = SafePointer<CurvePanel> (this), i] { if (safe != nullptr) safe->askForValue (i); });
+            menu.addItem (theme::utf8 ("Enter value…"), [safe = SafePointer<CurvePanel> (this), i] { if (safe != nullptr) safe->askForValue (i); });
 
             // A curve has one point at least.
-            menu.addItem ("Slett punktet", getCurve().points.size() > 1, false, [changePoint] { changePoint ([] (auto& points, size_t p) { points.erase (points.begin() + (int) p); }); });
+            menu.addItem ("Delete point", getCurve().points.size() > 1, false, [changePoint] { changePoint ([] (auto& points, size_t p) { points.erase (points.begin() + (int) p); }); });
             return menu;
         }
 
@@ -446,8 +446,8 @@ namespace
             if (getPoint (i) == nullptr)
                 return;
 
-            const auto old = juce::String (getPoint (i)->value * 100.0, 1).replaceCharacter ('.', ',');
-            actions::askForName (this, "Verdi i prosent av knotten", old, [changePoint = forPoint (i)] (juce::String text)
+            const auto old = juce::String (getPoint (i)->value * 100.0, 1);
+            actions::askForName (this, "Value (%)", old, [changePoint = forPoint (i)] (juce::String text)
             {
                 if (text.containsAnyOf ("0123456789"))
                     changePoint ([value = juce::jlimit (0.0, 1.0, text.replaceCharacter (',', '.').getDoubleValue() / 100.0)] (auto& points, size_t p) { points[p].value = value; });
@@ -666,7 +666,7 @@ namespace
         std::function<void (juce::PopupMenu)> showMenu;
         juce::ScrollBar bar { false };
         SnapButton snapButton { 1.0 };
-        KeyButton zoomOut { theme::Icon::zoomOut, "Zoom ut (Ctrl + hjul)" }, zoomIn { theme::Icon::zoomIn, "Zoom inn (Ctrl + hjul)" };
+        KeyButton zoomOut { theme::Icon::zoomOut, "Zoom out (Ctrl+wheel)" }, zoomIn { theme::Icon::zoomIn, "Zoom in (Ctrl+wheel)" };
         Toolbar toolbar { *this };
         double beatWidth = 17.5, scrollX = 0.0, panStart = 0.0;
 

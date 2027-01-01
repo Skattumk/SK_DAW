@@ -75,8 +75,8 @@ namespace ui
 
         static const Info& getInfo (Tool t)
         {
-            static const Info all[] { { theme::Icon::pencil, "Tegn", 'P' }, { theme::Icon::brush, "Mal", 'B' }, { theme::Icon::eraser, "Slett", 'D' },
-                                      { theme::Icon::mute, "Demp", 'T' }, { theme::Icon::slice, "Del", 'C' }, { theme::Icon::select, "Marker", 'E' } };
+            static const Info all[] { { theme::Icon::pencil, "Draw", 'P' }, { theme::Icon::brush, "Paint", 'B' }, { theme::Icon::eraser, "Delete", 'D' },
+                                      { theme::Icon::mute, "Mute", 'T' }, { theme::Icon::slice, "Slice", 'C' }, { theme::Icon::select, "Select", 'E' } };
             return all[(int) t];
         }
 
@@ -92,7 +92,7 @@ namespace ui
         {
             icon = theme::Icon::magnet;
             hasMenuArrow = true;
-            setTooltip (theme::utf8 ("Hva ting fester seg til. Hold Alt for å slippe fri."));
+            setTooltip (theme::utf8 ("Snap to grid. Hold Alt to ignore."));
             updateText();
             onClick = [this]
             {
@@ -124,8 +124,8 @@ namespace ui
     private:
         static const std::vector<std::pair<juce::String, double>>& getAll()
         {
-            static const std::vector<std::pair<juce::String, double>> all { { "1 takt", 4.0 }, { "1/2 takt", 2.0 }, { "1 slag", 1.0 }, { "1/2 slag", 0.5 }, { "1/3 slag", 1.0 / 3.0 },
-                                                                            { "1 steg", 0.25 }, { "1/6 slag", 1.0 / 6.0 }, { "1/2 steg", 0.125 }, { "Av", 0.0 } };
+            static const std::vector<std::pair<juce::String, double>> all { { "1 bar", 4.0 }, { "1/2 bar", 2.0 }, { "1 beat", 1.0 }, { "1/2 beat", 0.5 }, { "1/3 beat", 1.0 / 3.0 },
+                                                                            { "1 step", 0.25 }, { "1/6 beat", 1.0 / 6.0 }, { "1/2 step", 0.125 }, { "Off", 0.0 } };
             return all;
         }
 

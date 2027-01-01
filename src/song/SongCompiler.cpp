@@ -183,7 +183,7 @@ void SongCompiler::sync (const song::Song& s)
 
     for (auto i = insertTracks.size(); i < s.inserts.size(); ++i)
     {
-        insertTracks.push_back (addTrack (s.inserts[i].name));
+        insertTracks.push_back (addTrack (getInsertName (s, (int) i)));
         insertStrips.emplace_back();
     }
 

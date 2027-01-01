@@ -251,7 +251,7 @@ namespace
         session.selectInsert (session.getMasterIndex());
         const auto isMaster = [&] { return session.getInsert() == session.getMasterIndex(); };
         const auto before = session.getMasterIndex();
-        check ("A recording is allowed to make a mixer track", session.record ([] (song::Song& s) { s.inserts.push_back ({ "Opptak" }); }));
+        check ("A recording is allowed to make a mixer track", session.record ([] (song::Song& s) { s.inserts.push_back ({ "Recordings" }); }));
         session.finishRecording();
         const auto afterRecording = isMaster() && session.getMasterIndex() == before + 1;
         session.undo();
@@ -659,7 +659,7 @@ namespace
         auto& session = rig.session;
         ui::Recorder recorder (session, rig.settings);
         juce::String problem;
-        recorder.getFolder = [&] { return folder.getChildFile ("Opptak"); };
+        recorder.getFolder = [&] { return folder.getChildFile ("Recordings"); };
         recorder.onProblem = [&] (const juce::String& text) { problem = text; };
 
         // One click, at 2.5 beats
@@ -703,8 +703,8 @@ namespace
         const auto clip = after.playlist.back();
         const auto file = after.audio.empty() ? juce::File() : session.getSoundFile (after.audio.back().sound);
         check ("The recording becomes a clip on a mixer track of its own", after.playlist.size() == before.playlist.size() + 1 && clip.kind == song::Placement::Kind::audio && clip.track == 1
-                                                                              && after.inserts[(size_t) after.audio.back().insert].name == "Opptak" && ! session.liveClip);
-        check ("... of a file with a name of its own", file.existsAsFile() && file.getFileName() == "Opptak 1.wav" && file.getParentDirectory() == folder.getChildFile ("Opptak"));
+                                                                              && after.inserts[(size_t) after.audio.back().insert].name == "Recordings" && ! session.liveClip);
+        check ("... of a file with a name of its own", file.existsAsFile() && file.getFileName() == "Recording 1.wav" && file.getParentDirectory() == folder.getChildFile ("Recordings"));
         const auto found = getClickBeat (clip);
         check ("The sound is where it was played, to the sample", std::abs (found - wanted) * 24000.0 < 1.5, juce::String ((found - wanted) * 24000.0, 2) + " samples off");
         check ("The clip begins where the recording did, and the count-in is left in the file", clip.startBeat == 0.0 && clip.offset > 1.9 && clip.offset < 2.2, juce::String (clip.offset, 3));
@@ -795,7 +795,7 @@ namespace
         // Stopped in the count-in: nothing is left
         rig.settings.setValue ("recordCountIn", true);
         session.setPosition (0.0);
-        const auto numFiles = [&] { return folder.getChildFile ("Opptak").getNumberOfChildFiles (juce::File::findFiles); };
+        const auto numFiles = [&] { return folder.getChildFile ("Recordings").getNumberOfChildFiles (juce::File::findFiles); };
         const auto filesBefore = numFiles();
         recorder.setArmed (true);
         recorder.play();
@@ -910,6 +910,7 @@ namespace
         expect ("Synth 90", 8.0, 0.0);
         expect ("Atmosphere 120", 10.0, 0.0);
         expect ("Regn 120 sek", 120.0 / 4.0 * 1.0, 0.0);
+        expect ("Rain 120 sec", 120.0 / 4.0 * 1.0, 0.0);
         expect ("Track 128kbps", 15.0, 0.0);
         expect ("kick 128 bpm", 0.4, 0.0);
         expect ("Take 120", 7.3, 0.0);

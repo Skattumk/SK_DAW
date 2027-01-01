@@ -768,7 +768,7 @@ namespace
             return it != getPattern().wheels.end() ? it->second : none;
         }
 
-        static juce::String getName (song::Wheel w)     { return w == song::Wheel::bend ? "Pitch bend" : "Mod-hjul"; }
+        static juce::String getName (song::Wheel w)     { return w == song::Wheel::bend ? "Pitch bend" : "Mod wheel"; }
 
         /** The middle of the lane is at rest for the bend, and the bottom for the modulation. */
         float wheelToY (double value) const
@@ -815,7 +815,7 @@ namespace
             menu.addSeparator();
 
             for (auto w : { song::Wheel::bend, song::Wheel::modulation })
-                menu.addItem ("Fjern " + getName (w).toLowerCase(), ! getMoves (w).empty(), false, [safe = SafePointer<NotesPanel> (this), w]
+                menu.addItem ("Clear " + getName (w).toLowerCase(), ! getMoves (w).empty(), false, [safe = SafePointer<NotesPanel> (this), w]
                 {
                     if (safe != nullptr)
                         safe->session.change ([&] (song::Song& s) { s.patterns[(size_t) safe->session.getPattern()].wheels.erase ({ safe->session.getChannel(), w }); });
@@ -833,7 +833,7 @@ namespace
             if (wheel && at.x >= keysWidth && lane.contains (at))
             {
                 const auto value = song::getWheel (getMoves (*wheel), xToBeat (at.x));
-                text = juce::String (juce::roundToInt (value * 100.0)).replace ("-", theme::utf8 ("−")) + " %";
+                text = juce::String (juce::roundToInt (value * 100.0)).replace ("-", theme::utf8 ("−")) + "%";
             }
 
             if (std::exchange (hoverText, text) != text)
@@ -914,7 +914,7 @@ namespace
                 if (const auto& c = session.getSong().channels[(size_t) session.getChannel()]; ! c.instrument && ! Session::isSynth (c.sound))
                 {
                     g.setColour (theme::textDim);
-                    g.drawText (theme::utf8 ("Denne kanalen spiller en lydfil, og den følger ikke hjulene"), lane.withLeft (keysWidth + 8).withHeight (24), juce::Justification::centredLeft, true);
+                    g.drawText (theme::utf8 ("This channel plays an audio file, which does not respond to the wheels"), lane.withLeft (keysWidth + 8).withHeight (24), juce::Justification::centredLeft, true);
                 }
 
                 g.setColour (theme::wellEdge);

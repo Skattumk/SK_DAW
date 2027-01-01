@@ -25,7 +25,7 @@ namespace
             formats.registerBasicFormats();
             thumbnail.addChangeListener (this);
 
-            search.setTextToShowWhenEmpty (theme::utf8 ("Søk"), theme::textDim);
+            search.setTextToShowWhenEmpty (theme::utf8 ("Search"), theme::textDim);
             search.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
             search.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
             search.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
@@ -43,11 +43,11 @@ namespace
             addFolder.onClick = [this] { chooseFolder(); };
             toolbar.addAndMakeVisible (addFolder);
 
-            roots.push_back ({ theme::utf8 ("Innebygde lyder"), {}, true, Kind::builtIn });
+            roots.push_back ({ theme::utf8 ("Built-in sounds"), {}, true, Kind::builtIn });
             roots.push_back ({ "SURR", {}, false, Kind::surr });
-            roots.push_back ({ "Effekter", {}, false, Kind::effects });
-            roots.push_back ({ "VST3-instrumenter", {}, false, Kind::instruments });
-            roots.push_back ({ "VST3-effekter", {}, false, Kind::pluginEffects });
+            roots.push_back ({ "Effects", {}, false, Kind::effects });
+            roots.push_back ({ "VST3 instruments", {}, false, Kind::instruments });
+            roots.push_back ({ "VST3 effects", {}, false, Kind::pluginEffects });
 
             for (auto& path : juce::StringArray::fromLines (settings.getValue (foldersKey)))
                 if (juce::File::isAbsolutePath (path))
@@ -123,7 +123,7 @@ namespace
             auto line = area.removeFromTop (18);
 
             if (thumbnail.getTotalLength() > 0.0)
-                g.drawText (juce::String (thumbnail.getTotalLength(), 2).replaceCharacter ('.', ',') + " s", line.removeFromRight (60), juce::Justification::centredRight, false);
+                g.drawText (juce::String (thumbnail.getTotalLength(), 2) + " s", line.removeFromRight (60), juce::Justification::centredRight, false);
 
             g.setColour (theme::text);
             g.setFont (theme::font (13.0f, true));
@@ -235,7 +235,7 @@ namespace
 
                         // Nothing is looked for before the user asks.
                         if (plugins.empty() && text.isEmpty())
-                            rows.push_back ({ library.isSearching() ? theme::utf8 ("Søker …") : theme::utf8 ("Søk etter plugins …"), {}, {}, false, false, false, 1, root.kind, {}, {} });
+                            rows.push_back ({ library.isSearching() ? theme::utf8 ("Scanning…") : theme::utf8 ("Scan for plugins…"), {}, {}, false, false, false, 1, root.kind, {}, {} });
 
                         break;
                     }
@@ -331,7 +331,7 @@ namespace
             if (e.mods.isPopupMenu() && row.isRoot && row.folder != juce::File())
             {
                 juce::PopupMenu menu;
-                menu.addItem ("Fjern mappen fra listen", [this, folder = row.folder]
+                menu.addItem ("Remove folder from list", [this, folder = row.folder]
                 {
                     std::erase_if (roots, [&] (auto& r) { return r.folder == folder; });
                     storeFolders();
@@ -440,17 +440,17 @@ namespace
 
             if (! row.sound.empty())
             {
-                menu.addItem ("Legg til som ny kanal", [this, row] { use (row, false); });
-                menu.addItem ("Bruk i valgt kanal", [this, row] { use (row, true); });
+                menu.addItem ("Add as new channel", [this, row] { use (row, false); });
+                menu.addItem ("Use in selected channel", [this, row] { use (row, true); });
             }
             else if (row.kind == Kind::instruments && row.plugin)
             {
-                menu.addItem ("Legg til som ny kanal", [this, row] { use (row, false); });
-                menu.addItem ("Bruk i valgt kanal", [this, row] { use (row, true); });
+                menu.addItem ("Add as new channel", [this, row] { use (row, false); });
+                menu.addItem ("Use in selected channel", [this, row] { use (row, true); });
             }
             else if (! isSearchRow (row))
             {
-                menu.addItem ("Legg til i valgt mixer-spor", [this, row] { use (row, false); });
+                menu.addItem ("Add to selected mixer track", [this, row] { use (row, false); });
             }
 
             if (menu.getNumItems() > 0)
@@ -467,7 +467,7 @@ namespace
 
         void chooseFolder()
         {
-            chooser = std::make_unique<juce::FileChooser> ("Velg en mappe med lyder");
+            chooser = std::make_unique<juce::FileChooser> ("Choose a sample folder");
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                                   [safe = juce::Component::SafePointer<BrowserPanel> (this)] (const juce::FileChooser& c)
             {
@@ -538,7 +538,7 @@ namespace
         };
 
         List list;
-        KeyButton addFolder { theme::Icon::plus, "Legg til en mappe med lyder" };
+        KeyButton addFolder { theme::Icon::plus, "Add sample folder" };
         Toolbar toolbar { addFolder };
         std::vector<Root> roots;
         std::vector<Row> rows;

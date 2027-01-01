@@ -202,6 +202,10 @@ namespace song
     Plugin* findPlugin (Song&, int id);
     const Plugin* findPlugin (const Song&, int id);
 
-    /** An empty song to begin with: four drums, four mixer strips and one empty pattern. */
+    /** A mixer track for something new: one that has this name and is not used, or else the first one that nobody has touched,
+        which then gets the name. It makes a new one if there is none, and returns 0 if the mixer is full. */
+    int takeInsert (Song&, const std::string& name);
+
+    /** An empty song to begin with: four drums with a mixer track each, and one empty pattern. */
     Song createEmptySong();
 }

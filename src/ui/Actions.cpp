@@ -18,20 +18,6 @@ namespace
         return p;
     }
 
-    /** A melody gets a mixer track of its own, so that it does not share effects with the drums. */
-    int getInsertForInstrument (song::Song& s, const std::string& name)
-    {
-        for (int i = 0; i < (int) s.inserts.size(); ++i)
-            if (s.inserts[(size_t) i].name == name && std::none_of (s.channels.begin(), s.channels.end(), [i] (auto& c) { return c.insert == i; }))
-                return i;
-
-        if (s.inserts.size() >= song::maxInserts)
-            return 0;
-
-        s.inserts.push_back ({ name });
-        return (int) s.inserts.size() - 1;
-    }
-
     /** The sounds of SURR are not files, but settings of a plugin. */
     void setSound (Session& session, song::Song& s, int channel, const std::string& sound)
     {
@@ -89,7 +75,7 @@ void addChannel (Session& session, const std::string& sound, const juce::String&
 {
     session.change ([&] (song::Song& s)
     {
-        const auto i = song::addChannel (s, toName (name), sound, Session::isSynth (sound) ? getInsertForInstrument (s, toName (name)) : session.getInsertForNewChannel());
+        const auto i = song::addChannel (s, toName (name), sound, song::takeInsert (s, toName (name)));
         setSound (session, s, i, sound);
     });
     session.selectChannel ((int) session.getSong().channels.size() - 1);
@@ -99,7 +85,7 @@ void addChannel (Session& session, const juce::PluginDescription& d)
 {
     session.change ([&] (song::Song& s)
     {
-        const auto i = song::addChannel (s, toName (d.name), {}, getInsertForInstrument (s, toName (d.name)));
+        const auto i = song::addChannel (s, toName (d.name), {}, song::takeInsert (s, toName (d.name)));
         s.channels[(size_t) i].instrument = createPlugin (session, d);
     });
     session.selectChannel ((int) session.getSong().channels.size() - 1);
@@ -219,7 +205,7 @@ void moveEffect (Session& session, int id, int steps)
 
 void addInsert (Session& session)
 {
-    session.change ([] (song::Song& s) { s.inserts.push_back ({ "Spor " + std::to_string (s.inserts.size() + 1) }); });
+    session.change ([] (song::Song& s) { s.inserts.push_back ({}); });
     session.selectInsert ((int) session.getSong().inserts.size() - 1);
 }
 
@@ -243,17 +229,17 @@ void addPlugins (juce::PopupMenu& menu, const juce::String& title, const std::ve
         std::map<juce::String, juce::PopupMenu> byMaker;
 
         for (auto& d : plugins)
-            byMaker[d.manufacturerName.isEmpty() ? juce::String ("Andre") : d.manufacturerName].addItem (d.name, [choose, d] { choose (d); });
+            byMaker[d.manufacturerName.isEmpty() ? juce::String ("Other") : d.manufacturerName].addItem (d.name, [choose, d] { choose (d); });
 
         for (auto& [maker, items] : byMaker)
             sub.addSubMenu (maker, items);
     }
 
     if (plugins.empty())
-        sub.addItem (juce::PopupMenu::Item ("Ingen funnet").setEnabled (false));
+        sub.addItem (juce::PopupMenu::Item ("None found").setEnabled (false));
 
     sub.addSeparator();
-    sub.addItem (theme::utf8 ("Søk etter VST3-plugins …"), std::move (search));
+    sub.addItem (theme::utf8 ("Scan for VST3 plugins…"), std::move (search));
     menu.addSubMenu (title, sub);
 }
 
@@ -264,7 +250,7 @@ juce::PopupMenu createSoundMenu (Session& session, ChooseSound chooseSound, Choo
     for (auto& [id, name] : Session::getBuiltInSounds())
         sounds.addItem (name, [chooseSound, id = id, name = name] { chooseSound (id, name); });
 
-    menu.addSubMenu ("Trommer", sounds);
+    menu.addSubMenu ("Drums", sounds);
     juce::PopupMenu surr;
 
     for (auto& group : builtin::getSurrSounds())
@@ -283,11 +269,11 @@ juce::PopupMenu createSoundMenu (Session& session, ChooseSound chooseSound, Choo
         menu.addItem (name, [chooseSound, id = id, name = name] { chooseSound (id, name); });
 
     menu.addSeparator();
-    addPlugins (menu, "VST3-instrumenter", session.getPluginLibrary().getInstruments(), std::move (choosePlugin), std::move (search));
+    addPlugins (menu, "VST3 instruments", session.getPluginLibrary().getInstruments(), std::move (choosePlugin), std::move (search));
     menu.addSeparator();
-    menu.addItem (theme::utf8 ("Lydfil …"), [chooseSound]
+    menu.addItem (theme::utf8 ("Audio file…"), [chooseSound]
     {
-        auto chooser = std::make_shared<juce::FileChooser> ("Velg en lyd", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+        auto chooser = std::make_shared<juce::FileChooser> ("Choose a sound", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [chooseSound, chooser] (const juce::FileChooser& c)
         {
             if (const auto f = c.getResult(); f.existsAsFile())
@@ -303,7 +289,7 @@ void askForName (juce::Component* owner, const juce::String& title, const juce::
     auto* window = new juce::AlertWindow (title, {}, juce::MessageBoxIconType::NoIcon, owner);
     window->addTextEditor ("name", old);
     window->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    window->addButton ("Avbryt", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     window->enterModalState (true, juce::ModalCallbackFunction::create ([window, use = std::move (use)] (int result)
     {
         if (const auto name = window->getTextEditorContents ("name").trim(); result == 1 && name.isNotEmpty())
@@ -320,7 +306,7 @@ void askForName (juce::Component* owner, const juce::String& title, const juce::
 void renamePattern (Session& session, juce::Component* owner)
 {
     const auto pattern = session.getPattern();
-    askForName (owner, theme::utf8 ("Navn på pattern"), juce::String::fromUTF8 (session.getSong().patterns[(size_t) pattern].name.c_str()), [&session, pattern] (juce::String name)
+    askForName (owner, theme::utf8 ("Pattern name"), juce::String::fromUTF8 (session.getSong().patterns[(size_t) pattern].name.c_str()), [&session, pattern] (juce::String name)
     {
         session.change ([&] (song::Song& s)
         {
@@ -335,7 +321,7 @@ void renameInsert (Session& session, int insert, juce::Component* owner)
     if (insert >= (int) session.getSong().inserts.size())
         return;
 
-    askForName (owner, theme::utf8 ("Navn på mixer-spor"), juce::String::fromUTF8 (session.getSong().inserts[(size_t) insert].name.c_str()), [&session, insert] (juce::String name)
+    askForName (owner, theme::utf8 ("Mixer track name"), juce::String::fromUTF8 (session.getSong().inserts[(size_t) insert].name.c_str()), [&session, insert] (juce::String name)
     {
         session.change ([&] (song::Song& s)
         {
@@ -347,18 +333,11 @@ void renameInsert (Session& session, int insert, juce::Component* owner)
 
 int addAudio (song::Song& s, const std::string& sound, const juce::String& name, double seconds, const juce::String& insertName, double bpm)
 {
+    // All sounds that are dropped share one mixer track, and all recordings another.
     const auto insert = toName (insertName);
-    auto i = std::find_if (s.inserts.begin(), s.inserts.end(), [&] (auto& in) { return in.name == insert; }) - s.inserts.begin();
-
-    if (i == (std::ptrdiff_t) s.inserts.size())
-    {
-        if (s.inserts.size() < song::maxInserts)
-            s.inserts.push_back ({ insert });
-        else
-            i = 0;
-    }
-
-    s.audio.push_back ({ toName (name), sound, seconds, (int) i, 0.0, 0.0, (int) s.audio.size() + 2, bpm });
+    const auto found = std::find_if (s.inserts.begin(), s.inserts.end(), [&] (auto& in) { return in.name == insert; });
+    const auto i = found != s.inserts.end() ? (int) (found - s.inserts.begin()) : song::takeInsert (s, insert);
+    s.audio.push_back ({ toName (name), sound, seconds, i, 0.0, 0.0, (int) s.audio.size() + 2, bpm });
     return (int) s.audio.size() - 1;
 }
 
@@ -389,7 +368,7 @@ int addAudio (Session& session, const std::string& sound, const juce::String& na
 juce::String describeTempo (double bpm)
 {
     const auto rounded = std::round (bpm * 10.0) / 10.0;
-    return juce::String (rounded, rounded == std::round (rounded) ? 0 : 1).replaceCharacter ('.', ',');
+    return juce::String (rounded, rounded == std::round (rounded) ? 0 : 1);
 }
 
 void addTempoItems (juce::PopupMenu& menu, Session& session, int id, juce::Component* owner)
@@ -421,14 +400,14 @@ void addTempoItems (juce::PopupMenu& menu, Session& session, int id, juce::Compo
     const auto found = follows ? 0.0 : session.findTempo (audio.sound, juce::String::fromUTF8 (audio.name.c_str()));
     const auto now = song::getBpm (s, audio), suggested = found > 0.0 ? found : now;
 
-    menu.addItem (theme::utf8 ("Følg tempoet i låten"), true, follows, setTempo (follows ? 0.0 : suggested));
-    menu.addItem (theme::utf8 ("Behold tonehøyden"), follows, audio.keepsPitch, change ([item] (song::Song& n) { auto& a = n.audio[(size_t) item]; a.keepsPitch = ! a.keepsPitch; }));
+    menu.addItem (theme::utf8 ("Follow song tempo"), true, follows, setTempo (follows ? 0.0 : suggested));
+    menu.addItem (theme::utf8 ("Preserve pitch"), follows, audio.keepsPitch, change ([item] (song::Song& n) { auto& a = n.audio[(size_t) item]; a.keepsPitch = ! a.keepsPitch; }));
     menu.addSeparator();
-    menu.addItem (follows ? "Tempo i lydfilen: " + describeTempo (audio.bpm) + theme::utf8 (" …") : theme::utf8 ("Tempo i lydfilen …"),
+    menu.addItem (follows ? "Original tempo: " + describeTempo (audio.bpm) + theme::utf8 ("…") : theme::utf8 ("Original tempo…"),
                   [setTempo, suggested, safe = juce::Component::SafePointer (owner)]
     {
         if (safe != nullptr)
-            askForName (safe, "Tempo i lydfilen (BPM)", describeTempo (suggested), [setTempo, suggested] (juce::String text)
+            askForName (safe, "Original tempo (BPM)", describeTempo (suggested), [setTempo, suggested] (juce::String text)
             {
                 // What is shown is rounded. If nobody changed it, the exact tempo still counts.
                 if (const auto bpm = text == describeTempo (suggested) ? suggested : parseTempo (text); bpm > 0.0)
@@ -439,12 +418,12 @@ void addTempoItems (juce::PopupMenu& menu, Session& session, int id, juce::Compo
     juce::PopupMenu bars;
 
     for (int n : { 1, 2, 4, 8, 16, 32 })
-        bars.addItem (n == 1 ? "1 takt" : juce::String (n) + " takter", isPossible (n * song::beatsPerBar * 60.0 / seconds), follows && std::abs (length - n * song::beatsPerBar) < 1.0e-6,
+        bars.addItem (n == 1 ? "1 bar" : juce::String (n) + " bars", isPossible (n * song::beatsPerBar * 60.0 / seconds), follows && std::abs (length - n * song::beatsPerBar) < 1.0e-6,
                       change ([id, n] (song::Song& s2) { song::stretchClip (s2, id, n * song::beatsPerBar); }));
 
-    menu.addSubMenu (theme::utf8 ("Strekk så klippet varer"), bars);
-    menu.addItem (theme::utf8 ("Dobbelt så langt"), isPossible (now * 2.0), false, setTempo (now * 2.0));
-    menu.addItem (theme::utf8 ("Halvparten så langt"), isPossible (now / 2.0), false, setTempo (now / 2.0));
+    menu.addSubMenu (theme::utf8 ("Fit to length"), bars);
+    menu.addItem (theme::utf8 ("Double length"), isPossible (now * 2.0), false, setTempo (now * 2.0));
+    menu.addItem (theme::utf8 ("Half length"), isPossible (now / 2.0), false, setTempo (now / 2.0));
 }
 
 double parseTempo (const juce::String& text)
@@ -466,10 +445,10 @@ juce::String describe (Session& session, const song::Target& t)
 
     switch (t.kind)
     {
-        case Kind::masterVolume:        return "Master - Volum";
-        case Kind::insertVolume:        return text (s.inserts[(size_t) t.index].name) + " - Volum";
-        case Kind::insertPan:           return text (s.inserts[(size_t) t.index].name) + " - Pan";
-        case Kind::channelVolume:       return text (s.channels[(size_t) t.index].name) + " - Volum";
+        case Kind::masterVolume:        return "Master - Volume";
+        case Kind::insertVolume:        return text (song::getInsertName (s, t.index)) + " - Volume";
+        case Kind::insertPan:           return text (song::getInsertName (s, t.index)) + " - Pan";
+        case Kind::channelVolume:       return text (s.channels[(size_t) t.index].name) + " - Volume";
         case Kind::channelPan:          return text (s.channels[(size_t) t.index].name) + " - Pan";
         case Kind::plugin:              break;
     }
@@ -506,7 +485,7 @@ juce::String describeValue (Session& session, const song::Target& t, double valu
         if (const auto text = (knob.parameter->valueToString (knob.getValue (value)) + " " + knob.parameter->getLabel()).trim(); text.isNotEmpty())
             return text;
 
-    return juce::String (juce::roundToInt (value * 100.0)) + " %";
+    return juce::String (juce::roundToInt (value * 100.0)) + "%";
 }
 
 int addAutomation (Session& session, const song::Target& target)
@@ -548,11 +527,11 @@ void addAutomationItems (juce::PopupMenu& menu, Session& session, const song::Ta
     for (auto& p : s.playlist)
         if (p.kind == song::Placement::Kind::automation && s.automation[(size_t) p.item].target == target)
         {
-            menu.addItem ("Rediger automation", [&session, id = p.id] { session.editCurve (id); });
+            menu.addItem ("Edit automation", [&session, id = p.id] { session.editCurve (id); });
             break;
         }
 
-    menu.addItem ("Lag automation-klipp", [&session, target]
+    menu.addItem ("Create automation clip", [&session, target]
     {
         if (const auto id = addAutomation (session, target); id != 0)
             session.editCurve (id);
@@ -581,7 +560,7 @@ void addAutomationMenu (juce::PopupMenu& menu, Session& session, int id)
     if ((touched >> 32) == id)
         for (auto& parameter : parameters)
             if (parameter.index == (int) (touched & 0xffffffff))
-                menu.addItem ("Automatiser " + parameter.name + theme::utf8 (" (sist endret)"), makeItem (parameter.id));
+                menu.addItem ("Automate " + parameter.name + theme::utf8 (" (last touched)"), makeItem (parameter.id));
 
     // Some have thousands.
     constexpr int perMenu = 30;
@@ -599,12 +578,12 @@ void addAutomationMenu (juce::PopupMenu& menu, Session& session, int id)
             all.addSubMenu (parameters[(size_t) first].name + " ... " + parameters[(size_t) last].name, part);
     }
 
-    menu.addSubMenu ("Automatiser", all, ! parameters.empty());
+    menu.addSubMenu ("Automate", all, ! parameters.empty());
 }
 
 void renameAudio (Session& session, int audio, juce::Component* owner)
 {
-    askForName (owner, theme::utf8 ("Navn på lydklippet"), juce::String::fromUTF8 (session.getSong().audio[(size_t) audio].name.c_str()), [&session, audio] (juce::String name)
+    askForName (owner, theme::utf8 ("Audio clip name"), juce::String::fromUTF8 (session.getSong().audio[(size_t) audio].name.c_str()), [&session, audio] (juce::String name)
     {
         session.change ([&] (song::Song& s)
         {
@@ -616,7 +595,7 @@ void renameAudio (Session& session, int audio, juce::Component* owner)
 
 void renameAutomation (Session& session, int automation, juce::Component* owner)
 {
-    askForName (owner, theme::utf8 ("Navn på automation"), juce::String::fromUTF8 (session.getSong().automation[(size_t) automation].name.c_str()), [&session, automation] (juce::String name)
+    askForName (owner, theme::utf8 ("Automation name"), juce::String::fromUTF8 (session.getSong().automation[(size_t) automation].name.c_str()), [&session, automation] (juce::String name)
     {
         session.change ([&] (song::Song& s)
         {
@@ -628,7 +607,7 @@ void renameAutomation (Session& session, int automation, juce::Component* owner)
 
 void renameTrack (Session& session, int track, juce::Component* owner)
 {
-    askForName (owner, theme::utf8 ("Navn på spor"), juce::String::fromUTF8 (session.getSong().tracks[(size_t) track].name.c_str()), [&session, track] (juce::String name)
+    askForName (owner, theme::utf8 ("Track name"), juce::String::fromUTF8 (session.getSong().tracks[(size_t) track].name.c_str()), [&session, track] (juce::String name)
     {
         session.change ([&] (song::Song& s)
         {
@@ -640,7 +619,7 @@ void renameTrack (Session& session, int track, juce::Component* owner)
 
 void renameChannel (Session& session, int channel, juce::Component* owner)
 {
-    askForName (owner, theme::utf8 ("Navn på kanal"), juce::String::fromUTF8 (session.getSong().channels[(size_t) channel].name.c_str()), [&session, channel] (juce::String name)
+    askForName (owner, theme::utf8 ("Channel name"), juce::String::fromUTF8 (session.getSong().channels[(size_t) channel].name.c_str()), [&session, channel] (juce::String name)
     {
         session.change ([&] (song::Song& s)
         {
@@ -679,24 +658,24 @@ void showKnobMenu (Knob& knob, Session& session)
         menu.addSeparator();
     }
 
-    menu.addItem (theme::utf8 ("Skriv inn verdi …"), [safe]
+    menu.addItem (theme::utf8 ("Enter value…"), [safe]
     {
         if (safe == nullptr)
             return;
 
         const auto value = safe->toTyped != nullptr ? safe->toTyped (safe->getValue()) : safe->getValue();
-        const auto old = juce::String (value, 2).replaceCharacter ('.', ',');
+        const auto old = juce::String (value, 2);
         actions::askForName (safe, safe->getTitle(), old, [safe] (juce::String text)
         {
             if (safe == nullptr || ! text.containsAnyOf ("0123456789"))
                 return;
 
-            // "1,2 kHz" is shown, so it can be typed too.
+            // "1.2 kHz" is shown, so it can be typed too.
             const auto typed = text.replaceCharacter (',', '.').replace (theme::utf8 ("−"), "-").getDoubleValue() * (text.containsIgnoreCase ("k") ? 1000.0 : 1.0);
             safe->setValue (safe->fromTyped != nullptr ? safe->fromTyped (typed) : typed, juce::sendNotificationSync);
         });
     });
-    menu.addItem ("Tilbake til normal", [safe] { if (safe != nullptr) safe->setValue (safe->getDoubleClickReturnValue(), juce::sendNotificationSync); });
+    menu.addItem ("Reset to default", [safe] { if (safe != nullptr) safe->setValue (safe->getDoubleClickReturnValue(), juce::sendNotificationSync); });
     menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (knob));
 }
 }

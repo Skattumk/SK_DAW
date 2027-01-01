@@ -247,18 +247,18 @@ private:
         auto& m = manager;
         const bool ownWindow = m.getLayout().getWindowOf (panel) != 0;
         juce::PopupMenu menu;
-        menu.addItem (manager.getMaximised() == panel ? theme::utf8 ("Gjenopprett") : theme::utf8 ("Maksimer"),
+        menu.addItem (manager.getMaximised() == panel ? theme::utf8 ("Restore") : theme::utf8 ("Maximize"),
                       [&m, panel] { m.toggleMaximised (panel); });
 
         if (ownWindow)
-            menu.addItem (theme::utf8 ("Flytt til hovedvinduet"), [&m, panel] { m.moveToMainWindow (panel); });
+            menu.addItem (theme::utf8 ("Dock in main window"), [&m, panel] { m.moveToMainWindow (panel); });
 
         if (! ownWindow || manager.getLayout().countPanels (manager.getLayout().getWindowOf (panel)) > 1)
-            menu.addItem (theme::utf8 ("Løsne til eget vindu"), [&m, panel] { m.moveToOwnWindow (panel); });
+            menu.addItem (theme::utf8 ("Detach to window"), [&m, panel] { m.moveToOwnWindow (panel); });
 
         menu.addSeparator();
-        menu.addItem (theme::utf8 ("Lås oppsettet"), true, manager.isLocked(), [&m] { m.setLocked (! m.isLocked()); });
-        menu.addItem (theme::utf8 ("Lukk"), [&m, panel] { m.close (panel); });
+        menu.addItem (theme::utf8 ("Lock layout"), true, manager.isLocked(), [&m] { m.setLocked (! m.isLocked()); });
+        menu.addItem (theme::utf8 ("Close"), [&m, panel] { m.close (panel); });
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (menuButton).withDeletionCheck (*this));
     }
 
@@ -270,7 +270,7 @@ private:
     int hovered = -1, pressed = -1;
     bool pressedTab = false;
     juce::Component::SafePointer<juce::Component> toolbar;
-    HeaderButton menuButton { theme::Icon::more, "Vindusmeny" }, closeButton { theme::Icon::close, "Lukk" };
+    HeaderButton menuButton { theme::Icon::more, "Window menu" }, closeButton { theme::Icon::close, "Close" };
 };
 
 //==============================================================================
@@ -371,7 +371,7 @@ public:
         {
             g.setColour (theme::textDim);
             g.setFont (theme::font (14.0f));
-            g.drawFittedText (theme::utf8 ("Ingen vinduer er åpne.\nÅpne dem fra Vis-menyen, eller velg et oppsett."), getLocalBounds(),
+            g.drawFittedText (theme::utf8 ("No panels are open.\nOpen them from the View menu, or choose a layout."), getLocalBounds(),
                               juce::Justification::centred, 2);
         }
     }

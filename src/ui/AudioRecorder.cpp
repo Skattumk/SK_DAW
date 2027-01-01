@@ -243,7 +243,7 @@ juce::Result AudioRecorder::open (const Input& input)
     auto* type = manager.getCurrentDeviceTypeObject();
 
     if (type == nullptr || manager.getCurrentAudioDevice() == nullptr)
-        return juce::Result::fail (juce::String::fromUTF8 ("Fant ikke noe lydkort. Velg et under Valg > Lydenhet."));
+        return juce::Result::fail (juce::String::fromUTF8 ("No audio device found. Select one under Options > Audio settings."));
 
     const auto names = type->getDeviceNames (true);
 
@@ -264,10 +264,10 @@ juce::Result AudioRecorder::open (const Input& input)
 
         // Not the user's choice of sound card, so it is not saved, and the microphone is not opened the next time.
         const auto error = manager.setAudioDeviceSetup (setup, false);
-        return error.isNotEmpty() || isOpen() ? error : juce::String::fromUTF8 ("Lydkortet har ingen inngang som er i bruk.");
+        return error.isNotEmpty() || isOpen() ? error : juce::String::fromUTF8 ("The audio device has no active input.");
     };
 
-    auto error = names.isEmpty() ? juce::String::fromUTF8 ("Fant ingen mikrofon eller annen inngang.") : tryChannels (input.channel, input.stereo ? 2 : 1);
+    auto error = names.isEmpty() ? juce::String::fromUTF8 ("No microphone or other input found.") : tryChannels (input.channel, input.stereo ? 2 : 1);
 
     // Another card than when the channel was chosen
     if (error.isNotEmpty() && ! names.isEmpty() && (input.channel > 0 || input.stereo))
@@ -343,7 +343,7 @@ juce::Result AudioRecorder::start (const juce::File& target, double delay)
     auto* device = manager.getCurrentAudioDevice();
 
     if (! isOpen())
-        return juce::Result::fail (juce::String::fromUTF8 ("Inngangen er ikke åpen."));
+        return juce::Result::fail (juce::String::fromUTF8 ("The input is not open."));
 
     const auto numChannels = juce::jmin (2, device->getActiveInputChannels().countNumberOfSetBits());
     const auto rate = device->getCurrentSampleRate();
@@ -354,13 +354,13 @@ juce::Result AudioRecorder::start (const juce::File& target, double delay)
     std::unique_ptr<juce::OutputStream> stream = target.createOutputStream();
 
     if (stream == nullptr)
-        return juce::Result::fail (juce::String::fromUTF8 ("Kan ikke skrive til ") + target.getFullPathName());
+        return juce::Result::fail (juce::String::fromUTF8 ("Cannot write to ") + target.getFullPathName());
 
     juce::WavAudioFormat format;
     auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (numChannels).withBitsPerSample (24));
 
     if (writer == nullptr)
-        return juce::Result::fail (juce::String::fromUTF8 ("Kan ikke lage lydfilen."));
+        return juce::Result::fail (juce::String::fromUTF8 ("Cannot create the audio file."));
 
     take = std::make_unique<Take> (std::move (writer), target, numChannels, rate, delay + device->getInputLatencyInSamples() / rate);
 

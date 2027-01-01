@@ -525,7 +525,7 @@ double Session::findTempo (const std::string& sound, const juce::String& name)
 
         if (after.startsWith ("bpm") || before.endsWith ("bpm"))
             named.push_back (bpm);
-        else if (alone == 0.0 && canBeAlone && ! hasUnit && ! after.startsWith ("sek") && ! after.startsWith ("min") && bpm >= 60.0 && bpm <= 200.0 && isLoop (bpm))
+        else if (alone == 0.0 && canBeAlone && ! hasUnit && ! after.startsWith ("sek") && ! after.startsWith ("sec") && ! after.startsWith ("min") && bpm >= 60.0 && bpm <= 200.0 && isLoop (bpm))
             alone = bpm;
     }
 
@@ -808,7 +808,7 @@ song::Song createDemoSong()
     song::Song s;
     s.bpm = 124.0;
     s.masterDb = -4.0;
-    s.inserts = { { "Trommer", -1.5 }, { "Perc", -8.2, 0.25 }, { "Bass", -4.2 }, { "Keys", -7.1, -0.35 }, { "Lead", -8.6, 0.3 } };
+    s.inserts = { { "Drums", -1.5 }, { "Perc", -8.2, 0.25 }, { "Bass", -4.2 }, { "Keys", -7.1, -0.35 }, { "Lead", -8.6, 0.3 } };
     s.channels = { { "Kick", 0, "kick", 0.0 }, { "Snare", 0, "snare", -1.0 }, { "Hat", 0, "hat", -4.0, 0.25 }, { "Open hat", 0, "openhat", -6.0, -0.3 },
                    { "Clap", 0, "clap", -3.0, 0.1 }, { "Perc", 1, "perc", -2.0, 0.45 }, { "Crash", 0, "crash", -6.0, -0.2 }, { "Shaker", 1, "shaker", 0.0, 0.2 },
                    { "Bass", 2, "synth:bass" }, { "Keys", 3, "synth:keys" }, { "Lead", 4, "synth:lead" } };
@@ -837,7 +837,7 @@ song::Song createDemoSong()
     };
 
     s.patterns = {
-        drums ("Trommer", 0, { "9...9...9...9..5", "....9.......9..3", "8.5.8.5.8.5.8.64", "..7...7...7...7.", "............8...",
+        drums ("Drums", 0, { "9...9...9...9..5", "....9.......9..3", "8.5.8.5.8.5.8.64", "..7...7...7...7.", "............8...",
                                "...5......7..4..", "................", ".4.6.4.6.4.6.4.6" }),
         drums ("Fill", 0, { "9...9...9.9.9.99", "....9..4....9.79", "7777777777777777", "................", "....8.......8...",
                             "..........5.6.7.", "9...............", "................" }),
@@ -845,15 +845,15 @@ song::Song createDemoSong()
                             "..8..5....8..5.3", "................", "6.4.6.4.6.4.6.46" }),
         melody ("Bass", 2, 8, { { 0, 3, 41 }, { 3, 3, 41 }, { 6, 2, 48 }, { 8, 3, 37 }, { 11, 3, 37 }, { 14, 2, 44 }, { 16, 3, 44 }, { 19, 3, 44 },
                                 { 22, 2, 39 }, { 24, 4, 39 }, { 28, 2, 39 }, { 30, 2, 36 } }),
-        melody ("Akkorder", 3, 9, { { 0, 7, 53 }, { 0, 7, 56 }, { 0, 7, 60 }, { 8, 6, 49 }, { 8, 6, 53 }, { 8, 6, 56 }, { 16, 7, 56 }, { 16, 7, 60 },
+        melody ("Chords", 3, 9, { { 0, 7, 53 }, { 0, 7, 56 }, { 0, 7, 60 }, { 8, 6, 49 }, { 8, 6, 53 }, { 8, 6, 56 }, { 16, 7, 56 }, { 16, 7, 60 },
                                     { 16, 7, 63 }, { 24, 4, 51 }, { 24, 4, 55 }, { 24, 4, 58 }, { 29, 3, 51 }, { 29, 3, 55 }, { 29, 3, 58 } }),
         melody ("Lead", 4, 10, { { 0, 2, 72 }, { 3, 1, 75 }, { 4, 4, 77 }, { 10, 2, 73 }, { 12, 3, 72 }, { 16, 2, 72 }, { 19, 1, 75 }, { 20, 3, 80 },
                                  { 24, 2, 79 }, { 26, 2, 77 }, { 28, 4, 75 } }) };
 
-    s.tracks = { { "Trommer" }, { "Perc" }, { "Bass" }, { "Keys" }, { "Lead" } };
+    s.tracks = { { "Drums" }, { "Perc" }, { "Bass" }, { "Keys" }, { "Lead" } };
 
     for (int i = 6; i <= 20; ++i)
-        s.tracks.push_back ({ "Spor " + std::to_string (i) });
+        s.tracks.push_back ({});
 
     int id = 1;
     const auto place = [&] (int pattern, int track, std::initializer_list<int> bars)

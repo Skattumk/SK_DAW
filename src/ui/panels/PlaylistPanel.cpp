@@ -118,8 +118,8 @@ namespace
             pan.getProperties().set ("bipolar", true);
             pan.onValueChange = [this] { change ([v = pan.getValue()] (song::Audio& x) { x.pan = v; }); };
 
-            for (auto& i : session.getSong().inserts)
-                insert.addItem (juce::String::fromUTF8 (i.name.c_str()) + " ", insert.getNumItems() + 1);
+            for (int i = 0; i < (int) session.getSong().inserts.size(); ++i)
+                insert.addItem (juce::String::fromUTF8 (song::getInsertName (session.getSong(), i).c_str()) + " ", i + 1);
 
             insert.setSelectedItemIndex (a.insert, juce::dontSendNotification);
             insert.onChange = [this] { change ([i = insert.getSelectedItemIndex()] (song::Audio& x) { x.insert = juce::jmax (0, i); }); };
@@ -144,9 +144,9 @@ namespace
         {
             g.setFont (theme::font (12.0f));
             g.setColour (theme::textDim);
-            g.drawText ("Volum", 8, 6, 62, 16, juce::Justification::centred);
+            g.drawText ("Volume", 8, 6, 62, 16, juce::Justification::centred);
             g.drawText ("Pan", 70, 6, 62, 16, juce::Justification::centred);
-            g.drawText ("Mixer-spor", 140, 6, 96, 16, juce::Justification::centredLeft);
+            g.drawText ("Mixer track", 140, 6, 96, 16, juce::Justification::centredLeft);
             g.setColour (theme::text);
             g.drawText (volume.textFromValueFunction (volume.getValue()), 8, 76, 62, 16, juce::Justification::centred);
         }
@@ -164,7 +164,7 @@ namespace
 
         Session& session;
         const int audio;
-        Knob volume { session, "Volum", -60.0, 6.0, 0.0, false }, pan { session, "Pan", -1.0, 1.0, 0.0, true };
+        Knob volume { session, "Volume", -60.0, 6.0, 0.0, false }, pan { session, "Pan", -1.0, 1.0, 0.0, true };
         juce::ComboBox insert;
     };
 
@@ -238,7 +238,7 @@ namespace
                 g.fillRect (0, y + laneHeight - 1, headerWidth, 1);
                 g.setColour (heard ? theme::text : theme::textDim);
                 g.setFont (theme::font (13.0f, true));
-                g.drawText (juce::String::fromUTF8 (song.tracks[(size_t) i].name.c_str()), 14, y, headerWidth - 70, laneHeight, juce::Justification::centredLeft);
+                g.drawText (juce::String::fromUTF8 (song::getTrackName (song, i).c_str()), 14, y, headerWidth - 70, laneHeight, juce::Justification::centredLeft);
             }
         }
 
@@ -267,14 +267,14 @@ namespace
                     juce::PopupMenu menu;
                     const auto count = (int) session.getSong().tracks.size();
                     const auto edit = [this] (std::function<void (song::Song&)> f) { return [this, f = std::move (f)] { session.change (f); }; };
-                    menu.addItem (theme::utf8 ("Gi nytt navn …"), [this, lane] { actions::renameTrack (session, lane, this); });
+                    menu.addItem (theme::utf8 ("Rename…"), [this, lane] { actions::renameTrack (session, lane, this); });
                     menu.addSeparator();
-                    menu.addItem ("Nytt spor over", edit ([lane] (song::Song& s) { song::insertTrack (s, lane); }));
-                    menu.addItem ("Nytt spor under", edit ([lane] (song::Song& s) { song::insertTrack (s, lane + 1); }));
-                    menu.addItem ("Flytt opp", lane > 0, false, edit ([lane] (song::Song& s) { song::moveTrack (s, lane, lane - 1); }));
-                    menu.addItem ("Flytt ned", lane + 1 < count, false, edit ([lane] (song::Song& s) { song::moveTrack (s, lane, lane + 1); }));
+                    menu.addItem ("Insert track above", edit ([lane] (song::Song& s) { song::insertTrack (s, lane); }));
+                    menu.addItem ("Insert track below", edit ([lane] (song::Song& s) { song::insertTrack (s, lane + 1); }));
+                    menu.addItem ("Move up", lane > 0, false, edit ([lane] (song::Song& s) { song::moveTrack (s, lane, lane - 1); }));
+                    menu.addItem ("Move down", lane + 1 < count, false, edit ([lane] (song::Song& s) { song::moveTrack (s, lane, lane + 1); }));
                     menu.addSeparator();
-                    menu.addItem ("Slett sporet og klippene", count > 1, false, edit ([lane] (song::Song& s) { song::removeTrack (s, lane); }));
+                    menu.addItem ("Delete track and its clips", count > 1, false, edit ([lane] (song::Song& s) { song::removeTrack (s, lane); }));
                     menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
                 }
 
@@ -605,11 +605,11 @@ namespace
                 menu.addItem (std::move (item));
             };
             const bool any = ! selected.empty();
-            add ("Marker alle klipp", "Ctrl+A", true, [this] { handleKey (juce::KeyPress ('a', ctrl, 0)); });
-            add ("Kopier klipp", "Ctrl+C", any, [this] { handleKey (juce::KeyPress ('c', ctrl, 0)); });
-            add ("Lim inn klipp", "Ctrl+V", true, [this] { handleKey (juce::KeyPress ('v', ctrl, 0)); });
-            add ("Gjenta klipp", "Ctrl+B", any, [this] { handleKey (juce::KeyPress ('b', ctrl, 0)); });
-            add (theme::utf8 ("Gjør klippene uavhengige"), "Ctrl+U", any, [this] { makeUnique(); });
+            add ("Select all clips", "Ctrl+A", true, [this] { handleKey (juce::KeyPress ('a', ctrl, 0)); });
+            add ("Copy clips", "Ctrl+C", any, [this] { handleKey (juce::KeyPress ('c', ctrl, 0)); });
+            add ("Paste clips", "Ctrl+V", true, [this] { handleKey (juce::KeyPress ('v', ctrl, 0)); });
+            add ("Duplicate clips", "Ctrl+B", any, [this] { handleKey (juce::KeyPress ('b', ctrl, 0)); });
+            add (theme::utf8 ("Make clips unique"), "Ctrl+U", any, [this] { makeUnique(); });
         }
 
     private:
@@ -708,32 +708,32 @@ namespace
 
             if (isAudio)
             {
-                menu.addItem (theme::utf8 ("Volum, pan og mixer-spor …"), [this, id] { if (const auto* q = findId (id)) showAudioSettings (*q); });
-                menu.addItem (theme::utf8 ("Gi nytt navn …"), [this, item] { if (item < (int) session.getSong().audio.size()) actions::renameAudio (session, item, this); });
+                menu.addItem (theme::utf8 ("Volume, pan and routing…"), [this, id] { if (const auto* q = findId (id)) showAudioSettings (*q); });
+                menu.addItem (theme::utf8 ("Rename…"), [this, item] { if (item < (int) session.getSong().audio.size()) actions::renameAudio (session, item, this); });
                 juce::PopupMenu tempo;
                 actions::addTempoItems (tempo, session, id, this);
-                menu.addSubMenu ("Tempo og lengde", tempo);
-                menu.addItem ("Vis filen", [this, item] { if (item < (int) session.getSong().audio.size()) session.getSoundFile (session.getSong().audio[(size_t) item].sound).revealToUser(); });
+                menu.addSubMenu ("Tempo and length", tempo);
+                menu.addItem ("Show file", [this, item] { if (item < (int) session.getSong().audio.size()) session.getSoundFile (session.getSong().audio[(size_t) item].sound).revealToUser(); });
             }
             else if (p.kind == song::Placement::Kind::automation)
             {
-                menu.addItem ("Rediger kurven", [this, id] { if (findId (id) != nullptr) session.editCurve (id); });
-                menu.addItem (theme::utf8 ("Gi nytt navn …"), [this, item] { if (item < (int) session.getSong().automation.size()) actions::renameAutomation (session, item, this); });
+                menu.addItem ("Edit curve", [this, id] { if (findId (id) != nullptr) session.editCurve (id); });
+                menu.addItem (theme::utf8 ("Rename…"), [this, item] { if (item < (int) session.getSong().automation.size()) actions::renameAutomation (session, item, this); });
             }
             else
             {
                 session.selectPattern (item);
-                menu.addItem ("Rediger patternet", [this, item] { session.selectPattern (item); openPattern(); });
-                menu.addItem (theme::utf8 ("Gi patternet nytt navn …"), [this, item] { session.selectPattern (item); actions::renamePattern (session, this); });
+                menu.addItem ("Edit pattern", [this, item] { session.selectPattern (item); openPattern(); });
+                menu.addItem (theme::utf8 ("Rename pattern…"), [this, item] { session.selectPattern (item); actions::renamePattern (session, this); });
             }
 
             menu.addSeparator();
-            menu.addItem (theme::utf8 ("Gjør uavhengig av de andre"), [this, ids] { selected = ids; makeUnique(); });
-            menu.addItem ("Demp", true, p.mute, [this, ids, on = ! p.mute]
+            menu.addItem (theme::utf8 ("Make unique"), [this, ids] { selected = ids; makeUnique(); });
+            menu.addItem ("Mute", true, p.mute, [this, ids, on = ! p.mute]
             {
                 session.change ([&] (song::Song& s) { for (auto& q : s.playlist) q.mute = ids.count (q.id) > 0 ? on : q.mute; });
             });
-            menu.addItem ("Slett", [this, ids] { session.change ([&] (song::Song& s) { song::removeClips (s.playlist, ids); }); });
+            menu.addItem ("Delete", [this, ids] { session.change ([&] (song::Song& s) { song::removeClips (s.playlist, ids); }); });
             menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
         }
 
@@ -799,7 +799,7 @@ namespace
             session.endGesture();
 
             if (! failed.isEmpty())
-                juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle ("Kan ikke lese lyden")
+                juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle ("Cannot read audio")
                                                   .withMessage (failed.joinIntoString ("\n", 0, 12)).withButton ("OK", 0).withAssociatedComponent (this), [] (int) {});
         }
 
@@ -1207,7 +1207,7 @@ namespace
                         // Until there is a copy, it has the wrong pitch, and that should not be a riddle.
                         const auto state = session.getCopyState (p.id);
                         using State = stretcher::Copy::State;
-                        const auto text = state == State::waiting ? theme::utf8 ("strekkes …") : state == State::failed ? "kan ikke strekkes"
+                        const auto text = state == State::waiting ? theme::utf8 ("stretching…") : state == State::failed ? "cannot stretch"
                                                                                                : actions::describeTempo (audio.bpm) + theme::utf8 (" → ") + actions::describeTempo (song.bpm);
                         g.setFont (theme::font (11.0f));
                         g.drawText (text, title.removeFromRight (state == State::failed ? 100.0f : 74.0f).withTrimmedRight (6.0f), juce::Justification::centredRight, false);
@@ -1260,7 +1260,7 @@ namespace
             g.fillRect (b.withHeight (15.0f));
             g.setColour (juce::Colours::white);
             g.setFont (theme::font (12.0f, true));
-            g.drawText ("Tar opp", b.withHeight (15.0f).withTrimmedLeft (6.0f), juce::Justification::centredLeft, false);
+            g.drawText ("Recording", b.withHeight (15.0f).withTrimmedLeft (6.0f), juce::Justification::centredLeft, false);
 
             // One column for each pixel, with the loudest of what is in it.
             const auto area = b.withTrimmedTop (16.0f).withTrimmedBottom (2.0f);
@@ -1315,7 +1315,7 @@ namespace
             {
                 g.setColour (ink);
                 g.setFont (theme::font (12.0f));
-                g.drawText ("Filen mangler", area.reduced (6.0f, 0.0f), juce::Justification::centredLeft, false);
+                g.drawText ("File missing", area.reduced (6.0f, 0.0f), juce::Justification::centredLeft, false);
                 return;
             }
 
@@ -1533,7 +1533,7 @@ namespace
         PatternChooser chooser { session };
         ToolButtons tools { Tool::draw, Tool::paint, Tool::remove, Tool::mute, Tool::slice, Tool::select };
         SnapButton snapButton { 4.0 };
-        KeyButton zoomOut { theme::Icon::zoomOut, "Zoom ut (Ctrl + hjul)" }, zoomIn { theme::Icon::zoomIn, "Zoom inn (Ctrl + hjul)" };
+        KeyButton zoomOut { theme::Icon::zoomOut, "Zoom out (Ctrl+wheel)" }, zoomIn { theme::Icon::zoomIn, "Zoom in (Ctrl+wheel)" };
         Toolbar toolbar { *this };
 
         double beatWidth = 17.5, scrollX = 0.0, scrollY = 0.0;

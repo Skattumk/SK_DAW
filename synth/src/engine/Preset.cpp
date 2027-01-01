@@ -54,6 +54,16 @@ bool readNumber (std::string_view s, float& out)
     return r.ec == std::errc() && r.ptr == s.data() + s.size() && std::isfinite (out);
 }
 
+/** The categories had Norwegian names until 2027, and people have sounds of their own in them. */
+std::string toEnglish (std::string category)
+{
+    static constexpr std::pair<const char*, const char*> names[] { { "Tangenter", "Keys" }, { "Klokker", "Bells" }, { "Trommer", "Drums" }, { "Effekter", "FX" } };
+    for (const auto& [old, now] : names)
+        if (category == old)
+            return now;
+    return category;
+}
+
 void readLine (std::string_view line, Preset& p)
 {
     const auto space = line.find (' ');
@@ -64,7 +74,7 @@ void readLine (std::string_view line, Preset& p)
     while (! rest.empty() && rest.front() == ' ') rest.remove_prefix (1);
     if (key == "id")            p.id = cleanText (rest, 64);
     else if (key == "name")     p.name = cleanText (rest, 64);
-    else if (key == "category") p.category = cleanText (rest, 32);
+    else if (key == "category") p.category = toEnglish (cleanText (rest, 32));
     else if (key == "about")    p.about = cleanText (rest, 200);
     else if (const int i = findParam (key); i >= 0)
     {

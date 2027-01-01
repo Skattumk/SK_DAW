@@ -362,7 +362,7 @@ void testSizes()
             for (int y = 5; y < p.getHeight(); y += p.getHeight() / 20)
                 for (int x = 5; x < p.getWidth(); x += p.getWidth() / 20)
                     colours.insert (p.getPixelAt (x, y).getARGB());
-            check (colours.size() > 120, "page " + juce::String (page) + " is drawn at " + juce::String (percent) + " %");
+            check (colours.size() > 120, "page " + juce::String (page) + " is drawn at " + juce::String (percent) + "%");
         }
     }
     // A song from a large screen that is opened on a small one.
@@ -542,7 +542,7 @@ void testVst3()
     juce::MemoryBlock state;
     plugin->getStateInformation (state);
     check (state.getSize() > 50, "it has a state");
-    auto* tail = byName["Hale"];
+    auto* tail = byName["Tail"];
     tail->setValueNotifyingHost (1.0f);
     render (*plugin, 50);
     juce::MemoryBlock changed;

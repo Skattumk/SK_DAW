@@ -45,7 +45,7 @@ AudioRecorder::Input Recorder::getInput() const
     return { settings.getValue ("recordDevice"), juce::jlimit (0, 63, settings.getIntValue ("recordChannel")), settings.getBoolValue ("recordStereo") };
 }
 
-juce::String Recorder::getInsertName() const        { return settings.getValue ("recordInsert", "Opptak"); }
+juce::String Recorder::getInsertName() const        { return settings.getValue ("recordInsert", "Recordings"); }
 
 void Recorder::setInput (const AudioRecorder::Input& input)
 {
@@ -71,8 +71,8 @@ bool Recorder::openInput()
     const auto result = audio.open (getInput());
 
     if (result.failed())
-        tell (juce::String::fromUTF8 ("Får ikke åpnet inngangen til opptak.\n\n") + result.getErrorMessage()
-                + juce::String::fromUTF8 ("\n\nHøyreklikk på opptaksknappen for å velge en annen. I Windows må apper også ha lov til å bruke mikrofonen: Innstillinger > Personvern > Mikrofon."));
+        tell (juce::String::fromUTF8 ("Cannot open the recording input.\n\n") + result.getErrorMessage()
+                + juce::String::fromUTF8 ("\n\nRight-click the Record button to choose another input. Windows must also allow apps to use the microphone: Settings > Privacy & security > Microphone."));
 
     return result.wasOk();
 }
@@ -736,19 +736,19 @@ bool Recorder::startFile()
     auto& sound = take->sound;
 
     if (folder == juce::File())
-        folder = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("SK_DAW").getChildFile ("Opptak");
+        folder = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("SK_DAW").getChildFile ("Recordings");
 
     sound.file = juce::File();
     sound.pieces.clear();
     sound.start = take->start;
 
     for (int i = 1; sound.file == juce::File() || sound.file.exists(); ++i)
-        sound.file = folder.getChildFile ("Opptak " + juce::String (i) + ".wav");
+        sound.file = folder.getChildFile ("Recording " + juce::String (i) + ".wav");
 
     const auto result = audio.start (sound.file, session.getOutputDelay());
 
     if (result.failed())
-        tell (juce::String::fromUTF8 ("Får ikke tatt opp lyd.\n\n") + result.getErrorMessage());
+        tell (juce::String::fromUTF8 ("Cannot record audio.\n\n") + result.getErrorMessage());
 
     return result.wasOk();
 }
@@ -835,7 +835,7 @@ void Recorder::insert (const Sound& sound)
     if (! isWritten)
     {
         unmuteLast();
-        return tell (juce::String::fromUTF8 ("Opptaket kom ikke inn i playlisten. Det som ble tatt opp, ligger her:\n\n") + sound.file.getFullPathName());
+        return tell (juce::String::fromUTF8 ("The recording could not be added to the playlist. The audio was saved here:\n\n") + sound.file.getFullPathName());
     }
 
     last = { sound.start, path, clips, {} };
@@ -883,7 +883,7 @@ void Recorder::goOnAfterProblem()
     whenFree ([this] { session.finishRecording(); });
     audio.restoreOutput();
     changed();
-    tell (juce::String::fromUTF8 (isFull ? "Opptaket stoppet, for filen kan ikke skrives. Er disken full?" : "Opptaket stoppet, for lydkortet forsvant.")
-            + juce::String::fromUTF8 ("\n\nDet som var tatt opp til da, er tatt vare på."));
+    tell (juce::String::fromUTF8 (isFull ? "Recording stopped because the file could not be written. Is the disk full?" : "Recording stopped because the audio device was disconnected.")
+            + juce::String::fromUTF8 ("\n\nEverything recorded up to that point has been kept."));
 }
 }

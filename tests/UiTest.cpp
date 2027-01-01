@@ -642,7 +642,7 @@ namespace
         check ("Each stroke is one step to undo", session.getSong() == before);
         drag ({ at (3.0, 0.2), at (4.5, 0.2) });
         check ("A stroke past the end does not make the pattern longer", session.getSong().patterns[0].lengthBeats == 4.0 && getAt (bend, 3.9) < -0.5);
-        check ("The other wheel has a lane of its own", choose ("Mod-hjul"));
+        check ("The other wheel has a lane of its own", choose ("Mod wheel"));
         drag ({ at (0.0, 1.0), at (1.0, 1.0) });
         check ("... from the bottom", getAt (modulation, 0.5) == 1.0 && getAt (bend, 0.5) == 0.0 && getAt (modulation, 1.5) == 0.0);
         check ("A dot shows which ones are used", choose (juce::String::fromUTF8 ("Pitch bend •")));
@@ -677,7 +677,7 @@ namespace
         };
         session.change ([&] (song::Song& s) { s.patterns.push_back ({ "Wheel", 4.0 }); s.patterns.back().wheels[{ 0, modulation }] = { { 1.0, 0.5 } }; });
         session.selectPattern (1);
-        check ("A pattern with only a wheel shows it", getShown().startsWith ("Mod-hjul"), getShown());
+        check ("A pattern with only a wheel shows it", getShown().startsWith ("Mod wheel"), getShown());
         session.selectPattern (0);
         check ("... and the others go on as before", getShown() == "Velocity", getShown());
     }
@@ -718,7 +718,7 @@ namespace
         check ("Only what can be opened again tomorrow", ! drop.isInterestedInFileDrag ({ "/x/song.wma" }));
         check ("A dropped file becomes an audio clip on the grid", song.playlist.size() == 1 && song.playlist[0].kind == song::Placement::Kind::audio && song.playlist[0].startBeat == 4.0
                                                                     && song.playlist[0].track == 1 && song::getLength (song, song.playlist[0]) == 24.0 && song.audio[0].name == "vokal");
-        check ("... on a mixer track of its own", song.inserts[(size_t) song.audio[0].insert].name == "Lyd" && song.inserts.size() == empty.inserts.size() + 1);
+        check ("... on a mixer track of its own", song.inserts[(size_t) song.audio[0].insert].name == "Audio" && song.inserts.size() == empty.inserts.size() + 1);
 
         // The shape is read in the background. There is a click every half beat, and nothing in between.
         std::set<juce::uint32> colours;
@@ -790,16 +790,16 @@ namespace
             return false;
         };
         const auto natural = song::getLength (song);
-        check ("Audio without a known tempo is as it was", song.audio[0].bpm == 0.0 && ! choose (theme::utf8 ("Behold tonehøyden")));
-        check ("It can follow the tempo from now on", choose (theme::utf8 ("Følg tempoet i låten")) && song.audio[0].bpm == 120.0 && std::abs (song::getLength (song) - natural) < 1.0e-9);
+        check ("Audio without a known tempo is as it was", song.audio[0].bpm == 0.0 && ! choose (theme::utf8 ("Preserve pitch")));
+        check ("It can follow the tempo from now on", choose (theme::utf8 ("Follow song tempo")) && song.audio[0].bpm == 120.0 && std::abs (song::getLength (song) - natural) < 1.0e-9);
         session.change ([] (song::Song& s) { s.bpm = 60.0; });
         check ("... and then it lasts as many beats", std::abs (song::getLength (song) - natural) < 1.0e-9);
-        check ("It can be stretched to a number of bars", choose ("8 takter") && std::abs (song::getLength (song) - 32.0) < 1.0e-9 && choose (theme::utf8 ("Halvparten så langt")) && std::abs (song::getLength (song) - 16.0) < 1.0e-9);
-        check ("... and go along like a record", choose (theme::utf8 ("Behold tonehøyden")) && ! song.audio[0].keepsPitch);
+        check ("It can be stretched to a number of bars", choose ("8 takter") && std::abs (song::getLength (song) - 32.0) < 1.0e-9 && choose (theme::utf8 ("Half length")) && std::abs (song::getLength (song) - 16.0) < 1.0e-9);
+        check ("... and go along like a record", choose (theme::utf8 ("Preserve pitch")) && ! song.audio[0].keepsPitch);
         const auto parse = [] (const char* text) { return ui::actions::parseTempo (theme::utf8 (text)); };
         check ("A tempo can be written in many ways", parse ("128") == 128.0 && parse ("ca 128") == 128.0 && parse ("92,5 bpm") == 92.5 && parse (" 174.25") == 174.25
                                                         && parse ("") == 0.0 && parse ("fort") == 0.0 && parse ("5") == 0.0 && parse ("99999") == 0.0);
-        check ("Then it can be as it was again", choose (theme::utf8 ("Følg tempoet i låten")) && song.audio[0].bpm == 0.0);
+        check ("Then it can be as it was again", choose (theme::utf8 ("Follow song tempo")) && song.audio[0].bpm == 0.0);
 
         // Small movements, and clips that are off the grid
         session.openSong (empty);
@@ -1006,10 +1006,10 @@ namespace
 
             return false;
         };
-        check ("The menu of a point makes a step, and a line again", choose (zoomed (9.0, 0.5), "Hold verdien til neste punkt") && points()[1].bend == song::hold && song::getValue (points(), 11.9) == points()[1].value
-                                                                       && choose (zoomed (9.0, 0.5), "Linje til neste punkt") && points()[1].bend == 0.0);
-        check ("... and deletes the point", choose (zoomed (9.0, 0.5), "Slett punktet") && points().size() == 4 && points()[1].beat == 12.0);
-        check ("The last point has no line to change", ! choose (zoomed (18.0, 0.7), "Hold verdien til neste punkt"));
+        check ("The menu of a point makes a step, and a line again", choose (zoomed (9.0, 0.5), "Hold value until next point") && points()[1].bend == song::hold && song::getValue (points(), 11.9) == points()[1].value
+                                                                       && choose (zoomed (9.0, 0.5), "Line to next point") && points()[1].bend == 0.0);
+        check ("... and deletes the point", choose (zoomed (9.0, 0.5), "Delete point") && points().size() == 4 && points()[1].beat == 12.0);
+        check ("The last point has no line to change", ! choose (zoomed (18.0, 0.7), "Hold value until next point"));
 
         // The next clip for the same knob
         session.change ([] (song::Song& s) { s.playlist.push_back (s.playlist[0]); s.playlist[1].id = 99; s.playlist[1].startBeat = 21.0; });
@@ -1017,10 +1017,10 @@ namespace
         check ("A clip never gets longer than to the next one for the same knob", length() == 21.0 && points().size() == 5, juce::String (length()));
 
         while (points().size() > 1)
-            if (const auto size = points().size(); ! choose (zoomed (points()[0].beat, points()[0].value), "Slett punktet") || points().size() != size - 1)
+            if (const auto size = points().size(); ! choose (zoomed (points()[0].beat, points()[0].value), "Delete point") || points().size() != size - 1)
                 break;
 
-        check ("The last one stays", points().size() == 1 && ! choose (zoomed (points()[0].beat, points()[0].value), "Slett punktet"), juce::String ((int) points().size()));
+        check ("The last one stays", points().size() == 1 && ! choose (zoomed (points()[0].beat, points()[0].value), "Delete point"), juce::String ((int) points().size()));
 
         for (int i = 0; i < 19; ++i)
             session.undo();
@@ -1054,7 +1054,7 @@ namespace
         ui::TypingKeyboard typing (session);
         ui::TransportBar bar (session, recorder, typing);
 
-        for (auto* name : { "Fil", "Rediger", "Legg til", "Vis", "Oppsett", "Valg", "Hjelp" })
+        for (auto* name : { "File", "Edit", "Add", "View", "Layout", "Options", "Help" })
             bar.addMenu (name, [] { return juce::PopupMenu(); });
 
         juce::String overlap;

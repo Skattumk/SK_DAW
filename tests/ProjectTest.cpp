@@ -148,8 +148,8 @@ namespace
         });
 
         // A recording in the playlist, beside the project, and one that no clip plays any more
-        const auto recording = writeSound (folder.getChildFile ("song/Opptak/Opptak 1.wav"));
-        ui::actions::addAudio (session, recording.getFullPathName().toStdString(), "Opptak 1", 4.0, 7);
+        const auto recording = writeSound (folder.getChildFile ("song/Recordings/Recording 1.wav"));
+        ui::actions::addAudio (session, recording.getFullPathName().toStdString(), "Recording 1", 4.0, 7);
         const auto gone = ui::actions::addAudio (session, far.getFullPathName().toStdString(), "Slettet", 8.0, 7);
         session.change ([gone] (song::Song& s) { song::removeClips (s.playlist, { gone }); });
         const auto file = folder.getChildFile ("song/song.skdaw");
@@ -163,7 +163,7 @@ namespace
         check ("... and the sound is found there", session.getSoundFile (session.getSong().channels[0].sound) == moved.getChildFile ("lyder").getChildFile (near.getFileName()));
 
         check ("... and so is a recording in the playlist", session.getSong().audio.size() == 1
-                                                              && session.getSoundFile (session.getSong().audio[0].sound) == moved.getChildFile ("Opptak").getChildFile ("Opptak 1.wav"));
+                                                              && session.getSoundFile (session.getSong().audio[0].sound) == moved.getChildFile ("Recordings").getChildFile ("Recording 1.wav"));
 
         far.deleteFile();
         project.open (moved.getChildFile ("song.skdaw"));
@@ -321,7 +321,7 @@ namespace
             session.openSong (tempoSong);
             waitFor ([&] { return result.has_value(); }, 30000);
             const bool isWhole = result && result->wasOk() && std::abs (readWav (options.file, rate).getNumSamples() - 162254) < 3;       // if it had time to begin
-            check ("An export that has not begun ends when the song is closed", isWhole || (result && result->getErrorMessage().contains ("lukket")), result ? result->getErrorMessage() : "never");
+            check ("An export that has not begun ends when the song is closed", isWhole || (result && result->getErrorMessage().contains ("closed")), result ? result->getErrorMessage() : "never");
         }
 
         // Reload what was left by the previous export when the next one fails.
@@ -965,7 +965,7 @@ namespace
 
         const auto getFirst = [&] (const char* group) { return std::find_if (groups.begin(), groups.end(), [group] (auto& g) { return g.name == group; })->sounds.at (0); };
         const auto [bass, bassName] = getFirst ("Bass");
-        const auto [bell, bellName] = getFirst ("Klokker");
+        const auto [bell, bellName] = getFirst ("Bells");
         ui::actions::addChannel (session, bass, bassName);
         ui::actions::fillSteps (session, 4);
         const auto channel = (size_t) session.getChannel();

@@ -173,7 +173,7 @@ double frequencyOf (const std::vector<float>& x, size_t from, size_t n, double r
 }
 
 double hz (double note) { return 440 * std::pow (2.0, (note - 69) / 12); }
-int homeNote (const Preset& p) { return p.category == "Bass" ? 36 : (p.category == "Klokker" ? 72 : 60); }
+int homeNote (const Preset& p) { return p.category == "Bass" ? 36 : (p.category == "Bells" ? 72 : 60); }
 
 //==============================================================================
 const Preset& preset (const char* id)
@@ -201,13 +201,13 @@ void testPresets()
 
         bool wheel = false;
         for (int s = 0; s < numSlots; ++s) wheel = wheel || (int (p.values[size_t (P::slot (s, 0))]) == srcWheel && int (p.values[size_t (P::slot (s, 1))]) != dstNone && p.values[size_t (P::slot (s, 2))] != 0);
-        check (wheel || p.category == "Start", who + ": the mod wheel does something");
+        check (wheel || p.category == "Init", who + ": the mod wheel does something");
 
         player.use (p.values);
         const int root = homeNote (p), hold = 48000 * 5 / 2;
         const auto one = player.play (48000, 48000 * 4, 512, { { 0, root, 1 }, { hold, root, 0 } });
         const double level = one.loudness();
-        const bool drum = p.category == "Trommer";
+        const bool drum = p.category == "Drums";
         check (one.finite(), who + ": finite");
         // Low notes do not end on a whole period, so a little is left even without DC.
         check (std::abs (one.mean()) < 0.002, who + ": no DC, but " + juce::String (one.mean(), 5));
@@ -280,7 +280,7 @@ void testTuning()
     // The presets that play notes must play them in tune. Drift and flat batteries are part of some of them.
     for (const auto& p : Processor::factory())
     {
-        if (p.category == "Trommer" || p.category == "Effekter") continue;
+        if (p.category == "Drums" || p.category == "FX") continue;
         // One falls while it sounds, and one is a bunch of keys that is never the same twice.
         if (p.id == "pluck.sprett" || p.id == "bell.nokler") continue;
         player.use (p.values);
@@ -651,7 +651,7 @@ void testMacros()
                 }
                 sum /= weights;
                 if (sum < least) { least = sum; where = juce::String (p.id) + " " + params()[size_t (m)].id + (to > 0 ? " +" : " -"); }
-                check (sum > (p.category == "Bass" || p.category == "Trommer" ? 0.4 : 0.8), juce::String (p.id) + ": " + params()[size_t (m)].id + (to > 0 ? " right" : " left") + " changes only " + juce::String (sum, 2) + " dB");
+                check (sum > (p.category == "Bass" || p.category == "Drums" ? 0.4 : 0.8), juce::String (p.id) + ": " + params()[size_t (m)].id + (to > 0 ? " right" : " left") + " changes only " + juce::String (sum, 2) + " dB");
             }
     }
     std::cout << "  smallest change: " << juce::String (least, 2) << " dB on average (" << where << ")\n";
@@ -686,7 +686,7 @@ void testPlaying()
     const auto before = p.current().values;
     p.rollDice();
     check (p.current().values != before && p.edited(), "the dice changes the sound");
-    check (p.nextUndo() == "terningen" && p.undo() && p.current().values == before && ! p.edited(), "and the change can be undone");
+    check (p.nextUndo() == "dice" && p.undo() && p.current().values == before && ! p.edited(), "and the change can be undone");
 
     // Offline, new tables must be there at once. Live they come from another thread, a moment later.
     p.load (preset ("keys.funker"));
@@ -884,7 +884,7 @@ void testHistory()
     check (! p.undo(), "not in the middle of a drag");
     p.endEdit (sharp);
     const auto mine = p.current().values;
-    check (p.edited() && p.nextUndo() == "Skarp", "a drag is a step: " + p.nextUndo());
+    check (p.edited() && p.nextUndo() == "Bright", "a drag is a step: " + p.nextUndo());
     p.beginEdit (sharp); p.endEdit (sharp);
     p.turnOnce (sharp, p.parameter (sharp).getValue());
 
@@ -905,15 +905,15 @@ void testHistory()
     // The dice, and many settings at once.
     auto many = p.current().values;
     for (int b = 0; b < numBars; ++b) many[size_t (P::bar (0, b))] = 0.25f;
-    p.change ("Orgel", p.current().values, many);
+    p.change ("Organ", p.current().values, many);
     p.rollDice();
-    check (p.nextUndo() == "terningen" && p.undo() && p.current().values == many && p.undo() && p.nextUndo() == "Cutoff", "the dice and many settings are a step each");
+    check (p.nextUndo() == "dice" && p.undo() && p.current().values == many && p.undo() && p.nextUndo() == "Cutoff", "the dice and many settings are a step each");
 
     // The mouse wheel sends many small changes. They are one step, until something else happens.
     p.load (preset ("keys.funker"));
     for (int i = 0; i < 10; ++i) p.turnOnce (sharp, 0.5f + 0.02f * float (i + 1), true);
     p.turnOnce (cutoff, 0.6f, true);
-    check (p.undo() && p.nextUndo() == "Skarp" && p.undo() && p.nextUndo().startsWith ("bytte til"), "turning the wheel is one step");
+    check (p.undo() && p.nextUndo() == "Bright" && p.undo() && p.nextUndo().startsWith ("bytte til"), "turning the wheel is one step");
     p.redo();
     p.turnOnce (sharp, 0.2f, true);
     check (p.undo() && std::abs (p.parameter (sharp).getValue() - 0.7f) < 1.0e-5f, "and a new one after undo");

@@ -33,13 +33,13 @@ juce::String describePosition (double beat)
 
 TransportBar::TransportBar (Session& s, Recorder& r, TypingKeyboard& t) : session (s), recorder (r), typing (t)
 {
-    stopButton = std::make_unique<KeyButton> (theme::Icon::stop, "Stopp", KeyButton::Style::raised);
-    playButton = std::make_unique<KeyButton> (theme::Icon::play, "Spill av eller pause (mellomrom)", KeyButton::Style::raised);
-    recordButton = std::make_unique<KeyButton> (theme::Icon::record, theme::utf8 ("Ta opp det du spiller (R). Høyreklikk for valg"), KeyButton::Style::raised);
+    stopButton = std::make_unique<KeyButton> (theme::Icon::stop, "Stop", KeyButton::Style::raised);
+    playButton = std::make_unique<KeyButton> (theme::Icon::play, "Play / pause (Space)", KeyButton::Style::raised);
+    recordButton = std::make_unique<KeyButton> (theme::Icon::record, theme::utf8 ("Record (R). Right-click for options"), KeyButton::Style::raised);
     recordButton->litColour = theme::recordRed;
-    loopButton = std::make_unique<KeyButton> (theme::Icon::loop, "Gjenta");
-    metronomeButton = std::make_unique<KeyButton> (theme::Icon::metronome, "Metronom (Ctrl+M)");
-    typingButton = std::make_unique<KeyButton> (theme::Icon::keyboard, theme::utf8 ("Spill på tastaturet (Ctrl+T). Høyreklikk for oktav"));
+    loopButton = std::make_unique<KeyButton> (theme::Icon::loop, "Loop");
+    metronomeButton = std::make_unique<KeyButton> (theme::Icon::metronome, "Metronome (Ctrl+M)");
+    typingButton = std::make_unique<KeyButton> (theme::Icon::keyboard, theme::utf8 ("Typing keyboard to piano (Ctrl+T). Right-click for octave"));
 
     for (auto* b : { stopButton.get(), playButton.get(), recordButton.get(), loopButton.get(), metronomeButton.get(), typingButton.get(), &patternMode, &songMode })
         addAndMakeVisible (b);
@@ -191,21 +191,21 @@ void TransportBar::showRecordMenu()
         recorder.setWhat (w);
         recorder.setArmed (true);
     };
-    menu.addSectionHeader ("Hva vil du ta opp?");
-    menu.addItem ("Noter fra tastatur og MIDI", true, recorder.getWhat() == What::notes, [=] { choose (What::notes); });
-    menu.addItem ("Lyd fra mikrofon eller lydkort", true, recorder.getWhat() == What::audio, [=] { choose (What::audio); });
+    menu.addSectionHeader ("Record source");
+    menu.addItem ("Notes from keyboard and MIDI", true, recorder.getWhat() == What::notes, [=] { choose (What::notes); });
+    menu.addItem ("Audio from microphone or audio device", true, recorder.getWhat() == What::audio, [=] { choose (What::audio); });
     menu.addSeparator();
 
     if (recorder.getWhat())
     {
-        menu.addItem ("Tell inn en takt", true, recorder.hasCountIn(), [this] { recorder.setCountIn (! recorder.hasCountIn()); });
-        menu.addItem ("Fest noter til rutenettet", true, recorder.isQuantising(), [this] { recorder.setQuantising (! recorder.isQuantising()); });
+        menu.addItem ("One-bar count-in", true, recorder.hasCountIn(), [this] { recorder.setCountIn (! recorder.hasCountIn()); });
+        menu.addItem ("Quantize notes while recording", true, recorder.isQuantising(), [this] { recorder.setQuantising (! recorder.isQuantising()); });
         menu.addSeparator();
 
         const auto input = recorder.getInput();
         const auto devices = recorder.getAudio().getDevices();
         juce::PopupMenu inputs, channels;
-        inputs.addItem ("Automatisk", true, ! devices.contains (input.device), [this, input] { recorder.setInput ({ {}, input.channel, input.stereo }); });
+        inputs.addItem ("Automatic", true, ! devices.contains (input.device), [this, input] { recorder.setInput ({ {}, input.channel, input.stereo }); });
 
         for (auto& name : devices)
             inputs.addItem (name, true, name == input.device, [this, input, name] { recorder.setInput ({ name, input.channel, input.stereo }); });
@@ -219,20 +219,20 @@ void TransportBar::showRecordMenu()
         channels.addSeparator();
 
         for (int c = 0; c + 1 < count; c += 2)
-            channels.addItem (juce::String (c + 1) + " og " + juce::String (c + 2) + " (stereo)", true, input.stereo && c == input.channel, [this, input, c] { recorder.setInput ({ input.device, c, true }); });
+            channels.addItem (juce::String (c + 1) + " and " + juce::String (c + 2) + " (stereo)", true, input.stereo && c == input.channel, [this, input, c] { recorder.setInput ({ input.device, c, true }); });
 
         juce::PopupMenu inserts;
         const auto insert = recorder.getInsertName();
         const auto addInsert = [&] (const juce::String& name) { inserts.addItem (name, true, name == insert, [this, name] { recorder.setInsertName (name); }); };
-        addInsert ("Opptak");
+        addInsert ("Recordings");
 
         for (auto& i : session.getSong().inserts)
-            if (const auto name = juce::String::fromUTF8 (i.name.c_str()); name != "Opptak")
+            if (const auto name = juce::String::fromUTF8 (i.name.c_str()); name.isNotEmpty() && name != "Recordings")
                 addInsert (name);
 
-        menu.addSubMenu ("Mixer-spor", inserts);
-        menu.addSubMenu ("Mikrofon eller lydkort", inputs);
-        menu.addSubMenu ("Kanal", channels);
+        menu.addSubMenu ("Mixer track", inserts);
+        menu.addSubMenu ("Input device", inputs);
+        menu.addSubMenu ("Input channel", channels);
     }
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (*recordButton).withDeletionCheck (*this));
@@ -243,7 +243,7 @@ void TransportBar::showTypingMenu()
     juce::PopupMenu menu;
 
     for (int octave = 2; octave <= 7; ++octave)
-        menu.addItem ("Z er C" + juce::String (octave) + ", Q er C" + juce::String (octave + 1), true, typing.getOctave() == octave, [this, octave] { typing.setOctave (octave); });
+        menu.addItem ("Z = C" + juce::String (octave) + ", Q = C" + juce::String (octave + 1), true, typing.getOctave() == octave, [this, octave] { typing.setOctave (octave); });
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (*typingButton).withDeletionCheck (*this));
 }
@@ -295,10 +295,10 @@ void TransportBar::paint (juce::Graphics& g)
         g.setFont (theme::font (12.0f));
         g.drawText (name, area, juce::Justification::centredLeft, false);
     };
-    fact (r.removeFromLeft (90), juce::String (session.getSong().bpm, 2).replaceCharacter ('.', ','), "Tempo");
+    fact (r.removeFromLeft (90), juce::String (session.getSong().bpm, 2), "Tempo");
 
     if (r.getWidth() >= 74 && r.getWidth() != 172)
-        fact (r.removeFromLeft (74), "4/4", "Taktart");
+        fact (r.removeFromLeft (74), "4/4", "Time sig.");
 
     if (! meterArea.isEmpty())
     {
@@ -310,7 +310,7 @@ void TransportBar::paint (juce::Graphics& g)
             // What comes in matters more now than what goes out.
             g.setColour (theme::recordRed);
             g.setFont (theme::font (12.0f, true));
-            g.drawText ("Inn", meterArea.getX() + 14, meterArea.getY(), 24, meterArea.getHeight(), juce::Justification::centredLeft, false);
+            g.drawText ("In", meterArea.getX() + 14, meterArea.getY(), 24, meterArea.getHeight(), juce::Justification::centredLeft, false);
             drawMeter (g, { meterArea.getX() + 42, meterArea.getCentreY() - 4, 116, 8 }, juce::Decibels::gainToDecibels (recorder.getInputLevel()), false);
         }
         else
@@ -358,7 +358,7 @@ void TransportBar::mouseDoubleClick (const juce::MouseEvent& e)
     if (! tempoArea.contains (e.getPosition()))
         return;
 
-    actions::askForName (this, "Tempo", juce::String (session.getSong().bpm, 2).replaceCharacter ('.', ','), [this] (juce::String text)
+    actions::askForName (this, "Tempo", juce::String (session.getSong().bpm, 2), [this] (juce::String text)
     {
         if (const auto bpm = text.replaceCharacter (',', '.').getDoubleValue(); bpm > 0.0)
             session.change ([bpm] (song::Song& s) { s.bpm = juce::jlimit (30.0, 300.0, bpm); });

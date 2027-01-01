@@ -444,6 +444,13 @@ namespace
         return a;
     }
 
+    /** Until 2027 the app named every track "Spor 1", "Spor 2" and so on. Now they have no name until they get one. */
+    void dropOldName (std::string& name, size_t index)
+    {
+        if (name == "Spor " + std::to_string (index + 1))
+            name.clear();
+    }
+
     Song toSong (const Value& v)
     {
         Song s;
@@ -457,6 +464,7 @@ namespace
         {
             Insert in;
             take (item, "name", in.name);
+            dropOldName (in.name, s.inserts.size());
             take (item, "volumeDb", in.volumeDb);
             take (item, "pan", in.pan);
             take (item, "mute", in.mute);
@@ -533,6 +541,7 @@ namespace
         {
             Track t;
             take (item, "name", t.name);
+            dropOldName (t.name, s.tracks.size());
             take (item, "mute", t.mute);
             take (item, "solo", t.solo);
             s.tracks.push_back (std::move (t));

@@ -47,7 +47,7 @@ namespace song
     /** One strip in the mixer. */
     struct Insert
     {
-        std::string name;
+        std::string name;           ///< empty until the user or an instrument gives it one. Show getInsertName().
         double volumeDb = 0.0;
         double pan = 0.0;           ///< -1 is left, 1 is right
         bool mute = false, solo = false;
@@ -215,6 +215,19 @@ namespace song
 
         for (auto& a : s.audio)
             f (a.sound);
+    }
+
+    /** Without a name of its own, it is called by its number. That stays right when others are moved or deleted. */
+    inline std::string getInsertName (const Song& s, int i)
+    {
+        const auto& name = s.inserts[(size_t) i].name;
+        return name.empty() ? "Insert " + std::to_string (i + 1) : name;
+    }
+
+    inline std::string getTrackName (const Song& s, int i)
+    {
+        const auto& name = s.tracks[(size_t) i].name;
+        return name.empty() ? "Track " + std::to_string (i + 1) : name;
     }
 
     /** With a solo anywhere, only the soloed ones are heard. Mute always wins. */

@@ -81,7 +81,7 @@ namespace
                 for (int i = 0; i < getNumSteps(); i += 4)
                     g.drawText (juce::String (i + 1), getStepBounds (0, i).withY (0).withHeight (top).toNearestInt().expanded (4, 0), juce::Justification::centred, false);
 
-                g.drawText ("Spor", getWidth() - 14 - insertWidth, 0, insertWidth, top, juce::Justification::centredRight, false);
+                g.drawText ("Mixer", getWidth() - 14 - insertWidth, 0, insertWidth, top, juce::Justification::centredRight, false);
             }
 
             for (int i = 0; i < (int) song.channels.size(); ++i)
@@ -461,12 +461,12 @@ namespace
 
             if (c.instrument)
             {
-                add (theme::utf8 ("Åpne pluginen"), "", true, [this, id = c.instrument->id] { windows.show (id); });
+                add (theme::utf8 ("Open plugin"), "", true, [this, id = c.instrument->id] { windows.show (id); });
                 actions::addAutomationMenu (menu, session, c.instrument->id);
             }
 
-            add (theme::utf8 ("Åpne noter"), "F7", true, openNotes);
-            menu.addSubMenu ("Bytt lyd", createMenu ([this, row] (const std::string& sound, const juce::String& name) { actions::replaceSound (session, row, sound, name); },
+            add (theme::utf8 ("Open piano roll"), "F7", true, openNotes);
+            menu.addSubMenu ("Replace sound", createMenu ([this, row] (const std::string& sound, const juce::String& name) { actions::replaceSound (session, row, sound, name); },
                                                     [this, row] (const juce::PluginDescription& d)
                                                     {
                                                         actions::replaceSound (session, row, d);
@@ -474,20 +474,20 @@ namespace
                                                         if (const auto& instrument = session.getSong().channels[(size_t) row].instrument)
                                                             windows.show (instrument->id);
                                                     }));
-            add (theme::utf8 ("Gi nytt navn …"), "", true, [this, row] { actions::renameChannel (session, row, this); });
+            add (theme::utf8 ("Rename…"), "", true, [this, row] { actions::renameChannel (session, row, this); });
             menu.addSeparator();
 
             for (auto every : { 2, 4, 8 })
-                fill.addItem ("Hvert " + juce::String (every) + ". steg", [this, every] { actions::fillSteps (session, every); });
+                fill.addItem ("Every " + juce::String (every) + " steps", [this, every] { actions::fillSteps (session, every); });
 
-            menu.addSubMenu ("Fyll steps", fill);
-            add ("Kopier steps", "Ctrl+C", getNotes (row) != nullptr, [this] { copySteps(); });
-            add ("Lim inn steps", "Ctrl+V", clipboard.has_value(), [this] { pasteSteps(); });
+            menu.addSubMenu ("Fill steps", fill);
+            add ("Copy steps", "Ctrl+C", getNotes (row) != nullptr, [this] { copySteps(); });
+            add ("Paste steps", "Ctrl+V", clipboard.has_value(), [this] { pasteSteps(); });
             menu.addSeparator();
-            add ("Klon", "Alt+C", true, [this] { actions::cloneChannel (session); });
-            add ("Flytt opp", "Alt+Opp", row > 0, [this, row] { actions::moveChannel (session, row, row - 1); });
-            add ("Flytt ned", "Alt+Ned", row + 1 < (int) session.getSong().channels.size(), [this, row] { actions::moveChannel (session, row, row + 1); });
-            add ("Slett", "Alt+Del", session.getSong().channels.size() > 1, [this] { actions::removeChannel (session); });
+            add ("Clone", "Alt+C", true, [this] { actions::cloneChannel (session); });
+            add ("Move up", "Alt+Up", row > 0, [this, row] { actions::moveChannel (session, row, row - 1); });
+            add ("Move down", "Alt+Down", row + 1 < (int) session.getSong().channels.size(), [this, row] { actions::moveChannel (session, row, row + 1); });
+            add ("Delete", "Alt+Del", session.getSong().channels.size() > 1, [this] { actions::removeChannel (session); });
             menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
         }
 
@@ -497,12 +497,12 @@ namespace
             const auto& song = session.getSong();
 
             for (int i = 0; i < (int) song.inserts.size(); ++i)
-                menu.addItem (juce::String (i + 1) + "  " + juce::String::fromUTF8 (song.inserts[(size_t) i].name.c_str()), true,
+                menu.addItem ((song.inserts[(size_t) i].name.empty() ? juce::String() : juce::String (i + 1) + "  ") + juce::String::fromUTF8 (song::getInsertName (song, i).c_str()), true,
                               song.channels[(size_t) row].insert == i,
                               [this, row, i] { session.change ([row, i] (song::Song& s) { s.channels[(size_t) row].insert = i; }); });
 
             menu.addSeparator();
-            menu.addItem ("Nytt mixer-spor", [this, row]
+            menu.addItem ("New mixer track", [this, row]
             {
                 session.change ([row] (song::Song& s)
                 {
@@ -616,7 +616,7 @@ namespace
             {
                 const auto i = pans.size();
                 pans.push_back (std::make_unique<Knob> (session, "Pan", -1.0, 1.0, 0.0, true));
-                volumes.push_back (std::make_unique<Knob> (session, "Volum", -60.0, 6.0, 0.0, false));
+                volumes.push_back (std::make_unique<Knob> (session, "Volume", -60.0, 6.0, 0.0, false));
                 volumes[i]->setNormalisableRange (knobVolumeRange());
                 pans[i]->textFromValueFunction = describePan;
                 pans[i]->setTypedInPercent();
@@ -691,7 +691,7 @@ namespace
         Session& session;
         PluginWindows& windows;
         std::function<void()> openNotes, searchPlugins;
-        KeyButton addButton { "Legg til kanal", KeyButton::Style::flat };
+        KeyButton addButton { "Add channel", KeyButton::Style::flat };
         std::optional<std::vector<song::Note>> clipboard;
         int clipboardPitch = 60;
         size_t shownRows = 0;
@@ -723,7 +723,7 @@ namespace
             toolbar.addAndMakeVisible (chooser);
             toolbar.addAndMakeVisible (velocity);
             velocity.icon = theme::Icon::velocity;
-            velocity.setTooltip (theme::utf8 ("Vis hvor hardt hvert steg slår. Dra opp eller ned i et steg for å endre det."));
+            velocity.setTooltip (theme::utf8 ("Show step velocity. Drag a step up or down to adjust it."));
             velocity.onClick = [this]
             {
                 velocity.setToggleState (! velocity.getToggleState(), juce::dontSendNotification);

@@ -13,19 +13,19 @@ constexpr float undoX = 664, undoY = 77;
 std::vector<Ink> frontInk (float buttonShift)
 {
     std::vector<Ink> v;
-    static constexpr const char* names[] { "<", ">", "LISTE", "LAGRE", "TERNING" };
+    static constexpr const char* names[] { "<", ">", "SOUNDS", "SAVE", "DICE" };
     for (size_t i = 0; i < 5; ++i)
         v.push_back ({ names[i], 0.5f * (buttons[i].x0 + buttons[i].x1), 238.5f + buttonShift, i < 2 ? 30.0f : 23.0f, 0, i == 4 ? paint : juce::Colour (0xff1b1a1c) });
     if (buttonShift > 0)
         return v;
     v.push_back ({ "SURR", 150, 250, 54, 2.4f });
-    static constexpr const char* macros[] { "SKARP", "RAR", "FEIT", "HALE", "ROM", "BATTERI" };
+    static constexpr const char* macros[] { "BRIGHT", "WEIRD", "FAT", "TAIL", "SPACE", "BATTERY" };
     static constexpr float angles[] { 1, -1, 0.5f, -1.5f, 1.2f, 0.4f };
     for (size_t i = 0; i < 6; ++i)
         v.push_back ({ macros[i], macroX[i], 437.5f, 31, angles[i] });
-    v.push_back ({ "VOLUM", volumeX, 204, 25, -1.4f });
-    v.push_back ({ "LOKK", lidX, 204, 25, 1.6f });
-    v.push_back ({ utf8 ("ikke et leketøy (lenger)"), 926, 246.5f, 26, 1.1f });
+    v.push_back ({ "VOLUME", volumeX, 204, 25, -1.4f });
+    v.push_back ({ "LID", lidX, 204, 25, 1.6f });
+    v.push_back ({ utf8 ("not a toy (anymore)"), 926, 246.5f, 26, 1.1f });
     return v;
 }
 
@@ -91,7 +91,7 @@ FrontDisplay::FrontDisplay (Context& c) : context (c)
 {
     setBounds (juce::Rectangle<float>::leftTopRightBottom (layout::display.x0 + 14, layout::display.y0 + 14, layout::display.x1 - 14, layout::display.y1 - 8).toNearestInt());
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    setTooltip ("Klikk for hele lydlista");
+    setTooltip ("Click to browse all sounds");
 }
 
 void FrontDisplay::refresh()
@@ -154,12 +154,12 @@ void FrontDisplay::paint (juce::Graphics& g)
     {
         const auto p = context.synth.current();
         const auto& bank = Processor::factory();
-        juce::String place = p.category.empty() ? "EGEN LYD" : utf8 (p.category).toUpperCase();
+        juce::String place = p.category.empty() ? "USER SOUND" : utf8 (p.category).toUpperCase();
         for (size_t i = 0; i < bank.size(); ++i)
             if (bank[i].id == p.id && ! p.id.empty())
                 place << "  " << int (i + 1) << "/" << int (bank.size());
         if (context.synth.edited())
-            place << "  ENDRET";
+            place << "  EDITED";
         d.text (place, left, 71);
 
         // The battery: a joke and a warning.
@@ -169,7 +169,7 @@ void FrontDisplay::paint (juce::Graphics& g)
             if (charge * 4 > float (i) + 0.25f)
                 d.block (right - 30 + float (i) * 6, 74, 4, 6);
 
-        const auto name = utf8 (p.name.empty() ? "Uten navn" : p.name);
+        const auto name = utf8 (p.name.empty() ? "Untitled" : p.name);
         const float size = Dots::widthOf (name, 4) <= room ? 4.0f : (Dots::widthOf (name, 3) <= room ? 3.0f : 2.0f);
         d.text (Dots::fit (name, room, size), left, 94 + (4 - size) * 3, size);
 
@@ -195,8 +195,8 @@ void FrontDisplay::paint (juce::Graphics& g)
 Keyboard::Keyboard (Context& c) : context (c)
 {
     setBounds (int (keyLeft) - 6, int (keyTop) - 16, int (15 * keyPitch) + 12, int (keyBottom - keyTop) + 24);
-    setTitle ("Tangenter");
-    setTooltip (utf8 ("Spill med musa. Lengst ned slår du hardest.\nMusehjulet flytter en oktav"));
+    setTitle ("Keyboard");
+    setTooltip (utf8 ("Play with the mouse. Lower on the key is louder.\nThe mouse wheel moves by an octave"));
 }
 
 Keyboard::~Keyboard()
@@ -272,7 +272,7 @@ void Keyboard::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDe
         return;
     lowest = juce::jlimit (0, 96, lowest + (wheelLeft > 0 ? 12 : -12));
     wheelLeft = 0;
-    context.say (utf8 ("Tangentene starter nå på C") + juce::String (lowest / 12), 1500);
+    context.say (utf8 ("The keyboard now starts at C") + juce::String (lowest / 12), 1500);
 }
 
 void Keyboard::refresh()
@@ -343,7 +343,7 @@ Front::Front (Context& c)
     add<ui::Knob> (c, [] { return int (P::volume); }, volumeX, volumeY, []() -> const Images::Part& { return parts::volume; }, 34.0f);
 
     const auto pressedInk = frontInk (3.4f);
-    static constexpr const char* hints[] { "Forrige lyd", "Neste lyd", "Lydlista", "Lagre lyden som din egen", "Kast terningen for en ny variant av lyden.\nHøyreklikk eller Ctrl+Z for å angre" };
+    static constexpr const char* hints[] { "Previous sound", "Next sound", "Sounds", "Save as your own sound", "Roll the dice for a new variation of the sound.\nRight-click or Ctrl+Z to undo" };
     std::array<PictureButton*, 5> b {};
     for (size_t i = 0; i < 5; ++i)
     {
@@ -355,15 +355,15 @@ Front::Front (Context& c)
     b[1]->onClick = [this] { if (onStep) onStep (1); };
     b[2]->onClick = [this] { if (onList) onList(); };
     b[3]->onClick = [this] { if (onSave) onSave(); };
-    b[4]->onClick = [this] { context.synth.rollDice(); context.say (utf8 ("Terningen er kastet. Høyreklikk på den for å angre")); };
+    b[4]->onClick = [this] { context.synth.rollDice(); context.say (utf8 ("Dice rolled. Right-click it to undo")); };
     b[4]->onRightClick = [this] { context.undo (false); };
     add<UndoButton> (c, false, undoX, undoY);
     add<UndoButton> (c, true, undoX + 32, undoY);
 
     auto& lid = add<PictureButton> (c, Box { lidX - 48, lidY - 40, lidX + 48, lidY + 42 }, parts::lidDown, "lid", std::vector<Ink>());
     lid.round = true;
-    lid.setTooltip (utf8 ("Se under lokket.\nDer bestemmer du hvordan lyden er bygd"));
-    lid.setTitle ("Lokk");
+    lid.setTooltip (utf8 ("Open the lid\nto edit how the sound is built"));
+    lid.setTitle ("Lid");
     lid.onClick = [this] { if (onLid) onLid(); };
     display.onClick = [this] { if (onList) onList(); };
 }
@@ -375,7 +375,7 @@ void Front::refresh()
     if (auto now = context.synth.current().category; now != category)
     {
         category = std::move (now);
-        keyboard.setLowest (category == "Bass" ? 24 : (category == "Klokker" ? 60 : 48));
+        keyboard.setLowest (category == "Bass" ? 24 : (category == "Bells" ? 60 : 48));
     }
     display.refresh();
     keyboard.refresh();

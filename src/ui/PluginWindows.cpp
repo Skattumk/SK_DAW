@@ -98,17 +98,17 @@ namespace
         std::vector<std::unique_ptr<Knob>> knobs;
     };
 
-    /** Where the plugin is, for the title: "Klang - Trommer". */
+    /** Where the plugin is, for the title: "Reverb - Insert 2". */
     juce::String describePlace (const song::Song& s, int id)
     {
         for (auto& c : s.channels)
             if (c.instrument && c.instrument->id == id)
                 return juce::String::fromUTF8 (c.name.c_str());
 
-        for (auto& i : s.inserts)
-            for (auto& p : i.effects)
+        for (int i = 0; i < (int) s.inserts.size(); ++i)
+            for (auto& p : s.inserts[(size_t) i].effects)
                 if (p.id == id)
-                    return juce::String::fromUTF8 (i.name.c_str());
+                    return juce::String::fromUTF8 (song::getInsertName (s, i).c_str());
 
         return "Master";
     }
@@ -295,10 +295,10 @@ void PluginWindows::show (int id)
         return;
     }
 
-    juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle ("Finner ikke pluginen")
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::NoIcon).withTitle ("Plugin not found")
                                       .withMessage (juce::String::fromUTF8 (p->name.empty() ? p->type.c_str() : p->name.c_str())
-                                                     + theme::utf8 (" er ikke installert på denne maskinen, eller den startet ikke.\n\nInnstillingene er tatt vare på i prosjektet. "
-                                                                    "Installer pluginen, og velg Søk etter VST3-plugins under Valg."))
+                                                     + theme::utf8 (" is not installed on this computer, or it failed to load.\n\nIts settings are kept in the project. "
+                                                                    "Install the plugin, then choose Options > Scan for VST3 plugins."))
                                       .withButton ("OK", 0).withAssociatedComponent (&mainArea), [] (int) {});
 }
 

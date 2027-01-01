@@ -12,30 +12,30 @@ namespace
         static const std::vector<Effect> table {
             { "eq", "EQ", te::EqualiserPlugin::xmlTypeName,
               { { "loFreq", "Bass", 20.0, 2000.0, 80.0, 200.0, Unit::hertz, "Low-pass freq" }, { "loGain", "Bass", -20.0, 20.0, 0.0, 0.0, Unit::decibel, "Low-pass gain" },
-                { "midFreq1", "Lav mellomtone", 40.0, 16000.0, 500.0, 800.0, Unit::hertz, "Mid freq 1" }, { "midGain1", "Lav mellomtone", -20.0, 20.0, 0.0, 0.0, Unit::decibel, "Mid gain 1" },
-                { "midQ1", "Bredde", 0.1, 4.0, 0.5, 1.0, Unit::plain, "Mid Q 1" },
-                { "midFreq2", "Høy mellomtone", 40.0, 16000.0, 3000.0, 800.0, Unit::hertz, "Mid freq 2" }, { "midGain2", "Høy mellomtone", -20.0, 20.0, 0.0, 0.0, Unit::decibel, "Mid gain 2" },
-                { "midQ2", "Bredde", 0.1, 4.0, 0.5, 1.0, Unit::plain, "Mid Q 2" },
-                { "hiFreq", "Diskant", 1000.0, 20000.0, 10000.0, 6000.0, Unit::hertz, "High-pass freq" }, { "hiGain", "Diskant", -20.0, 20.0, 0.0, 0.0, Unit::decibel, "High-pass gain" } } },
-            { "compressor", "Kompressor", te::CompressorPlugin::xmlTypeName,
-              { { "threshold", "Terskel", 0.01, 1.0, 0.5, 0.18, Unit::threshold, "threshold" }, { "ratio", "Styrke", 0.05, 0.95, 0.5, 0.4, Unit::ratio, "ratio" },
+                { "midFreq1", "Low mid", 40.0, 16000.0, 500.0, 800.0, Unit::hertz, "Mid freq 1" }, { "midGain1", "Low mid", -20.0, 20.0, 0.0, 0.0, Unit::decibel, "Mid gain 1" },
+                { "midQ1", "Width", 0.1, 4.0, 0.5, 1.0, Unit::plain, "Mid Q 1" },
+                { "midFreq2", "High mid", 40.0, 16000.0, 3000.0, 800.0, Unit::hertz, "Mid freq 2" }, { "midGain2", "High mid", -20.0, 20.0, 0.0, 0.0, Unit::decibel, "Mid gain 2" },
+                { "midQ2", "Width", 0.1, 4.0, 0.5, 1.0, Unit::plain, "Mid Q 2" },
+                { "hiFreq", "Treble", 1000.0, 20000.0, 10000.0, 6000.0, Unit::hertz, "High-pass freq" }, { "hiGain", "Treble", -20.0, 20.0, 0.0, 0.0, Unit::decibel, "High-pass gain" } } },
+            { "compressor", "Compressor", te::CompressorPlugin::xmlTypeName,
+              { { "threshold", "Threshold", 0.01, 1.0, 0.5, 0.18, Unit::threshold, "threshold" }, { "ratio", "Ratio", 0.05, 0.95, 0.5, 0.4, Unit::ratio, "ratio" },
                 { "attack", "Attack", 0.3, 200.0, 20.0, 20.0, Unit::milliseconds, "attack" }, { "release", "Release", 10.0, 300.0, 100.0, 100.0, Unit::milliseconds, "release" },
-                { "outputDb", "Ut", -10.0, 24.0, 0.0, 0.0, Unit::decibel, "output gain" } } },
-            { "reverb", "Klang", te::ReverbPlugin::xmlTypeName,
-              { { "roomSize", "Rom", 0.0, 1.0, 0.5, 0.5, Unit::percent, "room size" }, { "damp", "Demping", 0.0, 1.0, 0.5, 0.5, Unit::percent, "damping" },
-                { "width", "Bredde", 0.0, 1.0, 1.0, 0.5, Unit::percent, "width" }, { "wet", "Klang", 0.0, 1.0, 0.25, 0.5, Unit::percent, "wet level" },
-                { "dry", "Original", 0.0, 1.0, 0.5, 0.5, Unit::percent, "dry level" } } },
-            { "delay", "Ekko", te::DelayPlugin::xmlTypeName,
-              { { "length", "Tid", 10.0, 2000.0, 240.0, 350.0, Unit::milliseconds }, { "feedback", "Gjentakelser", -30.0, 0.0, -8.0, -8.0, Unit::decibel, "feedback" },
-                { "mix", "Blanding", 0.0, 1.0, 0.3, 0.5, Unit::percent, "mix proportion" } } },
-            { "lowpass", "Lavpass-filter", te::LowPassPlugin::xmlTypeName, { { "frequency", "Frekvens", 20.0, 20000.0, 4000.0, 1000.0, Unit::hertz, "frequency" } } },
-            { "highpass", "Høypass-filter", te::LowPassPlugin::xmlTypeName, { { "frequency", "Frekvens", 20.0, 20000.0, 150.0, 1000.0, Unit::hertz, "frequency" } } },
+                { "outputDb", "Output", -10.0, 24.0, 0.0, 0.0, Unit::decibel, "output gain" } } },
+            { "reverb", "Reverb", te::ReverbPlugin::xmlTypeName,
+              { { "roomSize", "Room", 0.0, 1.0, 0.5, 0.5, Unit::percent, "room size" }, { "damp", "Damping", 0.0, 1.0, 0.5, 0.5, Unit::percent, "damping" },
+                { "width", "Width", 0.0, 1.0, 1.0, 0.5, Unit::percent, "width" }, { "wet", "Reverb", 0.0, 1.0, 0.25, 0.5, Unit::percent, "wet level" },
+                { "dry", "Dry", 0.0, 1.0, 0.5, 0.5, Unit::percent, "dry level" } } },
+            { "delay", "Delay", te::DelayPlugin::xmlTypeName,
+              { { "length", "Time", 10.0, 2000.0, 240.0, 350.0, Unit::milliseconds }, { "feedback", "Feedback", -30.0, 0.0, -8.0, -8.0, Unit::decibel, "feedback" },
+                { "mix", "Mix", 0.0, 1.0, 0.3, 0.5, Unit::percent, "mix proportion" } } },
+            { "lowpass", "Low-pass filter", te::LowPassPlugin::xmlTypeName, { { "frequency", "Frequency", 20.0, 20000.0, 4000.0, 1000.0, Unit::hertz, "frequency" } } },
+            { "highpass", "High-pass filter", te::LowPassPlugin::xmlTypeName, { { "frequency", "Frequency", 20.0, 20000.0, 150.0, 1000.0, Unit::hertz, "frequency" } } },
             { "chorus", "Chorus", te::ChorusPlugin::xmlTypeName,
-              { { "depthMs", "Dybde", 0.1, 20.0, 3.0, 5.0, Unit::milliseconds }, { "speedHz", "Fart", 0.1, 10.0, 1.0, 1.5, Unit::hertz },
-                { "width", "Bredde", 0.0, 1.0, 0.5, 0.5, Unit::percent }, { "mixProportion", "Blanding", 0.0, 1.0, 0.5, 0.5, Unit::percent } } },
+              { { "depthMs", "Depth", 0.1, 20.0, 3.0, 5.0, Unit::milliseconds }, { "speedHz", "Rate", 0.1, 10.0, 1.0, 1.5, Unit::hertz },
+                { "width", "Width", 0.0, 1.0, 0.5, 0.5, Unit::percent }, { "mixProportion", "Mix", 0.0, 1.0, 0.5, 0.5, Unit::percent } } },
             { "phaser", "Phaser", te::PhaserPlugin::xmlTypeName,
-              { { "depth", "Dybde", 0.0, 12.0, 5.0, 5.0, Unit::plain }, { "rate", "Fart", 0.0, 2.0, 0.4, 0.5, Unit::hertz },
-                { "feedback", "Tilbakekobling", 0.0, 0.99, 0.2, 0.5, Unit::percent } } } };
+              { { "depth", "Depth", 0.0, 12.0, 5.0, 5.0, Unit::plain }, { "rate", "Rate", 0.0, 2.0, 0.4, 0.5, Unit::hertz },
+                { "feedback", "Feedback", 0.0, 0.99, 0.2, 0.5, Unit::percent } } } };
         return table;
     }
 }
@@ -59,11 +59,11 @@ double getValue (const song::Plugin& p, const Control& c)
 
 juce::String describe (const Control& c, double v)
 {
-    const auto number = [] (double d, int decimals) { return juce::String (d, decimals).replaceCharacter ('.', ','); };
+    const auto number = [] (double d, int decimals) { return juce::String (d, decimals); };
 
     switch (c.unit)
     {
-        case Unit::percent:         return juce::String (juce::roundToInt (v * 100.0)) + " %";
+        case Unit::percent:         return juce::String (juce::roundToInt (v * 100.0)) + "%";
         case Unit::decibel:         return (v > 0.0 ? "+" : "") + number (v, 1) + " dB";
         case Unit::hertz:           return v >= 1000.0 ? number (v / 1000.0, 1) + " kHz" : number (v, v < 20.0 ? 2 : 0) + " Hz";
         case Unit::milliseconds:    return number (v, v < 10.0 ? 1 : 0) + " ms";

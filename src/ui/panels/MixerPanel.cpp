@@ -56,7 +56,7 @@ namespace
             addChildComponent (solo);
             mute.setVisible (! isMaster);
             solo.setVisible (! isMaster);
-            mute.setTooltip ("Demp");
+            mute.setTooltip ("Mute");
             solo.setTooltip ("Solo");
             mute.onClick = [this] { change ([] (song::Insert& in) { in.mute = ! in.mute; }); };
             solo.onClick = [this] { change ([] (song::Insert& in) { in.solo = ! in.solo; }); };
@@ -132,10 +132,10 @@ namespace
 
             g.setColour (selected ? theme::textSoft : theme::textDim);
             g.setFont (theme::font (12.0f));
-            g.drawText (isMaster ? juce::String ("Ut") : juce::String (index + 1), r.withY (8).withHeight (16), juce::Justification::centred, false);
+            g.drawText (isMaster ? juce::String ("Out") : juce::String (index + 1), r.withY (8).withHeight (16), juce::Justification::centred, false);
             g.setColour (selected ? juce::Colours::white : theme::text);
             g.setFont (theme::font (12.0f, true));
-            g.drawFittedText (isMaster ? juce::String ("Master") : juce::String::fromUTF8 (getInsert().name.c_str()), r.withY (25).withHeight (16).reduced (2, 0),
+            g.drawFittedText (isMaster ? juce::String ("Master") : juce::String::fromUTF8 (song::getInsertName (session.getSong(), index).c_str()), r.withY (25).withHeight (16).reduced (2, 0),
                               juce::Justification::centred, 1, 0.8f);
 
             if (showsFader (getHeight()))
@@ -164,12 +164,12 @@ namespace
             juce::PopupMenu menu;
 
             if (! isMaster)
-                menu.addItem (theme::utf8 ("Gi nytt navn …"), [this] { actions::renameInsert (session, index, this); });
+                menu.addItem (theme::utf8 ("Rename…"), [this] { actions::renameInsert (session, index, this); });
 
-            menu.addItem ("Nytt mixer-spor", [this] { actions::addInsert (session); });
+            menu.addItem ("New mixer track", [this] { actions::addInsert (session); });
 
             if (! isMaster)
-                menu.addItem ("Slett mixer-sporet", session.getMasterIndex() > 1, false, [this] { actions::removeInsert (session); });
+                menu.addItem ("Delete mixer track", session.getMasterIndex() > 1, false, [this] { actions::removeInsert (session); });
 
             menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
         }
@@ -191,7 +191,7 @@ namespace
         Session& session;
         const int index;
         const bool isMaster;
-        Knob fader { session, "Volum", -90.0, 6.0, 0.0, false };
+        Knob fader { session, "Volume", -90.0, 6.0, 0.0, false };
         Knob pan { session, "Pan", -1.0, 1.0, 0.0, true };
         SmallKey mute { "M", false }, solo { "S", true };
         juce::Rectangle<int> meter;
@@ -217,7 +217,7 @@ namespace
             const auto& list = getList();
             g.setColour (theme::textDim);
             g.setFont (theme::font (12.0f, true));
-            g.drawText ("Effekter - " + (insert < session.getMasterIndex() ? juce::String::fromUTF8 (session.getSong().inserts[(size_t) insert].name.c_str()) : juce::String ("Master")),
+            g.drawText ("Effects - " + (insert < session.getMasterIndex() ? juce::String::fromUTF8 (song::getInsertName (session.getSong(), insert).c_str()) : juce::String ("Master")),
                         getLocalBounds().withHeight (top - 4).withTrimmedLeft (4), juce::Justification::centredLeft);
 
             theme::drawWell (g, getLocalBounds().withTrimmedTop (top).toFloat().reduced (1.0f), 4.0f);
@@ -231,7 +231,7 @@ namespace
                     theme::drawIcon (g, theme::Icon::plus, row.withWidth (row.getHeight()).reduced (6).toFloat(), hovered == i ? theme::text : theme::textDim);
                     g.setColour (hovered == i || isDropping ? theme::text : theme::textDim);
                     g.setFont (theme::font (13.0f));
-                    g.drawText ("Legg til effekt", row.withTrimmedLeft (row.getHeight() + 2), juce::Justification::centredLeft);
+                    g.drawText ("Add effect", row.withTrimmedLeft (row.getHeight() + 2), juce::Justification::centredLeft);
                     break;
                 }
 
@@ -247,7 +247,7 @@ namespace
 
                 g.setColour (! runs ? theme::recordRed.brighter (0.4f) : p.on ? theme::text : theme::textDim);
                 g.setFont (theme::font (13.0f, true));
-                g.drawText (getName (p) + (runs ? juce::String() : juce::String (" (mangler)")), row.withTrimmedLeft (28).withTrimmedRight (26), juce::Justification::centredLeft);
+                g.drawText (getName (p) + (runs ? juce::String() : juce::String (" (missing)")), row.withTrimmedLeft (28).withTrimmedRight (26), juce::Justification::centredLeft);
                 theme::drawIcon (g, theme::Icon::more, row.withLeft (row.getRight() - 26).reduced (5).toFloat(), theme::textDim);
             }
 
@@ -334,7 +334,7 @@ namespace
                 menu.addItem (theme::utf8 (e.name), [this, type = e.type] { add (type); });
 
             menu.addSeparator();
-            actions::addPlugins (menu, "VST3-effekter", session.getPluginLibrary().getEffects(), [this] (const juce::PluginDescription& d) { add (d); }, searchPlugins);
+            actions::addPlugins (menu, "VST3 effects", session.getPluginLibrary().getEffects(), [this] (const juce::PluginDescription& d) { add (d); }, searchPlugins);
             menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
         }
 
@@ -343,13 +343,13 @@ namespace
             const auto& list = getList();
             const auto id = list[(size_t) i].id;
             juce::PopupMenu menu;
-            menu.addItem (theme::utf8 ("Åpne"), [this, id] { windows.show (id); });
+            menu.addItem (theme::utf8 ("Open"), [this, id] { windows.show (id); });
             menu.addSeparator();
-            menu.addItem ("Flytt opp", i > 0, false, [this, id] { actions::moveEffect (session, id, -1); });
-            menu.addItem ("Flytt ned", i + 1 < (int) list.size(), false, [this, id] { actions::moveEffect (session, id, 1); });
+            menu.addItem ("Move up", i > 0, false, [this, id] { actions::moveEffect (session, id, -1); });
+            menu.addItem ("Move down", i + 1 < (int) list.size(), false, [this, id] { actions::moveEffect (session, id, 1); });
             menu.addSeparator();
             actions::addAutomationMenu (menu, session, id);
-            menu.addItem ("Slett", [this, id] { actions::removeEffect (session, id); });
+            menu.addItem ("Delete", [this, id] { actions::removeEffect (session, id); });
             menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this));
         }
 

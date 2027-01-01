@@ -71,15 +71,15 @@ bool Sheet::keyPressed (const juce::KeyPress& k)
 //==============================================================================
 PresetList::PresetList (Context& c) : Sheet (c, parts::paper, listPaper)
 {
-    categories.add ("Alle");
+    categories.add ("All");
     categories.addArray (factoryCategories());
-    categories.add ("Mine egne");
+    categories.add ("User");
     dress (search, c.images, 22);
     search.setBounds (742, 76, 210, 32);
-    search.setTextToShowWhenEmpty (utf8 ("Let etter…"), pen.withAlpha (0.6f));
+    search.setTextToShowWhenEmpty (utf8 ("Search…"), pen.withAlpha (0.6f));
     search.addListener (this);
     addAndMakeVisible (search);
-    setTitle ("Lydlista");
+    setTitle ("Sounds");
     readFolder();
     filter();
 }
@@ -136,7 +136,7 @@ bool PresetList::isLoaded (const Item& item) const
 void PresetList::load (const Item& item)
 {
     if (item.factory >= 0) context.synth.load (Processor::factory()[size_t (item.factory)]);
-    else if (! context.synth.loadFile (item.file)) context.say (utf8 ("Fikk ikke åpnet den lyden"));
+    else if (! context.synth.loadFile (item.file)) context.say (utf8 ("Could not open that sound"));
 }
 
 void PresetList::load (int index)
@@ -176,7 +176,7 @@ int PresetList::rowAt (juce::Point<float> p) const
 void PresetList::paint (juce::Graphics& g)
 {
     Sheet::paint (g);
-    write (g, "Lydlista", 292, 104, 40, marker);
+    write (g, "Sounds", 292, 104, 40, marker);
     g.setColour (pen.withAlpha (0.5f));
     g.fillRect (742.0f, 106.0f, 210.0f, 1.2f);
     const int over = rowAt (mouse);
@@ -192,8 +192,8 @@ void PresetList::paint (juce::Graphics& g)
         write (g, categories[i], 126, y, 24, i == over && mouse.x < 272 ? red : marker);
     }
     const auto link = [&] (int row, const juce::String& s) { write (g, s, 126, firstRule + float (row) * rule, 20, row == over && mouse.x < 272 ? red : pen); };
-    link (rows - 2, "Vis mappa mi");
-    link (rows - 1, "Lukk");
+    link (rows - 2, "Show user folder");
+    link (rows - 1, "Close");
 
     for (int row = 0; row < rows && row + scroll < int (shown.size()); ++row)
     {
@@ -209,7 +209,7 @@ void PresetList::paint (juce::Graphics& g)
         write (g, item.about, listLeft + 268, y, 19, pen, 392);
     }
     if (shown.empty())
-        write (g, searching ? utf8 ("Fant ingenting. Prøv et kortere ord") : utf8 ("Her havner lydene du lagrer selv"), listLeft, firstRule, 24, pen);
+        write (g, searching ? utf8 ("Nothing found. Try a shorter word") : utf8 ("Sounds that you save appear here"), listLeft, firstRule, 24, pen);
     if (int (shown.size()) > rows)
     {
         const float h = rows * rule, size = h * float (rows) / float (shown.size());
@@ -259,7 +259,7 @@ void PresetList::mouseDown (const juce::MouseEvent& e)
     {
         juce::PopupMenu m;
         m.addSectionHeader (item.name);
-        m.addItem (1, "Flytt til papirkurven");
+        m.addItem (1, "Move to Recycle Bin");
         m.showMenuAsync (juce::PopupMenu::Options().withParentComponent (this), [safe = juce::Component::SafePointer<PresetList> (this), file = item.file] (int choice)
         {
             if (safe == nullptr || choice != 1) return;
@@ -313,13 +313,13 @@ bool PresetList::keyPressed (const juce::KeyPress& k)
 //==============================================================================
 SaveNote::SaveNote (Context& c) : Sheet (c, parts::note, notePaper), categories (factoryCategories())
 {
-    categories.removeString ("Start");      // the empty sound is alone there
+    categories.removeString ("Init");      // the empty sound is alone there
     dress (name, c.images, 27);
     name.setBounds (372, 292, 330, 38);
     name.setInputRestrictions (40);
     name.addListener (this);
     addAndMakeVisible (name);
-    setTitle ("Lagre lyd");
+    setTitle ("Save sound");
 }
 
 void SaveNote::open()
@@ -336,13 +336,13 @@ void SaveNote::open()
 void SaveNote::paint (juce::Graphics& g)
 {
     Sheet::paint (g);
-    write (g, "Hva skal lyden hete?", 372, 276, 28, marker);
+    write (g, "Name this sound", 372, 276, 28, marker);
     g.setColour (marker.withAlpha (0.5f));
     g.fillRect (372.0f, 330.0f, 330.0f, 1.4f);
-    write (g, "Kategori:  " + categories[category] + "  >", kind.getX(), 374, 23, kind.contains (mouse) ? red : pen);
+    write (g, "Category:  " + categories[category] + "  >", kind.getX(), 374, 23, kind.contains (mouse) ? red : pen);
     if (problem.isNotEmpty())
         write (g, problem, 372, 404, 19, red, 340);
-    for (const auto& [box, text] : { std::pair { yes, sure ? "Bytt ut" : "Lagre" }, std::pair { no, "Avbryt" } })
+    for (const auto& [box, text] : { std::pair { yes, sure ? "Replace" : "Save" }, std::pair { no, "Cancel" } })
     {
         g.setColour (box.contains (mouse) ? highlight : juce::Colour (0xfffbf3d6));
         g.fillRoundedRectangle (box, 5);
@@ -367,7 +367,7 @@ void SaveNote::save()
     if (! sure && Processor::userFolder().getChildFile (juce::File::createLegalFileName (text).trim() + ".surr").existsAsFile())
     {
         sure = true;
-        problem = utf8 ("Den finnes. Vil du bytte den ut?");
+        problem = utf8 ("This name is taken. Replace it?");
         repaint();
         return;
     }
@@ -377,7 +377,7 @@ void SaveNote::save()
         repaint();
         return;
     }
-    context.say (utf8 ("Lagret. Du finner den under Mine egne i lydlista"));
+    context.say (utf8 ("Saved. You will find it under User in the sound list"));
     if (onClose) onClose();
 }
 }

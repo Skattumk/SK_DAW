@@ -58,7 +58,7 @@ namespace ui
 
             for (int i = 0; i < theme::getNumTones(); ++i)
             {
-                juce::PopupMenu::Item item ("Farge " + juce::String (i + 1));
+                juce::PopupMenu::Item item ("Color " + juce::String (i + 1));
                 item.isTicked = patterns[(size_t) pattern].colour % theme::getNumTones() == i;
                 item.colour = theme::tone (i).chip;
                 item.action = [this, i, pattern] { session.change ([=] (song::Song& s) { s.patterns[(size_t) pattern].colour = i; }); };
@@ -66,7 +66,7 @@ namespace ui
             }
 
             for (auto bars : { 1, 2, 4, 8, 16 })
-                lengths.addItem (juce::String (bars) + (bars == 1 ? " takt" : " takter"), true, patterns[(size_t) pattern].lengthBeats == bars * song::beatsPerBar,
+                lengths.addItem (juce::String (bars) + (bars == 1 ? " bar" : " bars"), true, patterns[(size_t) pattern].lengthBeats == bars * song::beatsPerBar,
                                  [this, bars, pattern] { session.change ([=] (song::Song& s) { song::setLength (s.patterns[(size_t) pattern], bars * song::beatsPerBar); }); });
 
             const auto add = [&menu] (const juce::String& name, const char* key, std::function<void()> f)
@@ -78,13 +78,13 @@ namespace ui
             };
 
             menu.addSeparator();
-            add ("Nytt pattern", "Ctrl+F4", [this] { actions::goToEmptyPattern (session, actions::Pattern::nextEmpty); });
-            add (theme::utf8 ("Gi nytt navn …"), "F2", [this] { actions::renamePattern (session, this); });
-            add ("Klon", "Ctrl+Shift+C", [this] { actions::clonePattern (session); });
-            menu.addSubMenu ("Lengde", lengths);
-            menu.addSubMenu ("Farge", colours);
+            add ("New pattern", "Ctrl+F4", [this] { actions::goToEmptyPattern (session, actions::Pattern::nextEmpty); });
+            add (theme::utf8 ("Rename…"), "F2", [this] { actions::renamePattern (session, this); });
+            add ("Clone", "Ctrl+Shift+C", [this] { actions::clonePattern (session); });
+            menu.addSubMenu ("Length", lengths);
+            menu.addSubMenu ("Color", colours);
             menu.addSeparator();
-            add ("Slett", "Ctrl+Shift+Del", [this] { actions::removePattern (session); });
+            add ("Delete", "Ctrl+Shift+Del", [this] { actions::removePattern (session); });
             menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (*this).withMinimumWidth (220).withDeletionCheck (*this));
         }
 
@@ -103,6 +103,6 @@ namespace ui
 
         Session& session;
         bool isOver = false;
-        KeyButton previous { theme::Icon::left, "Forrige pattern" }, next { theme::Icon::right, "Neste pattern" };
+        KeyButton previous { theme::Icon::left, "Previous pattern" }, next { theme::Icon::right, "Next pattern" };
     };
 }

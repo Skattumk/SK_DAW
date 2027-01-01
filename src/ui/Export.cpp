@@ -43,8 +43,8 @@ void Export::timerCallback()
 
     // Better no file than one with the wrong pitch in it
     if (const auto failed = std::find_if (copies.begin(), copies.end(), [] (auto& c) { return c.second->state == State::failed; }); failed != copies.end())
-        finishLater (juce::Result::fail (theme::utf8 ("Kan ikke strekke «") + juce::String::fromUTF8 (failed->first.c_str())
-                                          + theme::utf8 ("» til tempoet i låten. Er det nok plass på disken? Lyden kan ikke bli lengre enn en time.")));
+        finishLater (juce::Result::fail (theme::utf8 ("Cannot stretch \"") + juce::String::fromUTF8 (failed->first.c_str())
+                                          + theme::utf8 ("\" to the song tempo. Check that there is enough disk space. Stretched audio cannot be longer than one hour.")));
     else
         begin();
 
@@ -57,7 +57,7 @@ void Export::engineWillStop()
     stopTimer();
     session->removeListener (this);
     session = nullptr;
-    finishLater (juce::Result::fail (theme::utf8 ("Låten ble lukket før eksporten var i gang.")));
+    finishLater (juce::Result::fail (theme::utf8 ("The song was closed before the export started.")));
 }
 
 void Export::finishLater (juce::Result result)
@@ -79,7 +79,7 @@ void Export::begin()
     const auto beats = std::ceil (song::getLength (playback) / song::beatsPerBar - 1.0e-6) * song::beatsPerBar;
 
     if (beats <= 0.0)
-        return finishLater (juce::Result::fail (theme::utf8 ("Playlisten er tom. Legg inn et pattern først, eller bytt til Pattern-modus.")));
+        return finishLater (juce::Result::fail (theme::utf8 ("The playlist is empty. Add a pattern first, or switch to Pattern mode.")));
 
     te::Renderer::Parameters p (*edit);
     p.destFile = temporary.getFile();
@@ -123,8 +123,8 @@ void Export::finish (juce::Result result)
 {
     // An old file with the same name is only replaced by a finished one.
     if (result.wasOk() && ! temporary.overwriteTargetFileWithTemporary())
-        result = juce::Result::fail (theme::utf8 ("Kan ikke skrive til ") + temporary.getTargetFile().getFullPathName()
-                                      + theme::utf8 (". Er filen åpen i et annet program?"));
+        result = juce::Result::fail (theme::utf8 ("Cannot write to ") + temporary.getTargetFile().getFullPathName()
+                                      + theme::utf8 (". Is the file open in another program?"));
 
     if (onDone != nullptr)
         onDone (result);

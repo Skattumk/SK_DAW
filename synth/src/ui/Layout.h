@@ -52,47 +52,47 @@ inline constexpr float slotY = 154.0f, slotDy = 44.0f, slotKnobX = 240.0f, sourc
 namespace klosser
 {
 inline constexpr std::array<Knob, 24> knobs { {
-    { "k_tilt", 62.0f, 354.0f, "Helling", false },
-    { "k_oddeven", 146.0f, 354.0f, "Odde / like", false },
-    { "k_comb", 230.0f, 354.0f, "Kam", false },
-    { "k_combsize", 314.0f, 354.0f, "Tetthet", false },
+    { "k_tilt", 62.0f, 354.0f, "Tilt", false },
+    { "k_oddeven", 146.0f, 354.0f, "Odd / even", false },
+    { "k_comb", 230.0f, 354.0f, "Comb", false },
+    { "k_combsize", 314.0f, 354.0f, "Spacing", false },
     { "k_formant", 398.0f, 354.0f, "Formant", false },
-    { "k_formantat", 482.0f, 354.0f, "Sted", false },
-    { "k_stretch", 566.0f, 354.0f, "Strekk", false },
-    { "k_skew", 650.0f, 354.0f, "Skjev", false },
-    { "k_ratio", 62.0f, 440.0f, "Forhold", false },
-    { "k_fine", 146.0f, 440.0f, "Fin", false },
-    { "k_sharp", 230.0f, 440.0f, "Skarphet", false },
-    { "k_vel", 314.0f, 440.0f, "Anslag", false },
+    { "k_formantat", 482.0f, 354.0f, "Position", false },
+    { "k_stretch", 566.0f, 354.0f, "Stretch", false },
+    { "k_skew", 650.0f, 354.0f, "Skew", false },
+    { "k_ratio", 62.0f, 440.0f, "Ratio", false },
+    { "k_fine", 146.0f, 440.0f, "Fine", false },
+    { "k_sharp", 230.0f, 440.0f, "Sharpness", false },
+    { "k_vel", 314.0f, 440.0f, "Velocity", false },
     { "k_pan", 398.0f, 440.0f, "Pan", false },
     { "k_a", 408.0f, 556.0f, "Attack", false },
     { "k_d", 488.0f, 556.0f, "Decay", false },
     { "k_s", 568.0f, 556.0f, "Sustain", false },
     { "k_r", 648.0f, 556.0f, "Release", false },
     { "unison", 744.0f, 556.0f, "Unison", false },
-    { "detune", 828.0f, 556.0f, "Ustemt", false },
-    { "spread", 912.0f, 556.0f, "Bredde", false },
-    { "glide", 996.0f, 556.0f, "Glid", false },
-    { "tune", 750.0f, 634.0f, "Stemming", false },
+    { "detune", 828.0f, 556.0f, "Detune", false },
+    { "spread", 912.0f, 556.0f, "Spread", false },
+    { "glide", 996.0f, 556.0f, "Glide", false },
+    { "tune", 750.0f, 634.0f, "Tune", false },
     { "bend", 825.0f, 634.0f, "Bend", false },
-    { "lowcut", 900.0f, 634.0f, "Bunnkutt", false }
+    { "lowcut", 900.0f, 634.0f, "Low cut", false }
 } };
 inline constexpr std::array<Tile, 3> tiles { {
     { "k_type", { 446.0f, 428.0f, 542.0f, 452.0f }, "Type" },
     { "voices", { 858.0f, 494.0f, 954.0f, 518.0f }, "" },
-    { "phase", { 942.0f, 624.0f, 1050.0f, 648.0f }, "Startfase" }
+    { "phase", { 942.0f, 624.0f, 1050.0f, 648.0f }, "Start phase" }
 } };
 inline constexpr std::array<Toggle, 1> toggles { {
-    { "k_track", 620.0f, 438.0f, "Følg tangent" }
+    { "k_track", 620.0f, 438.0f, "Key track" }
 } };
 inline constexpr std::array<Tape, 2> tapes { {
-    { 766.0f, 113.0f, 116.0f, 28.0f, -1.2f, "MATRISE", 21.0f },
-    { 772.0f, 506.0f, 116.0f, 28.0f, 1.0f, "STEMMER", 21.0f }
+    { 766.0f, 113.0f, 116.0f, 28.0f, -1.2f, "MATRIX", 21.0f },
+    { 772.0f, 506.0f, 116.0f, 28.0f, 1.0f, "VOICES", 21.0f }
 } };
 inline constexpr std::array<Note, 3> notes { {
-    { 78.0f, 145.0f, 420.0f, "Overtoner. Dra i dem, eller tegn på tvers med museknappen nede", 14.0f },
-    { 408.0f, 632.0f, 270.0f, "Konvolutten styrer både hva du hører, og hvor hardt klossen vrir på de andre", 15.0f },
-    { 730.0f, 446.0f, 320.0f, "Raden styrer kolonnen. UT er det du hører", 15.0f }
+    { 78.0f, 145.0f, 420.0f, "Harmonics. Drag them, or draw across with the button held", 14.0f },
+    { 408.0f, 632.0f, 270.0f, "The envelope shapes both what you hear and how hard the block modulates the others", 15.0f },
+    { 730.0f, 446.0f, 320.0f, "Rows modulate columns. OUT is what you hear", 15.0f }
 } };
 inline constexpr std::array<Screen, 2> screens { {
     { "wave", { 512.0f, 164.0f, 676.0f, 312.0f } },
@@ -104,10 +104,10 @@ namespace form
 {
 inline constexpr std::array<Knob, 24> knobs { {
     { "f_cutoff", 446.0f, 186.0f, "Cutoff", true },
-    { "f_res", 548.0f, 186.0f, "Resonans", false },
-    { "f_drive", 636.0f, 186.0f, "Driv", false },
-    { "f_env", 446.0f, 306.0f, "Konvolutt 1", false },
-    { "f_key", 548.0f, 306.0f, "Følg tangent", false },
+    { "f_res", 548.0f, 186.0f, "Resonance", false },
+    { "f_drive", 636.0f, 186.0f, "Drive", false },
+    { "f_env", 446.0f, 306.0f, "Envelope 1", false },
+    { "f_key", 548.0f, 306.0f, "Key track", false },
     { "amp_a", 58.0f, 572.0f, "Attack", false },
     { "amp_d", 110.0f, 572.0f, "Decay", false },
     { "amp_s", 162.0f, 572.0f, "Sustain", false },
@@ -121,37 +121,37 @@ inline constexpr std::array<Knob, 24> knobs { {
     { "e2_s", 606.0f, 572.0f, "Sustain", false },
     { "e2_r", 658.0f, 572.0f, "Release", false },
     { "amp_vel", 58.0f, 651.0f, "", false },
-    { "l1_rate", 744.0f, 284.0f, "Fart", false },
-    { "l1_depth", 828.0f, 284.0f, "Dybde", false },
-    { "l1_fade", 912.0f, 284.0f, "Inntoning", false },
-    { "l2_rate", 744.0f, 580.0f, "Fart", false },
-    { "l2_depth", 828.0f, 580.0f, "Dybde", false },
-    { "l2_fade", 912.0f, 580.0f, "Inntoning", false }
+    { "l1_rate", 744.0f, 284.0f, "Rate", false },
+    { "l1_depth", 828.0f, 284.0f, "Depth", false },
+    { "l1_fade", 912.0f, 284.0f, "Fade-in", false },
+    { "l2_rate", 744.0f, 580.0f, "Rate", false },
+    { "l2_depth", 828.0f, 580.0f, "Depth", false },
+    { "l2_fade", 912.0f, 580.0f, "Fade-in", false }
 } };
 inline constexpr std::array<Tile, 5> tiles { {
     { "f_type", { 34.0f, 318.0f, 200.0f, 346.0f }, "" },
-    { "l1_shape", { 894.0f, 130.0f, 1046.0f, 156.0f }, "Form" },
-    { "l1_sync", { 894.0f, 190.0f, 1046.0f, 216.0f }, "Takt" },
-    { "l2_shape", { 894.0f, 426.0f, 1046.0f, 452.0f }, "Form" },
-    { "l2_sync", { 894.0f, 486.0f, 1046.0f, 512.0f }, "Takt" }
+    { "l1_shape", { 894.0f, 130.0f, 1046.0f, 156.0f }, "Shape" },
+    { "l1_sync", { 894.0f, 190.0f, 1046.0f, 216.0f }, "Sync" },
+    { "l2_shape", { 894.0f, 426.0f, 1046.0f, 452.0f }, "Shape" },
+    { "l2_sync", { 894.0f, 486.0f, 1046.0f, 512.0f }, "Sync" }
 } };
 inline constexpr std::array<Toggle, 2> toggles { {
-    { "l1_common", 1000.0f, 284.0f, "Felles" },
-    { "l2_common", 1000.0f, 580.0f, "Felles" }
+    { "l1_common", 1000.0f, 284.0f, "Global" },
+    { "l2_common", 1000.0f, 580.0f, "Global" }
 } };
 inline constexpr std::array<Tape, 6> tapes { {
     { 84.0f, 111.0f, 100.0f, 28.0f, -1.0f, "FILTER", 21.0f },
-    { 92.0f, 410.0f, 116.0f, 27.0f, 1.0f, "VOLUM", 20.0f },
-    { 330.0f, 410.0f, 136.0f, 27.0f, -0.8f, "KONVOLUTT 1", 20.0f },
-    { 552.0f, 410.0f, 136.0f, 27.0f, 0.7f, "KONVOLUTT 2", 20.0f },
+    { 92.0f, 410.0f, 116.0f, 27.0f, 1.0f, "VOLUME", 20.0f },
+    { 330.0f, 410.0f, 136.0f, 27.0f, -0.8f, "ENVELOPE 1", 20.0f },
+    { 552.0f, 410.0f, 136.0f, 27.0f, 0.7f, "ENVELOPE 2", 20.0f },
     { 768.0f, 111.0f, 92.0f, 28.0f, -1.2f, "LFO 1", 21.0f },
     { 768.0f, 407.0f, 92.0f, 28.0f, 1.1f, "LFO 2", 21.0f }
 } };
 inline constexpr std::array<Note, 4> notes { {
-    { 90.0f, 642.0f, 150.0f, "Anslag: hvor mye det betyr hvor hardt du slår", 15.0f },
-    { 258.0f, 636.0f, 200.0f, "Styrer filteret. Kan også kobles til mer", 15.0f },
-    { 480.0f, 636.0f, 200.0f, "Gjør ingenting før du kobler den under LEDNINGER", 15.0f },
-    { 214.0f, 326.0f, 170.0f, "Du kan dra i skjermen også", 15.0f }
+    { 90.0f, 642.0f, 150.0f, "Velocity: how much it matters how hard you play", 15.0f },
+    { 258.0f, 636.0f, 200.0f, "Controls the filter. Can be wired to more", 15.0f },
+    { 480.0f, 636.0f, 200.0f, "Does nothing until you connect it under WIRES", 15.0f },
+    { 214.0f, 326.0f, 170.0f, "You can also drag in the display", 15.0f }
 } };
 inline constexpr std::array<Screen, 6> screens { {
     { "filter", { 34.0f, 132.0f, 372.0f, 300.0f } },
@@ -166,31 +166,31 @@ inline constexpr std::array<Screen, 6> screens { {
 namespace ledninger
 {
 inline constexpr std::array<Knob, 10> knobs { {
-    { "x_drive", 599.0f, 196.0f, "Mengde", true },
-    { "x_chorus", 781.0f, 190.0f, "Mengde", true },
-    { "x_chorusrate", 781.0f, 294.0f, "Fart", false },
-    { "x_reverb", 969.0f, 190.0f, "Mengde", true },
-    { "x_reverbsize", 924.0f, 294.0f, "Størrelse", false },
+    { "x_drive", 599.0f, 196.0f, "Amount", true },
+    { "x_chorus", 781.0f, 190.0f, "Amount", true },
+    { "x_chorusrate", 781.0f, 294.0f, "Rate", false },
+    { "x_reverb", 969.0f, 190.0f, "Amount", true },
+    { "x_reverbsize", 924.0f, 294.0f, "Size", false },
     { "x_reverbtone", 1014.0f, 294.0f, "Tone", false },
-    { "x_delay", 660.0f, 446.0f, "Mengde", true },
-    { "x_delaytime", 850.0f, 446.0f, "Tid", false },
-    { "x_delayfb", 930.0f, 446.0f, "Gjentak", false },
+    { "x_delay", 660.0f, 446.0f, "Amount", true },
+    { "x_delaytime", 850.0f, 446.0f, "Time", false },
+    { "x_delayfb", 930.0f, 446.0f, "Feedback", false },
     { "x_delaytone", 1010.0f, 446.0f, "Tone", false }
 } };
 inline constexpr std::array<Tile, 2> tiles { {
     { "x_drivetype", { 554.0f, 282.0f, 644.0f, 308.0f }, "Type" },
-    { "x_delaysync", { 718.0f, 432.0f, 808.0f, 458.0f }, "Takt" }
+    { "x_delaysync", { 718.0f, 432.0f, 808.0f, 458.0f }, "Sync" }
 } };
 inline constexpr std::array<Toggle, 0> toggles { {} };
 inline constexpr std::array<Tape, 5> tapes { {
-    { 96.0f, 111.0f, 132.0f, 28.0f, -1.0f, "LEDNINGER", 21.0f },
-    { 570.0f, 113.0f, 86.0f, 28.0f, 1.4f, "DRIV", 21.0f },
+    { 96.0f, 111.0f, 132.0f, 28.0f, -1.0f, "WIRES", 21.0f },
+    { 570.0f, 113.0f, 86.0f, 28.0f, 1.4f, "DRIVE", 21.0f },
     { 764.0f, 113.0f, 110.0f, 28.0f, -1.4f, "CHORUS", 21.0f },
-    { 940.0f, 113.0f, 96.0f, 28.0f, 1.0f, "KLANG", 21.0f },
-    { 566.0f, 386.0f, 82.0f, 28.0f, -1.2f, "EKKO", 21.0f }
+    { 940.0f, 113.0f, 96.0f, 28.0f, 1.0f, "REVERB", 21.0f },
+    { 566.0f, 386.0f, 82.0f, 28.0f, -1.2f, "DELAY", 21.0f }
 } };
 inline constexpr std::array<Note, 1> notes { {
-    { 240.0f, 100.0f, 246.0f, "Fra, hvor mye, og til", 16.0f }
+    { 240.0f, 100.0f, 246.0f, "From, how much, and to", 16.0f }
 } };
 inline constexpr std::array<Screen, 1> screens { {
     { "scope", { 514.0f, 538.0f, 1060.0f, 682.0f } }

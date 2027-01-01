@@ -17,9 +17,9 @@ void Context::undo (bool redo)
 {
     const auto what = redo ? synth.nextRedo() : synth.nextUndo();
     if (redo ? synth.redo() : synth.undo())
-        say ((redo ? "Gjort om igjen: " : "Angret: ") + what, 1800);
+        say ((redo ? "Redone: " : "Undone: ") + what, 1800);
     else if (what.isEmpty())
-        say (utf8 (redo ? "Det er ingenting å gjøre om igjen" : "Det er ingenting å angre"), 1800);
+        say (utf8 (redo ? "Nothing to redo" : "Nothing to undo"), 1800);
 }
 
 //==============================================================================
@@ -163,8 +163,8 @@ void Control::showMenu()
     const auto& info = target().info;
     m.addSectionHeader (utf8 (info.name));
     if (! info.discrete() || info.unit == Unit::whole)
-        m.addItem (1, utf8 ("Skriv inn verdi…"));
-    m.addItem (2, "Tilbake til " + utf8 (info.text (info.def)));
+        m.addItem (1, utf8 ("Enter value…"));
+    m.addItem (2, "Reset to " + utf8 (info.text (info.def)));
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withParentComponent (getParentComponent()),
                      [safe = juce::Component::SafePointer<Control> (this)] (int choice)
                      {
@@ -219,7 +219,7 @@ void Tile::paint (juce::Graphics& g)
         g.fillAll();
     }
     const auto text = context.textOf (param());
-    const bool nothing = target().real() == 0 && (target().info.choices[0] == "Ingen" || target().info.choices[0] == "Av");
+    const bool nothing = target().real() == 0 && (target().info.choices[0] == "None" || target().info.choices[0] == "Off");
     const auto box = getBounds().toFloat();
     // The smaller letters are only for the narrowest displays.
     const float dot = Dots::widthOf (text, 2) <= box.getWidth() - 10 ? 2.0f : 1.75f;
@@ -279,8 +279,8 @@ Bars::Bars (Context& c) : context (c)
 {
     using namespace layout;
     setBounds (juce::Rectangle<float>::leftTopRightBottom (barX - 16, barTop - 18, barX + 15 * barPitch + 16, barBottom + 18).toNearestInt());
-    setTitle ("Overtoner");
-    setTooltip (utf8 ("Overtonene klossen er bygd av. Den første er grunntonen.\nHold museknappen nede og tegn på tvers"));
+    setTitle ("Harmonics");
+    setTooltip (utf8 ("The harmonics of this block. The first one is the fundamental.\nHold the mouse button and draw across"));
     drawn.fill (-1);
 }
 
@@ -352,12 +352,12 @@ void Bars::mouseDown (const juce::MouseEvent& e)
         const int param = paramOf (barAt (e.position.x));
         juce::PopupMenu m;
         m.addSectionHeader (utf8 (params()[size_t (param)].name));
-        m.addItem (1, utf8 ("Skriv inn verdi…"));
+        m.addItem (1, utf8 ("Enter value…"));
         m.addSeparator();
-        m.addItem (2, "Bare grunntonen");
-        m.addItem (3, "Alle opp");
-        m.addItem (4, "Bare odde");
-        m.addItem (5, "Orgel");
+        m.addItem (2, "Fundamental only");
+        m.addItem (3, "All up");
+        m.addItem (4, "Odd only");
+        m.addItem (5, "Organ");
         m.showMenuAsync (juce::PopupMenu::Options().withParentComponent (getParentComponent()), [safe = juce::Component::SafePointer<Bars> (this), param] (int choice)
         {
             if (safe == nullptr || choice == 0) return;
@@ -367,7 +367,7 @@ void Bars::mouseDown (const juce::MouseEvent& e)
             auto values = from;
             for (int b = 0; b < numBars; ++b)
                 values[size_t (safe->paramOf (b))] = choice == 2 ? (b == 0 ? 1.0f : 0.0f) : (choice == 3 ? 1.0f : (choice == 4 ? (b % 2 == 0 ? 1.0f : 0.0f) : organ[b]));
-            safe->context.synth.change ("overtonene", from, values);
+            safe->context.synth.change ("harmonics", from, values);
         });
         return;
     }
@@ -454,7 +454,7 @@ UndoButton::UndoButton (Context& c, bool r, float x, float y) : context (c), red
 {
     setBounds (juce::Rectangle<float> (x - width / 2, y - height / 2, width, height).toNearestInt());
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    setTitle (redo ? utf8 ("Gjør om igjen") : juce::String ("Angre"));
+    setTitle (redo ? utf8 ("Redo") : juce::String ("Undo"));
     setTooltip (getTitle());
 }
 

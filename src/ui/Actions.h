@@ -11,7 +11,7 @@ namespace ui::actions
 
     /** Puts a sound in the playlist, on a mixer track with this name. A new track is made in the playlist if there are too few.
         Returns the id of the clip, or 0 if the file cannot be read. */
-    int addAudio (Session&, const std::string& sound, const juce::String& name, double beat, int track, const juce::String& insertName = "Lyd");
+    int addAudio (Session&, const std::string& sound, const juce::String& name, double beat, int track, const juce::String& insertName = "Audio");
 
     /** Only makes the sound, on a mixer track with this name, and returns its number. The tempo is 0 if it does not follow the song. */
     int addAudio (song::Song&, const std::string& sound, const juce::String& name, double seconds, const juce::String& insertName, double bpm);

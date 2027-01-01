@@ -23,7 +23,7 @@ namespace ui
         std::function<void()> onChange;
 
         juce::File getFile() const                      { return file; }
-        juce::String getName() const                    { return file == juce::File() ? theme::utf8 ("Uten navn") : file.getFileNameWithoutExtension(); }
+        juce::String getName() const                    { return file == juce::File() ? theme::utf8 ("Untitled") : file.getFileNameWithoutExtension(); }
         bool isModified() const;
 
         void startNew();

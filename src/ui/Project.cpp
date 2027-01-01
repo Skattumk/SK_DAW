@@ -23,17 +23,17 @@ namespace
             juce::FileOutputStream out (temporary.getFile());
 
             if (! out.openedOk() || ! out.write (text.data(), text.size()))
-                return juce::Result::fail (theme::utf8 ("Kan ikke skrive til ") + target.getParentDirectory().getFullPathName());
+                return juce::Result::fail (theme::utf8 ("Cannot write to ") + target.getParentDirectory().getFullPathName());
 
             out.flush();
 
             if (out.getStatus().failed())
-                return juce::Result::fail (theme::utf8 ("Kunne ikke skrive hele filen. Er disken full?"));
+                return juce::Result::fail (theme::utf8 ("Could not write the whole file. Is the disk full?"));
         }
 
         return temporary.overwriteTargetFileWithTemporary() ? juce::Result::ok()
-                                                            : juce::Result::fail (theme::utf8 ("Kan ikke erstatte ") + target.getFullPathName()
-                                                                                   + theme::utf8 (". Er den åpen i et annet program?"));
+                                                            : juce::Result::fail (theme::utf8 ("Cannot replace ") + target.getFullPathName()
+                                                                                   + theme::utf8 (". Is it open in another program?"));
     }
 }
 
@@ -78,24 +78,24 @@ void Project::startDemo()
 juce::Result Project::read (const juce::File& f, song::Song& result)
 {
     if (! f.existsAsFile())
-        return juce::Result::fail (theme::utf8 ("Filen finnes ikke lenger:\n") + f.getFullPathName());
+        return juce::Result::fail (theme::utf8 ("The file no longer exists:\n") + f.getFullPathName());
 
     if (f.getSize() > (juce::int64) song::largestFile)
-        return juce::Result::fail (theme::utf8 ("Filen er for stor til å være et SK_DAW-prosjekt."));
+        return juce::Result::fail (theme::utf8 ("The file is too large to be an SK_DAW project."));
 
     juce::MemoryBlock data;
 
     if (! f.loadFileAsData (data))
-        return juce::Result::fail (theme::utf8 ("Kan ikke lese ") + f.getFullPathName());
+        return juce::Result::fail (theme::utf8 ("Cannot read ") + f.getFullPathName());
 
     const auto song = song::fromText (std::string (static_cast<const char*> (data.getData()), data.getSize()));
 
     if (const auto* error = std::get_if<song::FileError> (&song))
     {
         using Kind = song::FileError::Kind;
-        return juce::Result::fail (error->kind == Kind::newer ? theme::utf8 ("Prosjektet er laget med en nyere versjon av SK_DAW.")
-                                    : error->kind == Kind::notASong ? theme::utf8 ("Dette er ikke et SK_DAW-prosjekt.")
-                                    : theme::utf8 ("Filen er ødelagt, eller er ikke et SK_DAW-prosjekt.\n\nDetaljer: ") + juce::String (error->detail));
+        return juce::Result::fail (error->kind == Kind::newer ? theme::utf8 ("This project was made with a newer version of SK_DAW.")
+                                    : error->kind == Kind::notASong ? theme::utf8 ("This is not an SK_DAW project.")
+                                    : theme::utf8 ("The file is damaged, or is not an SK_DAW project.\n\nDetails: ") + juce::String (error->detail));
     }
 
     result = std::get<song::Song> (song);
@@ -197,7 +197,7 @@ juce::Result Project::save (const juce::File& f)
     if (const auto readBack = song::fromText (text); text.size() > song::largestFile || std::holds_alternative<song::FileError> (readBack))
     {
         const auto* error = std::get_if<song::FileError> (&readBack);
-        return juce::Result::fail (theme::utf8 ("Låten kan ikke lagres, for da kunne den ikke åpnes igjen. En plugin husker kanskje for mye.\n\nDetaljer: ")
+        return juce::Result::fail (theme::utf8 ("The song was not saved, because it could not be opened again. A plugin may be storing too much data.\n\nDetails: ")
                                     + juce::String (error != nullptr ? error->detail : "the size of the file"));
     }
 
@@ -291,7 +291,7 @@ juce::StringArray Project::getMissing() const
         lines.add ("Plugin: " + p);
 
     for (auto& s : session.getMissingSounds())
-        lines.add ("Lyd: " + (s.startsWith (missingPrefix) ? s.substring ((int) std::strlen (missingPrefix)) : s));
+        lines.add ("Audio file: " + (s.startsWith (missingPrefix) ? s.substring ((int) std::strlen (missingPrefix)) : s));
 
     return lines;
 }
@@ -356,7 +356,7 @@ juce::Result Project::recover()
     song::Song song;
 
     if (! recovery)
-        return juce::Result::fail (theme::utf8 ("Det finnes ingen kopi å hente."));
+        return juce::Result::fail (theme::utf8 ("There is no recovery copy."));
 
     if (const auto result = read (getRecoveryFile(), song); result.failed())
         return result;
@@ -378,7 +378,7 @@ void Project::setRecoveryAside()
     if (! recovery || getBackupFolder().createDirectory().failed())
         return;
 
-    const auto name = recovery->original == juce::File() ? theme::utf8 ("Uten navn") : recovery->original.getFileNameWithoutExtension();
+    const auto name = recovery->original == juce::File() ? theme::utf8 ("Untitled") : recovery->original.getFileNameWithoutExtension();
 
     if (getRecoveryFile().moveFileTo (getBackupFolder().getNonexistentChildFile (name + recovery->time.formatted (" %Y-%m-%d %H.%M.%S"), extension)))
         settings.removeValue (recoveryKey);

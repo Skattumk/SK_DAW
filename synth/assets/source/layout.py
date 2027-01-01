@@ -26,37 +26,37 @@ PAGES = {
         modes=[(884, 100, 962, 130), (966, 100, 1044, 130)],
         sliders=dict(x0=52, pitch=28.6, top=174, bottom=292),
         lcds=[('wave', 512, 164, 676, 312), ('env', 34, 512, 356, 668)],
-        knobs=[('k_' + p, 62 + i * 84, 354, t, 'm') for i, (p, t) in enumerate((('tilt', 'Helling'), ('oddeven', 'Odde / like'), ('comb', 'Kam'), ('combsize', 'Tetthet'), ('formant', 'Formant'), ('formantat', 'Sted'), ('stretch', 'Strekk'), ('skew', 'Skjev')))]
-            + [('k_' + p, 62 + i * 84, 440, t, 'm') for i, (p, t) in enumerate((('ratio', 'Forhold'), ('fine', 'Fin'), ('sharp', 'Skarphet'), ('vel', 'Anslag'), ('pan', 'Pan')))]
+        knobs=[('k_' + p, 62 + i * 84, 354, t, 'm') for i, (p, t) in enumerate((('tilt', 'Tilt'), ('oddeven', 'Odd / even'), ('comb', 'Comb'), ('combsize', 'Spacing'), ('formant', 'Formant'), ('formantat', 'Position'), ('stretch', 'Stretch'), ('skew', 'Skew')))]
+            + [('k_' + p, 62 + i * 84, 440, t, 'm') for i, (p, t) in enumerate((('ratio', 'Ratio'), ('fine', 'Fine'), ('sharp', 'Sharpness'), ('vel', 'Velocity'), ('pan', 'Pan')))]
             + [('k_' + p, 408 + i * 80, 556, t, 'm') for i, (p, t) in enumerate((('a', 'Attack'), ('d', 'Decay'), ('s', 'Sustain'), ('r', 'Release')))]
-            + [(p, 744 + i * 84, 556, t, 'm') for i, (p, t) in enumerate((('unison', 'Unison'), ('detune', 'Ustemt'), ('spread', 'Bredde'), ('glide', 'Glid')))]
-            + [(p, 750 + i * 75, 634, t, 'm') for i, (p, t) in enumerate((('tune', 'Stemming'), ('bend', 'Bend'), ('lowcut', 'Bunnkutt')))],
+            + [(p, 744 + i * 84, 556, t, 'm') for i, (p, t) in enumerate((('unison', 'Unison'), ('detune', 'Detune'), ('spread', 'Spread'), ('glide', 'Glide')))]
+            + [(p, 750 + i * 75, 634, t, 'm') for i, (p, t) in enumerate((('tune', 'Tune'), ('bend', 'Bend'), ('lowcut', 'Low cut')))],
         matrix=dict(x0=780, y0=194, dx=62, dy=66),
-        tiles=[('k_type', 446, 428, 542, 452, 'Type'), ('voices', 858, 494, 954, 518, ''), ('phase', 942, 624, 1050, 648, 'Startfase')],
-        toggles=[('k_track', 620, 438, 'Følg tangent')],
-        tapes=[(766, 113, 116, 28, -1.2, 'MATRISE', 21), (772, 506, 116, 28, 1.0, 'STEMMER', 21)],
-        notes=[(78, 145, 420, 'Overtoner. Dra i dem, eller tegn på tvers med museknappen nede', 14), (408, 632, 270, 'Konvolutten styrer både hva du hører, og hvor hardt klossen vrir på de andre', 15), (730, 446, 320, 'Raden styrer kolonnen. UT er det du hører', 15)]),
+        tiles=[('k_type', 446, 428, 542, 452, 'Type'), ('voices', 858, 494, 954, 518, ''), ('phase', 942, 624, 1050, 648, 'Start phase')],
+        toggles=[('k_track', 620, 438, 'Key track')],
+        tapes=[(766, 113, 116, 28, -1.2, 'MATRIX', 21), (772, 506, 116, 28, 1.0, 'VOICES', 21)],
+        notes=[(78, 145, 420, 'Harmonics. Drag them, or draw across with the button held', 14), (408, 632, 270, 'The envelope shapes both what you hear and how hard the block modulates the others', 15), (730, 446, 320, 'Rows modulate columns. OUT is what you hear', 15)]),
     'form': dict(
         plates=[('alu', 20, 90, 690, 376), ('cream', 20, 388, 690, 684), ('card', 702, 90, 1060, 684)],
         lcds=[('filter', 34, 132, 372, 300)] + [(f'env{i}', 36 + i * 222, 432, 36 + i * 222 + 194, 530) for i in range(3)] + [(f'lfo{i}', 716, 130 + i * 296, 880, 226 + i * 296) for i in range(2)],
-        knobs=[('f_cutoff', 446, 186, 'Cutoff', 'l'), ('f_res', 548, 186, 'Resonans', 'm'), ('f_drive', 636, 186, 'Driv', 'm'), ('f_env', 446, 306, 'Konvolutt 1', 'm'), ('f_key', 548, 306, 'Følg tangent', 'm')]
+        knobs=[('f_cutoff', 446, 186, 'Cutoff', 'l'), ('f_res', 548, 186, 'Resonance', 'm'), ('f_drive', 636, 186, 'Drive', 'm'), ('f_env', 446, 306, 'Envelope 1', 'm'), ('f_key', 548, 306, 'Key track', 'm')]
             + [(f'{e}_{k}', 58 + c * 222 + i * 52, 572, t, 'm') for c, e in enumerate(('amp', 'e1', 'e2')) for i, (k, t) in enumerate((('a', 'Attack'), ('d', 'Decay'), ('s', 'Sustain'), ('r', 'Release')))]
             + [('amp_vel', 58, 651, '', 'm')]
-            + [(f'l{l + 1}_{k}', 744 + i * 84, 284 + l * 296, t, 'm') for l in range(2) for i, (k, t) in enumerate((('rate', 'Fart'), ('depth', 'Dybde'), ('fade', 'Inntoning')))],
-        tiles=[('f_type', 34, 318, 200, 346, '')] + [(f'l{l + 1}_{k}', 894, 130 + y + l * 296, 1046, 156 + y + l * 296, t) for l in range(2) for k, y, t in (('shape', 0, 'Form'), ('sync', 60, 'Takt'))],
-        toggles=[(f'l{l + 1}_common', 1000, 284 + l * 296, 'Felles') for l in range(2)],
-        tapes=[(84, 111, 100, 28, -1.0, 'FILTER', 21), (92, 410, 116, 27, 1.0, 'VOLUM', 20), (330, 410, 136, 27, -.8, 'KONVOLUTT 1', 20), (552, 410, 136, 27, .7, 'KONVOLUTT 2', 20), (768, 111, 92, 28, -1.2, 'LFO 1', 21), (768, 407, 92, 28, 1.1, 'LFO 2', 21)],
-        notes=[(90, 642, 150, 'Anslag: hvor mye det betyr hvor hardt du slår', 15), (258, 636, 200, 'Styrer filteret. Kan også kobles til mer', 15), (480, 636, 200, 'Gjør ingenting før du kobler den under LEDNINGER', 15), (214, 326, 170, 'Du kan dra i skjermen også', 15)]),
+            + [(f'l{l + 1}_{k}', 744 + i * 84, 284 + l * 296, t, 'm') for l in range(2) for i, (k, t) in enumerate((('rate', 'Rate'), ('depth', 'Depth'), ('fade', 'Fade-in')))],
+        tiles=[('f_type', 34, 318, 200, 346, '')] + [(f'l{l + 1}_{k}', 894, 130 + y + l * 296, 1046, 156 + y + l * 296, t) for l in range(2) for k, y, t in (('shape', 0, 'Shape'), ('sync', 60, 'Sync'))],
+        toggles=[(f'l{l + 1}_common', 1000, 284 + l * 296, 'Global') for l in range(2)],
+        tapes=[(84, 111, 100, 28, -1.0, 'FILTER', 21), (92, 410, 116, 27, 1.0, 'VOLUME', 20), (330, 410, 136, 27, -.8, 'ENVELOPE 1', 20), (552, 410, 136, 27, .7, 'ENVELOPE 2', 20), (768, 111, 92, 28, -1.2, 'LFO 1', 21), (768, 407, 92, 28, 1.1, 'LFO 2', 21)],
+        notes=[(90, 642, 150, 'Velocity: how much it matters how hard you play', 15), (258, 636, 200, 'Controls the filter. Can be wired to more', 15), (480, 636, 200, 'Does nothing until you connect it under WIRES', 15), (214, 326, 170, 'You can also drag in the display', 15)]),
     'ledninger': dict(
         plates=[('card', 20, 90, 500, 684), ('red', 514, 90, 684, 350), ('blue', 696, 90, 866, 350), ('green', 878, 90, 1060, 350), ('yellow', 514, 362, 1060, 524)],
         lcds=[('scope', 514, 538, 1060, 682)],
         slots=dict(y0=154, dy=44, n=12, src=(34, 206), knob=240, dst=(276, 486)),
-        knobs=[('x_drive', 599, 196, 'Mengde', 'l'), ('x_chorus', 781, 190, 'Mengde', 'l'), ('x_chorusrate', 781, 294, 'Fart', 'm'), ('x_reverb', 969, 190, 'Mengde', 'l'), ('x_reverbsize', 924, 294, 'Størrelse', 'm'), ('x_reverbtone', 1014, 294, 'Tone', 'm'),
-               ('x_delay', 660, 446, 'Mengde', 'l'), ('x_delaytime', 850, 446, 'Tid', 'm'), ('x_delayfb', 930, 446, 'Gjentak', 'm'), ('x_delaytone', 1010, 446, 'Tone', 'm')],
-        tiles=[('x_drivetype', 554, 282, 644, 308, 'Type'), ('x_delaysync', 718, 432, 808, 458, 'Takt')],
+        knobs=[('x_drive', 599, 196, 'Amount', 'l'), ('x_chorus', 781, 190, 'Amount', 'l'), ('x_chorusrate', 781, 294, 'Rate', 'm'), ('x_reverb', 969, 190, 'Amount', 'l'), ('x_reverbsize', 924, 294, 'Size', 'm'), ('x_reverbtone', 1014, 294, 'Tone', 'm'),
+               ('x_delay', 660, 446, 'Amount', 'l'), ('x_delaytime', 850, 446, 'Time', 'm'), ('x_delayfb', 930, 446, 'Feedback', 'm'), ('x_delaytone', 1010, 446, 'Tone', 'm')],
+        tiles=[('x_drivetype', 554, 282, 644, 308, 'Type'), ('x_delaysync', 718, 432, 808, 458, 'Sync')],
         toggles=[],
-        tapes=[(96, 111, 132, 28, -1.0, 'LEDNINGER', 21), (570, 113, 86, 28, 1.4, 'DRIV', 21), (764, 113, 110, 28, -1.4, 'CHORUS', 21), (940, 113, 96, 28, 1.0, 'KLANG', 21), (566, 386, 82, 28, -1.2, 'EKKO', 21)],
-        notes=[(240, 100, 246, 'Fra, hvor mye, og til', 16)]),
+        tapes=[(96, 111, 132, 28, -1.0, 'WIRES', 21), (570, 113, 86, 28, 1.4, 'DRIVE', 21), (764, 113, 110, 28, -1.4, 'CHORUS', 21), (940, 113, 96, 28, 1.0, 'REVERB', 21), (566, 386, 82, 28, -1.2, 'DELAY', 21)],
+        notes=[(240, 100, 246, 'From, how much, and to', 16)]),
 }
 
 

@@ -64,7 +64,7 @@ juce::StringArray Parameter::getAllValueStrings() const
 }
 
 //==============================================================================
-Processor::Processor() : AudioProcessor (BusesProperties().withOutput ("Ut", juce::AudioChannelSet::stereo()))
+Processor::Processor() : AudioProcessor (BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo()))
 {
     // The groups in the table become folders in the host's list. Their order is the order of the table.
     std::unique_ptr<juce::AudioProcessorParameterGroup> group;
@@ -343,7 +343,7 @@ void Processor::setChosen (int param, float position)
 
 void Processor::load (const Preset& preset, bool fresh)
 {
-    become ({ preset, preset.values, false }, preset.values, juce::String::fromUTF8 ("bytte til ") + utf8 (preset.name), true, fresh);
+    become ({ preset, preset.values, false }, preset.values, juce::String::fromUTF8 ("switch to ") + utf8 (preset.name), true, fresh);
 }
 
 /** Another sound in place of this one. */
@@ -598,7 +598,7 @@ juce::Result Processor::saveUser (const juce::String& name, const juce::String& 
 {
     const auto fileName = juce::File::createLegalFileName (name.trim()).trim();
     if (fileName.isEmpty() || fileName.startsWithChar ('.'))
-        return juce::Result::fail (juce::String::fromUTF8 ("Gi lyden et navn"));
+        return juce::Result::fail (juce::String::fromUTF8 ("Enter a name for the sound"));
     const auto folder = userFolder();
     if (const auto made = folder.createDirectory(); made.failed())
         return made;
@@ -615,7 +615,7 @@ juce::Result Processor::saveUser (const juce::String& name, const juce::String& 
     // Written beside and moved in place, so that a full disk cannot leave half a file.
     const auto text = toText (p);
     if (! folder.getChildFile (fileName + ".surr").replaceWithData (text.data(), text.size()))
-        return juce::Result::fail (juce::String::fromUTF8 ("Fikk ikke lagret. Er disken full?"));
+        return juce::Result::fail (juce::String::fromUTF8 ("Could not save. Is the disk full?"));
     ++saved;
     {
         const juce::ScopedLock lock (naming);
@@ -662,7 +662,7 @@ void Processor::rollDice()
     for (int i : { P::filter + P::cutoff, P::filter + P::resonance, P::filter + P::filterEnv, P::env1 + 1, P::env2 + 1, P::lfo1 + P::rate, P::lfo2 + P::rate,
                    int (P::detune), P::fx + P::chorus, P::fx + P::delay, P::fx + P::reverb, P::fx + P::drive })
         nudge (i, 0.12f);
-    change ("terningen", from, p.values);
+    change ("dice", from, p.values);
 }
 
 //==============================================================================
@@ -694,7 +694,7 @@ void Processor::setStateInformation (const void* data, int size)
         next.chosen = next.original.values;
     else if (edited > 0)
         next.changedBefore = ! next.edited();
-    become (std::move (next), p.values, juce::String::fromUTF8 ("lyden fra sangen"), false, true);
+    become (std::move (next), p.values, juce::String::fromUTF8 ("sound from song"), false, true);
 }
 
 //============================================================================== What other programs use
