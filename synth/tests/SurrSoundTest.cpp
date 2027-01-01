@@ -922,7 +922,7 @@ void testHistory()
     p.load (preset ("keys.funker"));
     for (int i = 0; i < 10; ++i) p.turnOnce (sharp, 0.5f + 0.02f * float (i + 1), true);
     p.turnOnce (cutoff, 0.6f, true);
-    check (p.undo() && p.nextUndo() == "Bright" && p.undo() && p.nextUndo().startsWith ("bytte til"), "turning the wheel is one step");
+    check (p.undo() && p.nextUndo() == "Bright" && p.undo() && p.nextUndo().startsWith ("switch to"), "turning the wheel is one step");
     p.redo();
     p.turnOnce (sharp, 0.2f, true);
     check (p.undo() && std::abs (p.parameter (sharp).getValue() - 0.7f) < 1.0e-5f, "and a new one after undo");
