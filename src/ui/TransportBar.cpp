@@ -326,7 +326,7 @@ void TransportBar::paint (juce::Graphics& g)
 
     g.setColour (theme::textDim);
     g.setFont (theme::font (12.0f));
-    g.drawText ("CPU " + juce::String (shownCpu) + " %", master.getX() - 62, 0, 56, getHeight(), juce::Justification::centred, false);
+    g.drawText ("CPU " + juce::String (shownCpu) + "%", master.getX() - 62, 0, 56, getHeight(), juce::Justification::centred, false);
 }
 
 void TransportBar::mouseMove (const juce::MouseEvent& e)
@@ -347,6 +347,12 @@ void TransportBar::mouseDrag (const juce::MouseEvent& e)
     if (tempoAtDragStart <= 0.0)
         return;
 
+    if (! isUnbounded && e.getDistanceFromDragStart() > 2 && e.source.canDoUnboundedMovement())
+    {
+        isUnbounded = true;
+        e.source.enableUnboundedMouseMovement (true);
+    }
+
     // Whole beats per minute, or hundredths with Shift.
     const auto distance = -e.getDistanceFromDragStartY();
     const auto bpm = e.mods.isShiftDown() ? tempoAtDragStart + distance * 0.01 : std::round (tempoAtDragStart + distance * 0.25);
@@ -365,8 +371,15 @@ void TransportBar::mouseDoubleClick (const juce::MouseEvent& e)
     });
 }
 
-void TransportBar::mouseUp (const juce::MouseEvent&)
+void TransportBar::mouseUp (const juce::MouseEvent& e)
 {
+    if (std::exchange (isUnbounded, false))
+    {
+        const auto start = e.source.getLastMouseDownPosition();
+        e.source.enableUnboundedMouseMovement (false);
+        juce::Desktop::setMousePosition (start.roundToInt());
+    }
+
     if (tempoAtDragStart > 0.0)
         session.endGesture();
 

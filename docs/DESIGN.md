@@ -39,4 +39,5 @@ Geist, regular and semibold, comes with the app. Digits have the same width, so 
 - A floating window belongs to the main one: it stays above it, is minimised with it, and has no button of its own on the taskbar. It keeps its place when the main window moves.
 - Closing remembers the place until the app is closed, so opening again puts the panel back where it was.
 - A panel must work in any size. When it gets small, drop the least important controls first; never let them overlap.
+- Do not stop the user with a dialog for a name or a value. Use `actions::askForName()`.
 - Show no button that does nothing. A feature that is missing is simply not there yet.

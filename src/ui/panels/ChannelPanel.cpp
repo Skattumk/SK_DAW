@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "ui/Actions.h"
 #include "ui/EditTools.h"
+#include "ui/HintBar.h"
 #include "ui/Panels.h"
 #include "ui/PatternChooser.h"
 
@@ -27,6 +28,7 @@ namespace
                             [this] (const juce::PluginDescription& d) { addPlugin (d); })
                     .showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addButton).withDeletionCheck (*this));
             };
+            setHint (*this, theme::utf8 ("Click a step to turn it on or off  ·  Right-click a name for more  ·  Double-click a name to open the piano roll or the plugin"));
             session.addListener (this);
             songChanged();
         }

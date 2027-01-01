@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "ui/EditTools.h"
+#include "ui/HintBar.h"
 #include "ui/Panels.h"
 
 #include <bitset>
@@ -50,6 +51,7 @@ namespace
 
             channel.hasMenuArrow = true;
             channel.onClick = [this] { showChannelMenu(); };
+            setHint (*this, theme::utf8 ("Click to add a note  ·  Right-click to delete  ·  Drag the end to resize  ·  Shift+drag to copy  ·  Ctrl+drag to select  ·  Ctrl+wheel to zoom"));
             session.addListener (this);
             selectionChanged();
         }

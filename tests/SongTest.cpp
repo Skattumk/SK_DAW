@@ -7,6 +7,7 @@
 #include <functional>
 #include <iostream>
 #include <random>
+#include <set>
 
 using namespace song;
 
@@ -90,7 +91,7 @@ namespace
         const std::vector<std::pair<std::string, std::function<void (Song&)>>> mistakes {
             { "a tempo of 0", [] (Song& s) { s.bpm = 0.0; } },
             { "a tempo that is not a number", [] (Song& s) { s.bpm = std::nan (""); } },
-            { "a channel without an insert", [] (Song& s) { s.channels[0].insert = 4; } },
+            { "a channel without an insert", [] (Song& s) { s.channels[0].insert = (int) s.inserts.size(); } },
             { "a negative insert", [] (Song& s) { s.channels[0].insert = -1; } },
             { "a wheel for a channel that is not there", [] (Song& s) { s.patterns[0].wheels[{ 4, Wheel::bend }] = { {} }; } },
             { "a wheel that is turned too far", [] (Song& s) { s.patterns[0].wheels[{ 0, Wheel::modulation }] = { { 0.0, -0.1 } }; } },
@@ -257,7 +258,7 @@ namespace
 
         auto s = original;
         const auto added = addChannel (s, "Bass", "synth:bass", 99);
-        check ("A new channel comes last, on an insert that exists", added == 4 && s.channels[4].insert == 3 && isValid (s));
+        check ("A new channel comes last, on an insert that exists", added == 4 && s.channels[4].insert == (int) s.inserts.size() - 1 && isValid (s));
 
         cloneChannel (s, 0, getFreePluginId (s));
         check ("A copy of a channel has the same notes, and the others keep theirs",
@@ -336,13 +337,42 @@ namespace
         check ("... and play the same as before", sounds (s, 0) == sounds (before, 0) && sounds (s, 1) == sounds (before, 1) && sounds (s, 2) == sounds (before, 2) && sounds (s, 3) == sounds (before, 3));
     }
 
+    void testNames()
+    {
+        std::cout << "\nMixer tracks" << std::endl;
+        auto s = createEmptySong();
+        check ("Nobody has named them yet", std::all_of (s.inserts.begin(), s.inserts.end(), [] (auto& i) { return i.name.empty(); }) && getInsertName (s, 2) == "Insert 3");
+        check ("Each drum has its own", std::set<int> { s.channels[0].insert, s.channels[1].insert, s.channels[2].insert, s.channels[3].insert }.size() == 4);
+        const auto count = s.inserts.size();
+        const auto first = takeInsert (s, "Lead");
+        check ("Something new gets the first free one", first == 4 && s.inserts[4].name == "Lead" && s.inserts.size() == count);
+        check ("... and the same one again when it is not used", takeInsert (s, "Lead") == 4);
+        s.channels[0].insert = 4;
+        s.inserts[5].volumeDb = -3.0;
+        s.automation = { { "a", { Target::Kind::insertVolume, 6, {} }, { { 0.0, 0.5 } } } };
+        check ("... but never one that somebody uses or has touched", takeInsert (s, "Lead") == 0 && takeInsert (s, "Pad") == 7);
+
+        for (auto& i : s.inserts)
+            i.volumeDb = -1.0;
+
+        check ("A full mixer gets one more", takeInsert (s, "New") == (int) count && s.inserts.size() == count + 1 && isValid (s));
+
+        auto old = createEmptySong();
+        old.tracks[0].name = "Spor 1";
+        old.tracks[1].name = "Spor 7";
+        old.inserts[1].name = "Spor 2";
+        const auto read = fromText (toText (old));
+        const auto* now = std::get_if<Song> (&read);
+        check ("Automatic names in old songs become the new ones", now != nullptr && getTrackName (*now, 0) == "Track 1" && getTrackName (*now, 1) == "Spor 7" && getInsertName (*now, 1) == "Insert 2");
+    }
+
     void testTracks()
     {
         std::cout << "\nTracks" << std::endl;
         auto s = createEmptySong();
         s.tracks = { { "a" }, { "b" }, { "c" } };
         s.playlist = { { 1, 0, 0.0, 0 }, { 2, 0, 0.0, 2 } };
-        const auto names = [&s] { std::string result; for (auto& t : s.tracks) result += t.name[0]; return result; };
+        const auto names = [&s] { std::string result; for (auto& t : s.tracks) result += t.name.empty() ? '-' : t.name[0]; return result; };
         const auto trackOf = [&s] (int id) { return std::find_if (s.playlist.begin(), s.playlist.end(), [id] (auto& p) { return p.id == id; })->track; };
         check ("The first track without clips is found", getFreeTrack (s) == 1 && makeFreeTrack (s) == 1 && s.tracks.size() == 3);
         moveTrack (s, 2, 0);
@@ -350,9 +380,9 @@ namespace
         moveTrack (s, 0, 2);
         check ("... and back", names() == "abc" && trackOf (1) == 0 && trackOf (2) == 2);
         insertTrack (s, 1);
-        check ("A new track pushes the others down", names() == "aSbc" && trackOf (1) == 0 && trackOf (2) == 3 && isValid (s));
+        check ("A new track pushes the others down", names() == "a-bc" && getTrackName (s, 1) == "Track 2" && trackOf (1) == 0 && trackOf (2) == 3 && isValid (s));
         removeTrack (s, 0);
-        check ("A removed track takes its clips with it", names() == "Sbc" && s.playlist.size() == 1 && trackOf (2) == 2 && isValid (s));
+        check ("A removed track takes its clips with it", names() == "-bc" && getTrackName (s, 0) == "Track 1" && s.playlist.size() == 1 && trackOf (2) == 2 && isValid (s));
         s.playlist = { { 1, 0, 0.0, 0 }, { 2, 0, 0.0, 1 }, { 3, 0, 0.0, 2 } };
         check ("When all are used, there will be one more", makeFreeTrack (s) == 3 && s.tracks.size() == 4 && isValid (s));
     }
@@ -614,7 +644,7 @@ namespace
         std::swap (a.automation[1].points[0], a.automation[1].points[1]);
         b.automation[1].points[0].value = 1.1;
         c.automation[1].points.clear();
-        d.automation[1].target.index = 9;
+        d.automation[1].target.index = 99;
         e.playlist.back().length = 0.0;
         f.automation[1].points[0].bend = -2.0;
         check ("Points out of order, wrong values and curves of nothing are refused", refused (a) && refused (b) && refused (c) && refused (d) && refused (e) && refused (f));
@@ -736,6 +766,7 @@ int main()
     testPatterns();
     testChannels();
     testClips();
+    testNames();
     testTracks();
     testAudioClips();
     testAutomation();

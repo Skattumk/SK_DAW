@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "ui/Actions.h"
 #include "ui/EditTools.h"
+#include "ui/HintBar.h"
 #include "ui/Effects.h"
 #include "ui/Panels.h"
 
@@ -79,6 +80,7 @@ namespace
             }
 
             pan.getProperties().set ("lit", index == session.getInsert());
+            setHint (*this, describe());
             repaint();
         }
 
@@ -133,8 +135,9 @@ namespace
             g.setColour (selected ? theme::textSoft : theme::textDim);
             g.setFont (theme::font (12.0f));
             g.drawText (isMaster ? juce::String ("Out") : juce::String (index + 1), r.withY (8).withHeight (16), juce::Justification::centred, false);
-            g.setColour (selected ? juce::Colours::white : theme::text);
-            g.setFont (theme::font (12.0f, true));
+            const bool isNamed = isMaster || ! getInsert().name.empty();
+            g.setColour (! isNamed ? theme::textDim : selected ? juce::Colours::white : theme::text);
+            g.setFont (theme::font (12.0f, isNamed));
             g.drawFittedText (isMaster ? juce::String ("Master") : juce::String::fromUTF8 (song::getInsertName (session.getSong(), index).c_str()), r.withY (25).withHeight (16).reduced (2, 0),
                               juce::Justification::centred, 1, 0.8f);
 
@@ -181,6 +184,28 @@ namespace
         }
 
     private:
+        /** Its name, and what plays through it. */
+        juce::String describe() const
+        {
+            if (isMaster)
+                return theme::utf8 ("Master  ·  Everything plays through here");
+
+            const auto& s = session.getSong();
+            juce::StringArray sources;
+
+            for (auto& c : s.channels)
+                if (c.insert == index)
+                    sources.add (juce::String::fromUTF8 (c.name.c_str()));
+
+            for (auto& a : s.audio)
+                if (a.insert == index)
+                    sources.add (juce::String::fromUTF8 (a.name.c_str()));
+
+            return juce::String::fromUTF8 (song::getInsertName (s, index).c_str()) + theme::utf8 ("  ·  ")
+                     + (sources.isEmpty() ? juce::String ("Nothing is routed here. Select a channel and press Ctrl+L") : sources.joinIntoString (", ", 0, 8))
+                     + theme::utf8 ("  ·  Double-click the name to rename");
+        }
+
         const song::Insert& getInsert() const       { return session.getSong().inserts[(size_t) index]; }
 
         void change (const std::function<void (song::Insert&)>& f)
@@ -379,6 +404,8 @@ namespace
             view.setViewedComponent (&content, false);
             view.setScrollBarsShown (false, true);
             view.setWantsKeyboardFocus (false);         // it would scroll with the arrow keys
+            addButton.onClick = [this] { actions::addInsert (session); };
+            content.addAndMakeVisible (addButton);
             addAndMakeVisible (view);
 
             createStrips();
@@ -415,13 +442,13 @@ namespace
             auto r = getLocalBounds().withTrimmedLeft (8 + scaleWidth).withTrimmedRight (8);
 
             // The effects get what the strips do not need. When there is too little room, the strips scroll instead.
-            const auto listWidth = juce::jlimit (170, 260, r.getWidth() - session.getMasterIndex() * stripWidth - stripWidth - 24);
+            const auto listWidth = juce::jlimit (170, 260, r.getWidth() - session.getMasterIndex() * stripWidth - addWidth - stripWidth - 24);
             effectList.setVisible (r.getWidth() > listWidth + 4 * stripWidth && getHeight() > 90);
 
             if (effectList.isVisible())
                 effectList.setBounds (r.removeFromRight (listWidth).withTrimmedTop (2).withTrimmedBottom (8));
             const auto count = session.getMasterIndex();
-            const auto needed = count * stripWidth;
+            const auto needed = count * stripWidth + addWidth;
             const bool scrolls = needed > r.getWidth() - stripWidth - 9;
             const auto height = r.getHeight() - (scrolls ? view.getScrollBarThickness() : 0);
             const auto viewWidth = juce::jmax (0, juce::jmin (needed, r.getWidth() - stripWidth - 9));
@@ -432,6 +459,7 @@ namespace
             for (int i = 0; i < count; ++i)
                 strips[(size_t) i]->setBounds (i * stripWidth, 0, stripWidth, height);
 
+            addButton.setBounds (count * stripWidth + 4, 8, addWidth - 8, 28);
             strips.back()->setBounds (r.getX() + 9, 0, stripWidth, height);
         }
 
@@ -498,7 +526,9 @@ namespace
 
         Session& session;
         EffectList effectList;
+        static constexpr int addWidth = 36;
         juce::Component content;
+        KeyButton addButton { theme::Icon::plus, "Add mixer track" };
         juce::Viewport view;
         std::vector<std::unique_ptr<Strip>> strips;
     };

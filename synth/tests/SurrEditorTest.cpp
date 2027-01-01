@@ -270,7 +270,7 @@ void testUndo()
     {
         w.editor->showPage (page);
         for (auto* g : findAll<ui::Graph> (*w.editor))
-            if (const auto hint = g->getTooltip(); hint.startsWith ("Dra i") || hint.startsWith ("Bortover"))
+            if (const auto hint = g->getTooltip(); hint.startsWith ("Drag the corners") || hint.startsWith ("Left and right"))
             {
                 ++graphs;
                 const auto c = g->getBounds().toFloat().getCentre();

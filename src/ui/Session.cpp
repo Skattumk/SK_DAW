@@ -200,6 +200,7 @@ song::Song Session::replaceSong (song::Song s)
 
 void Session::addUndoStep (song::Song s)
 {
+    lastGestureKey = nullptr;
     undoSteps.push_back (std::move (s));
 
     if (undoSteps.size() > maxUndoSteps)
@@ -214,11 +215,18 @@ void Session::beginGesture()
         beforeGesture = song;
 }
 
-void Session::endGesture()
+void Session::endGesture (const void* key)
 {
     if (std::exchange (inGesture, false) && song != beforeGesture)
     {
-        addUndoStep (std::move (beforeGesture));
+        const auto now = juce::Time::getMillisecondCounter();
+        const bool goesOn = key != nullptr && key == lastGestureKey && now - lastGestureEnd < 800 && ! undoSteps.empty();
+
+        if (! goesOn)
+            addUndoStep (std::move (beforeGesture));
+
+        lastGestureKey = key;
+        lastGestureEnd = now;
         listeners.call (&Listener::selectionChanged);
     }
 }
@@ -229,6 +237,8 @@ void Session::step (std::vector<song::Song>& from, std::vector<song::Song>& to)
 
     if (from.empty() || inGesture)
         return;
+
+    lastGestureKey = nullptr;
 
     keepStates (song, from.back());
     to.push_back (replaceSong (std::move (from.back())));
@@ -746,8 +756,11 @@ bool Session::Meter::listenTo (te::LevelMeasurer* wanted)
     return true;
 }
 
-void Session::timerCallback()
+void Session::tick()
 {
+    const auto time = juce::Time::getMillisecondCounter();
+    const auto fall = 0.045f * (float) juce::jmin ((juce::uint32) 100, time - std::exchange (lastTick, time));      // 45 dB a second
+
     // The engine stops whenever a sound card or a MIDI device comes or goes. The music should go on.
     if (isPlaying())
     {
@@ -795,7 +808,7 @@ void Session::timerCallback()
         {
             auto& level = levels[i][(size_t) side];
             const auto fresh = source != nullptr && isPlaying() ? meter.client.getAndClearAudioLevel (side).dB : silence;
-            level = juce::jmax (fresh, level - 0.75f, silence);     // falls 45 dB a second
+            level = juce::jmax (fresh, level - fall, silence);
         }
     }
 

@@ -780,8 +780,8 @@ namespace
         project.startNew();
         const auto numInserts = session.getMasterIndex();
         ui::actions::addChannel (session, *synth);
-        check ("It gets a channel, and a mixer track of its own", session.getSong().channels.back().instrument.has_value() && session.getMasterIndex() == numInserts + 1
-                                                                      && session.getSong().channels.back().insert == numInserts);
+        check ("It gets a channel, and a mixer track of its own", session.getSong().channels.back().instrument.has_value() && session.getMasterIndex() == numInserts
+                                                                      && session.getSong().inserts[(size_t) session.getSong().channels.back().insert].name == "SK Test Synth");
         ui::actions::fillSteps (session, 4);
         const auto heard = renderEffect (session, file);
         check ("It is heard", heard.getMagnitude (0, heard.getNumSamples()) > 0.05f, juce::String (heard.getMagnitude (0, heard.getNumSamples()), 3));

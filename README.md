@@ -1,73 +1,73 @@
 # SK_DAW
 
-En gratis, open source DAW for Windows, bygget rundt patterns. Den er i en tidlig fase, så ta kopier av det du er glad i.
+A free, open source DAW for Windows, built around patterns. It is at an early stage, so keep copies of anything you care about.
 
-## Hva som virker nå
+## Features
 
-- **Prosjekter:** Nytt, åpne, nylige, lagre, ny versjon og sikkerhetskopier. Etter et krasj tilbyr appen en kopi av det du ikke rakk å lagre.
-- **Kanaler:** Steps, velocity, volum, pan, demp, solo og valg av mixer-spor. Legg til innebygde lyder, egne lydfiler eller VST3-instrumenter. Et instrument får sitt eget mixer-spor.
-- **Noter:** Tegn, mal, del, lim, demp, kopier og flytt noter. Klikk på pianoet for å høre en tone.
-- **Playlist:** Plasser patterns på spor, og dra inn lydfiler fra biblioteket eller Utforsker. Klipp kan forkortes i kantene, deles, kopieres og dempes. Dobbeltklikk på et klipp for å redigere det, og på et spornavn for å endre det.
-- **Spill og ta opp noter:** Bruk et MIDI-keyboard, eller PC-tastaturet med **Ctrl+T**. I pattern-modus legger hver runde til mer. Pedalen gjør tonene lengre. Pitch bend og mod-hjul blir med i opptaket, og bytter bare ut den delen av en gammel kurve som du spiller over. De kan også tegnes under notene: klikk på **Velocity** til venstre for å bytte. Mod-hjulet åpner filteret i Bass, Keys og Lead, og i SURR bestemmer lyden hva det gjør. Lydfiler på en kanal følger ikke hjulene.
-- **Automation:** Høyreklikk på en knott eller fader og velg **Lag automation-klipp**. Klippet legges i playlisten, og kurven redigeres i et eget vindu. Høyreklikk på et punkt for å holde verdien til neste punkt, som en trapp. Ligger to klipp for samme knott oppå hverandre, gjelder det som startet sist. For VST3-plugins ligger valget i menyen til pluginen, med knotten du rørte sist øverst. Knotter og fadere beveger seg mens låten spiller.
-- **Ta opp lyd:** Fra mikrofon eller lydkort, rett inn i playlisten på et eget mixer-spor. Trykk **R**, velg **Lyd**, og start.
-- **Lyd som følger tempoet:** En loop med tempoet i filen eller navnet (som `Trommer 128 BPM.wav`) passer med en gang, og tonehøyden er den samme. Trommeslagene kopieres som de er, så de ikke blir bløte. Andre lyder følger tempoet når du velger det under **Tempo og lengde** i menyen på klippet. Der kan du også strekke det til et antall takter. Opptak følger tempoet fra du tar dem opp. Når du endrer tempoet, har lyden feil tonehøyde til den er strukket. Det står **strekkes …** på klippet så lenge, hvis det er bredt nok.
-- **SURR:** Vår egen synth, et leketøy som ble reparert med teip. 64 presets, FM, ringmodulasjon og alt under lokket. Finnes både i appen og som en VST3 du kan bruke i andre programmer.
-- **Mixer:** Volum, pan, målere og en effektkjede per spor og på master.
-- **Effekter:** EQ, kompressor, klang, ekko, lavpass, høypass, chorus og phaser, og dine egne VST3-effekter.
-- **Eksport:** WAV i 16, 24 eller 32 bit, av låten eller ett pattern, også som en loop uten skjøt.
-- **Vinduer du bestemmer over:** Dra en fane for å dokke, stable eller løsne den. Oppsett kan lagres med navn.
+- **Projects:** New, open, recent, save, save new version and backups. After a crash, the app offers a copy of what you had not saved.
+- **Channels:** Steps, velocity, volume, pan, mute, solo and mixer routing. Add built-in sounds, your own audio files or VST3 instruments. Everything you add gets a mixer track of its own.
+- **Piano roll:** Draw, paint, slice, glue, mute, copy and move notes. Click the piano to hear a note.
+- **Playlist:** Place patterns on tracks, and drag in audio files from the browser or from Explorer. Clips can be trimmed, sliced, copied and muted. Double-click a clip to edit it, or a track name to rename it.
+- **Playing and recording notes:** Use a MIDI keyboard, or the computer keyboard with **Ctrl+T**. In pattern mode, each round adds to the last. Pitch bend and the mod wheel are recorded too, and replace only the part of an old curve that you play over. You can also draw them below the notes: click **Velocity** to switch. Audio files on a channel do not respond to the wheels.
+- **Automation:** Right-click a knob or fader and choose **Create automation clip**. The clip goes in the playlist, and its curve is edited in a panel of its own. Where two clips for the same control overlap, the one that started last applies. For VST3 plugins, use the plugin's menu, where the control you touched last is at the top. Knobs and faders move while the song plays.
+- **Audio recording:** From a microphone or audio device straight into the playlist. Press **R**, choose **Audio**, and start.
+- **Audio that follows the tempo:** A loop with its tempo in the file or the name (such as `Drums 128 BPM.wav`) fits at once, at the same pitch. Drum hits are copied as they are, so they stay sharp. For other sounds, use **Tempo and length** in the clip menu, where you can also fit a clip to a number of bars. While a clip is being stretched it has the wrong pitch, and says **stretching…** if it is wide enough.
+- **SURR:** Our own synth, a toy keyboard repaired with tape. 64 presets, FM, ring modulation, and everything under the lid. It is part of the app, and also a VST3 for other programs.
+- **Mixer:** Volume, pan, meters and an effect chain for each track and the master.
+- **Effects:** EQ, compressor, reverb, delay, low-pass, high-pass, chorus and phaser, and your own VST3 effects.
+- **Export:** 16, 24 or 32-bit WAV of the song or one pattern, also as a seamless loop.
+- **Flexible windows:** Drag a tab to dock, stack or detach a panel. Layouts can be saved by name.
 
-## Hva som mangler
+## Not there yet
 
-- Chorus, phaser og tiden i ekkoet kan ikke automatiseres. Det kan heller ikke tempoet, demping, effekter av og på, og volum og pan for et lydklipp. Du kan heller ikke ta opp at du skrur på en knott.
-- Appen finner ikke tempoet i en lyd ved å lytte. Står det verken i filen eller navnet, må du skrive det inn eller strekke klippet til riktig antall takter. Du kan heller ikke høre deg selv gjennom mixeren mens du tar opp, eller måle forsinkelsen i lydkortet. Ligger et opptak litt feil, dra det med Alt.
-- De tre enkle synthene (Bass, Keys og Lead) har fast lyd, og samples kan ikke klippes eller stemmes.
-- Limiter, sends og sidechain. Ekko stilles i millisekunder, ikke i steps.
-- Swing, tempoendringer, andre taktarter enn 4/4, MIDI-import og eksport av hvert spor for seg.
-- VST2-plugins (`.dll`) støttes ikke.
+- Chorus, phaser and delay time cannot be automated. Neither can the tempo, mute, effect on/off, or the volume and pan of an audio clip. Knob movements cannot be recorded.
+- The app does not detect tempo by listening. You cannot hear yourself through the mixer while recording, or measure the latency of the audio device. If a recording is slightly off, drag it with Alt.
+- The three simple synths (Bass, Keys and Lead) have fixed sounds, and samples cannot be trimmed or tuned.
+- Limiter, sends and sidechain. Delay time is set in milliseconds, not in steps.
+- Swing, tempo changes, time signatures other than 4/4, MIDI import and stem export.
+- VST2 plugins (`.dll`) are not supported.
 
-Middels C heter C5, som i FL Studio.
+Middle C is C5, as in FL Studio.
 
-## VST3-plugins
+## VST3 plugins
 
-1. Installer pluginen som vanlig. De fleste havner i `C:\Program Files\Common Files\VST3`.
-2. Velg **Valg > Søk etter VST3-plugins**. Ligger dine et annet sted, legg til mappen under **Valg > Mapper med plugins** først.
-3. Legg til instrumenter med **Legg til kanal**, og effekter med **Legg til effekt** i mixeren.
+1. Install the plugin as usual. Most end up in `C:\Program Files\Common Files\VST3`.
+2. Choose **Options > Scan for VST3 plugins**. If yours are elsewhere, add the folder under **Options > Plugin folders** first.
+3. Add instruments with **Add channel**, and effects with **Add effect** in the mixer.
 
-Søket prøver hver plugin i en egen prosess, så en som krasjer ikke tar med seg appen. Når pluginen først er i bruk, kjører den i samme prosess som SK_DAW, og da kan et krasj ta med seg alt.
+The scan tests each plugin in a separate process, so a faulty one cannot crash the app. Once a plugin is in use it runs in the same process as SK_DAW, and then a crash can close everything.
 
-## Hurtigtaster
+## Keyboard shortcuts
 
-De følger FL Studio der det samme finnes her. **F1** viser hele listen.
+They follow FL Studio where the same thing exists here. **F1** shows the full list.
 
-| Tast | Gjør |
+| Key | Action |
 |---|---|
-| Ctrl+O, Ctrl+S, Ctrl+N, Ctrl+R | Åpne, lagre, lagre ny versjon, eksporter |
-| Mellomrom, Ctrl+mellomrom, L | Start og stopp, start og pause, bytt mellom pattern og låt |
-| F5, F6, F7, F9, Alt+F8 | Playlist, Kanaler, Noter, Mixer, Bibliotek |
-| 1 til 9, + og -, F4 | Velg pattern, neste og forrige, neste tomme |
-| P, B, D, T, E, C | Tegn, mal, slett, demp, marker, del |
-| R, Ctrl+M, Ctrl+T | Ta opp, metronom, spill på PC-tastaturet |
-| Ctrl+dra, Shift+dra, høyreklikk | Marker, dra en kopi, slett |
-| Ctrl+B, Ctrl+U | Gjenta det som er markert, gjør klipp uavhengige av de andre |
-| Shift+Q, Ctrl+G | Fest til rutenettet, lim sammen noter |
+| Ctrl+O, Ctrl+S, Ctrl+N, Ctrl+R | Open, save, save new version, export |
+| Space, Ctrl+Space, L | Play / stop, play / pause, switch between pattern and song mode |
+| F5, F6, F7, F9, Alt+F8 | Playlist, Channels, Piano roll, Mixer, Browser |
+| 1 to 9, + and -, F4 | Select pattern, next and previous, next empty |
+| P, B, D, T, E, C | Draw, paint, delete, mute, select, slice |
+| R, Ctrl+M, Ctrl+T | Record, metronome, typing keyboard to piano |
+| Ctrl+drag, Shift+drag, right-click | Select, drag a copy, delete |
+| Ctrl+B, Ctrl+U | Duplicate selection, make clips unique |
+| Shift+Q, Ctrl+G | Quantize, glue notes |
 
-## Ta opp lyd
+## Recording audio
 
-- Bruk hodetelefoner, ellers tar mikrofonen også opp låten og metronomen.
-- Et nytt forsøk fra samme sted demper det forrige, så du bare hører det siste. Knappen står på til du trykker **R** igjen.
-- Filene legges i mappen `Opptak` ved siden av prosjektet. Er prosjektet ikke lagret ennå, havner de i `Dokumenter\SK_DAW\Opptak`.
-- Høyreklikk på opptaksknappen for å velge mikrofon, kanal, mixer-spor og inntelling.
-- Det som ble tatt opp under inntellingen, ligger skjult foran klippet. Dra i venstre kant for å få det fram. Starter klippet på takt 1, må du flytte det til høyre først.
+- Use headphones, or the microphone also records the song and the metronome.
+- A new take from the same place mutes the last one, so you only hear the newest. Record stays armed until you press **R** again.
+- Files are saved in `Recordings` beside the project. If the project has not been saved yet, they go in `Documents\SK_DAW\Recordings`.
+- Right-click the Record button to choose input, channel, mixer track and count-in.
+- What was recorded during the count-in is hidden in front of the clip. Drag its left edge to reveal it. If the clip starts at bar 1, move it to the right first.
 
-## Last ned
+## Download
 
-GitHub Actions bygger `SK_DAW.exe` ved hver push. Åpne **Actions**, velg det øverste bygget med grønn hake, og last ned **SK_DAW-windows** nederst på siden. Samme sted ligger **SURR-windows-vst3**. Pakk ut mappen `SURR.vst3` i `C:\Program Files\Common Files\VST3` for å bruke synthen i for eksempel FL Studio. Windows advarer om ukjent utgiver, fordi filen ikke er signert.
+GitHub Actions builds `SK_DAW.exe` on every push. Open **Actions**, choose the newest build with a green check mark, and download **SK_DAW-windows** at the bottom of the page. **SURR-windows-vst3** is in the same place. Unpack the `SURR.vst3` folder into `C:\Program Files\Common Files\VST3` to use the synth in other programs. Windows warns about an unknown publisher, because the file is not signed.
 
-## Bygg selv
+## Build it yourself
 
-Du trenger Visual Studio Community med **Desktop development with C++**, og Git. Åpne **Developer PowerShell for VS** i prosjektmappen og kjør:
+You need Visual Studio Community with **Desktop development with C++**, and Git. Open **Developer PowerShell for VS** in the project folder and run:
 
 ```powershell
 cmake --preset windows
@@ -75,23 +75,23 @@ cmake --build --preset windows-release --parallel
 .\build\SkDaw_artefacts\Release\SK_DAW.exe
 ```
 
-Første bygg laster ned JUCE og Tracktion Engine og tar en stund. Alle tester: `ctest --test-dir build -C Release --output-on-failure`
+The first build downloads JUCE and Tracktion Engine and takes a while. All tests: `ctest --test-dir build -C Release --output-on-failure`
 
-## Oppbygning
+## Structure
 
-| Fil | Innhold |
+| File | Contents |
 |---|---|
-| `src/song/Song.h` | Vår egen modell: channels, patterns, playlist, mixer. Vet ingenting om JUCE eller Tracktion |
-| `src/song/SongEdits.*`, `SongFile.*` | Endringer i en låt, og filformatet. Også uten JUCE |
-| `src/song/SongCompiler.*` | Eneste sted som oversetter modellen til Tracktion, så motoren kan byttes |
-| `src/dock/` | Modellen for vindusoppsettet, også uten JUCE |
-| `src/ui/` | Appen: vinduer, paneler, prosjekter, plugins og utseende |
-| `synth/` | SURR, synthen, med sine egne tester og sin egen README |
-| `tests/` | Testene. `CLAUDE.md` sier hva hver av dem sjekker |
-| `assets/` | Skrifttypen, med kilde og lisens |
-| `patches/` | Våre rettelser i JUCE og Tracktion Engine |
-| `docs/DESIGN.md` | Reglene for utseende og vinduer |
+| `src/song/Song.h` | Our own model: channels, patterns, playlist, mixer. Knows nothing about JUCE or Tracktion |
+| `src/song/SongEdits.*`, `SongFile.*` | Changes to a song, and the file format. Also without JUCE |
+| `src/song/SongCompiler.*` | The only place that translates the model to Tracktion, so that the engine can be replaced |
+| `src/dock/` | The model of the window layout, also without JUCE |
+| `src/ui/` | The app: windows, panels, projects, plugins and looks |
+| `synth/` | SURR, the synth, with its own tests and README |
+| `tests/` | The tests. `CLAUDE.md` says what each one checks |
+| `assets/` | The typeface, with source and license |
+| `patches/` | Our fixes to JUCE and Tracktion Engine |
+| `docs/DESIGN.md` | The rules for looks and windows |
 
-## Lisens
+## License
 
-AGPL-3.0-only, se [LICENSE](LICENSE). Bruker [JUCE](https://github.com/juce-framework/JUCE) under AGPLv3 og [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) under GPLv3. Alle innebygde lyder lages i koden, så ingen samples følger med. Lyd strekkes med [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) (MIT), som følger med Tracktion Engine. Skrifttypen er [Geist](https://github.com/vercel/geist-font), under [SIL Open Font License 1.1](assets/fonts/OFL.txt). SURR bruker [Caveat Brush](https://github.com/google/fonts/tree/main/ofl/caveatbrush) under [samme lisens](synth/assets/fonts/CaveatBrush-OFL.txt), og bildene i den er laget med CC0-teksturer, se [synth/assets/README.md](synth/assets/README.md).
+AGPL-3.0-only, see [LICENSE](LICENSE). Uses [JUCE](https://github.com/juce-framework/JUCE) under AGPLv3 and [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) under GPLv3. All built-in sounds are made in code, so no samples are included. Audio is stretched with [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) (MIT), which comes with Tracktion Engine. The typeface is [Geist](https://github.com/vercel/geist-font), under the [SIL Open Font License 1.1](assets/fonts/OFL.txt). SURR uses [Caveat Brush](https://github.com/google/fonts/tree/main/ofl/caveatbrush) under [the same license](synth/assets/fonts/CaveatBrush-OFL.txt), and its pictures are made with CC0 textures, see [synth/assets/README.md](synth/assets/README.md).

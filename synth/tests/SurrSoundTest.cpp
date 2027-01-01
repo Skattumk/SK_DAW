@@ -463,6 +463,15 @@ void testState()
         check (b.current().id == p.id && b.current().name == p.name && b.current().values == p.values && ! b.edited(), juce::String (p.id) + ": state keeps the preset");
     }
 
+    // From before 2027, when the names were Norwegian
+    {
+        Preset own;
+        check (fromText ("surr-preset 1\nname Min\ncategory Klokker\n", own) && own.category == "Bells" && own.name == "Min", "an old sound of the user's own is in an English category");
+        const std::string state = "surr-preset 1\nid keys.funker\nname Det funker jo\ncategory Tangenter\n";
+        b.setStateInformation (state.data(), int (state.size()));
+        check (b.current().category == "Keys" && b.current().name != "Det funker jo", "a preset in an old song has its new name");
+    }
+
     // Damaged ones. Whatever is in them, every setting must stay within its range.
     juce::MemoryBlock good;
     a.load (Processor::factory()[20]);

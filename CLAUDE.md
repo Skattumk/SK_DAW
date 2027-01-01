@@ -6,7 +6,7 @@ A free, open source, pattern-based DAW for Windows: C++20, JUCE 9 and Tracktion 
 
 ## Working with Kevin
 
-- Reply in Norwegian, short and direct. Write code, comments and commit messages in English. UI text is Norwegian for now.
+- Reply in Norwegian, short and direct. Everything in the project is English: code, comments, commit messages, documents and UI text. UI text is short and professional, in sentence case, with American spelling, and uses the usual words of music software.
 - He knows IT well, but not C++ or audio programming. Explain those terms briefly.
 - Say plainly what has not been tested. CI cannot check sound, latency, dropouts or drawing speed; only Kevin can, on real hardware.
 
@@ -30,7 +30,7 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
   - `UiTest` drags tabs and moves real windows with simulated mouse events.
   - After changes to `synth/`: `SurrSoundTest` and `SurrEditorTest`, built on their own with `cmake -S synth -B synth-build`. See `synth/README.md`.
 - `cmake -DSKDAW_SANITIZE=ON` on Linux finds memory errors in our own code. Use it after changes to `src/dock` or `src/ui`.
-- `SK_DAW --snapshot=file.png --layout=Mikse` draws the main window to a file and quits. Look at the picture after every visual change.
+- `SK_DAW --snapshot=file.png --layout=Mix` draws the main window to a file and quits. Look at the picture after every visual change.
 - Kevin wants every change reviewed by a separate agent: run `reviewer` (`.claude/agents/reviewer.md`) on the diff before each push. Fix the real findings, and tell him about any that you leave.
 - After a push, check that the Windows build in GitHub Actions is green.
 - A bug in timing, routing or saving gets a test that fails before the fix.
@@ -42,6 +42,9 @@ On Linux, use the `linux` and `linux-release` presets, without `-C Release`.
 - `SongCompiler` is the only place that translates the model to Tracktion, so that the engine can be replaced.
 - `ui::Session` owns the open song. Panels change it only through `Session::change()`, which makes it undoable and calls `sync()`. Panels never talk to the engine. Wrap a drag in `beginGesture()` and `endGesture()`, so that it is one step to undo.
 - `ui::MainComponent` has the menus and the shortcuts. The panel that was used last gets a key first, in `Panel::handleKey()`. A new shortcut also goes in the list in `Dialogs.cpp`. The keys follow FL Studio's manual.
+- `ui::HintBar` is the line at the bottom. It shows the tooltip or the value of what is under the mouse. Give other parts a text with `setHint()`.
+- A mixer or playlist track without a name is shown as "Insert 3" or "Track 3". Use `song::getInsertName()` and `song::getTrackName()`, and get a mixer track for something new from `song::takeInsert()`.
+- Names and values are typed in a small field on the spot, with `actions::askForName()`. No dialogs for that.
 - `ui::actions` holds what menus, keys and dragging have in common. `ui::Project` is the file behind the song, and `ui::PluginLibrary` the VST3 plugins on the computer.
 - A plugin id is never used twice in a session, so that undo cannot mix up two plugins. Get one from `Session::makePluginId()`.
 - A plugin changes inside its own window, where the song does not see it. `Session::updatePluginStates()` copies its state into the song before saving, and `numPluginTouches` goes up when there is something new to save.

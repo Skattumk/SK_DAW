@@ -146,7 +146,7 @@ namespace ui
         }
 
         void startedDragging() override     { isInGesture = true; session.beginGesture(); }
-        void stoppedDragging() override     { isInGesture = false; session.endGesture(); }
+        void stoppedDragging() override     { isInGesture = false; session.endGesture (isWheel ? this : nullptr); }
 
         /** What automation turns when it turns this. Empty if it cannot. */
         std::optional<song::Target> target;
@@ -176,8 +176,58 @@ namespace ui
 
         // A right click never drags, and two quick ones do not set it back to normal.
         void mouseDoubleClick (const juce::MouseEvent& e) override  { if (! e.mods.isPopupMenu()) Slider::mouseDoubleClick (e); }
-        void mouseDrag (const juce::MouseEvent& e) override         { if (! e.mods.isPopupMenu()) Slider::mouseDrag (e); }
-        void mouseUp (const juce::MouseEvent& e) override           { if (! e.mods.isPopupMenu()) Slider::mouseUp (e); }
+
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu())
+                return;
+
+            // The pointer is hidden and has no edge of the screen to stop at. Afterwards it is back on the knob.
+            if (isRotary() && ! isUnbounded && e.getDistanceFromDragStart() > 2 && e.source.canDoUnboundedMovement())
+            {
+                isUnbounded = true;
+                pressedAt = e.source.getLastMouseDownPosition();
+                e.source.enableUnboundedMouseMovement (true);
+            }
+
+            Slider::mouseDrag (e);
+        }
+
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu())
+                return;
+
+            Slider::mouseUp (e);
+
+            if (std::exchange (isUnbounded, false))
+            {
+                e.source.enableUnboundedMouseMovement (false);
+                juce::Desktop::setMousePosition (pressedAt.roundToInt());
+            }
+        }
+
+        void mouseEnter (const juce::MouseEvent& e) override
+        {
+            Slider::mouseEnter (e);
+            enteredAt = e.getScreenPosition();
+            lastScroll = juce::Time::getMillisecondCounter();
+        }
+
+        /** A knob that comes under the pointer because the list is scrolled does not take over the wheel. */
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+        {
+            const auto now = juce::Time::getMillisecondCounter();
+
+            if (e.getScreenPosition() == enteredAt && now - lastScroll < 400)
+            {
+                lastScroll = now;
+                return juce::Component::mouseWheelMove (e, w);
+            }
+
+            const juce::ScopedValueSetter<bool> wheel (isWheel, true);
+            Slider::mouseWheelMove (e, w);
+        }
 
         void paintOverChildren (juce::Graphics& g) override
         {
@@ -218,7 +268,10 @@ namespace ui
 
         Session& session;
         std::optional<double> shown;
-        bool isInGesture = false;
+        bool isInGesture = false, isWheel = false, isUnbounded = false;
+        juce::Point<float> pressedAt;
+        juce::Point<int> enteredAt { -1, -1 };
+        juce::uint32 lastScroll = 0;
     };
 
     inline juce::String describePan (double pan)

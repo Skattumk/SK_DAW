@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "HintBar.h"
 #include "Panels.h"
 #include "Project.h"
 
@@ -85,6 +86,10 @@ namespace ui
         bool isAskingAboutRecovery = false;
         std::unique_ptr<juce::FileChooser> chooser;
         juce::Component::SafePointer<juce::DialogWindow> audioDialog;
-        juce::TooltipWindow tooltips { nullptr, 600 };
+        HintBar hints { engine };
+        juce::TooltipWindow tooltips { nullptr, 900 };
+
+        // Last, so that it stops before anything it uses is gone
+        juce::VBlankAttachment screen { this, [this] { session.tickWithScreen(); hints.update(); } };
     };
 }

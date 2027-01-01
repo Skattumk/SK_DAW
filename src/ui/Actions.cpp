@@ -284,23 +284,93 @@ juce::PopupMenu createSoundMenu (Session& session, ChooseSound chooseSound, Choo
 }
 
 //==============================================================================
+namespace
+{
+    /** A small field at the mouse. Enter or a click elsewhere takes what is written, and Esc does not. It deletes itself. */
+    class NameBox : public juce::Component,
+                    private juce::ComponentListener
+    {
+    public:
+        NameBox (juce::Component& parentToUse, const juce::String& name, const juce::String& old, std::function<void (juce::String)> f)
+            : parent (parentToUse), title (name), before (old), use (std::move (f)), focused (getCurrentlyFocusedComponent())
+        {
+            setName ("NameBox");
+            editor.setName ("name");
+            editor.setFont (theme::font (14.0f));
+            editor.setText (old, false);
+            editor.setSelectAllWhenFocused (true);
+            editor.onReturnKey = [this] { finish (true, true); };
+            editor.onEscapeKey = [this] { finish (false, true); };
+            editor.onFocusLost = [this] { finish (editor.getText() != before, false); };
+            addAndMakeVisible (editor);
+
+            const auto width = juce::jmin (parent.getWidth(), juce::jlimit (170, 360, theme::textWidth (theme::font (14.0f), old) + 60));
+            const auto at = parent.getMouseXYRelative();
+            setBounds (juce::Rectangle<int> (at.x - 24, at.y - 40, width, 62).constrainedWithin (parent.getLocalBounds()));
+            parent.addAndMakeVisible (this);
+            parent.addComponentListener (this);
+            setAlwaysOnTop (true);
+            editor.grabKeyboardFocus();
+        }
+
+        ~NameBox() override
+        {
+            editor.onFocusLost = nullptr;
+            parent.removeComponentListener (this);
+        }
+
+        void resized() override         { editor.setBounds (getLocalBounds().withTrimmedTop (24).reduced (8, 0).withHeight (28)); }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.setColour (theme::satinBottom);
+            g.fillRoundedRectangle (getLocalBounds().toFloat(), 5.0f);
+            g.setColour (theme::accent());
+            g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 5.0f, 1.0f);
+            g.setColour (theme::textDim);
+            g.setFont (theme::font (12.0f));
+            g.drawText (title, getLocalBounds().withHeight (24).withTrimmedLeft (10), juce::Justification::centredLeft);
+        }
+
+        /** What the field does not use must not reach the song behind it. */
+        bool keyPressed (const juce::KeyPress&) override        { return true; }
+
+    private:
+        void finish (bool isWanted, bool giveFocusBack)
+        {
+            if (std::exchange (isDone, true))
+                return;
+
+            const auto text = editor.getText().trim();
+            const auto f = std::move (use);
+            const juce::Component::SafePointer<NameBox> safe (this);
+            setVisible (false);
+
+            if (giveFocusBack && focused != nullptr && focused->isShowing())
+                focused->grabKeyboardFocus();
+
+            // Not now, because the field is in the middle of telling us.
+            juce::MessageManager::callAsync ([safe] { delete safe.getComponent(); });
+
+            if (isWanted && text.isNotEmpty())
+                f (text);
+        }
+
+        void componentBeingDeleted (juce::Component&) override      { delete this; }
+
+        juce::Component& parent;
+        const juce::String title, before;
+        std::function<void (juce::String)> use;
+        juce::Component::SafePointer<juce::Component> focused;
+        juce::TextEditor editor;
+        bool isDone = false;
+    };
+}
+
 void askForName (juce::Component* owner, const juce::String& title, const juce::String& old, std::function<void (juce::String)> use)
 {
-    auto* window = new juce::AlertWindow (title, {}, juce::MessageBoxIconType::NoIcon, owner);
-    window->addTextEditor ("name", old);
-    window->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    window->enterModalState (true, juce::ModalCallbackFunction::create ([window, use = std::move (use)] (int result)
-    {
-        if (const auto name = window->getTextEditorContents ("name").trim(); result == 1 && name.isNotEmpty())
-            use (name);
-    }), true);
-
-    if (auto* editor = window->getTextEditor ("name"))
-    {
-        editor->grabKeyboardFocus();
-        editor->selectAll();
-    }
+    if (auto* window = owner != nullptr ? owner->getTopLevelComponent() : nullptr)
+        new NameBox (*window, title, old, std::move (use));         // deletes itself
 }
 
 void renamePattern (Session& session, juce::Component* owner)

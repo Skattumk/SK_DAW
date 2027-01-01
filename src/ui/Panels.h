@@ -60,7 +60,7 @@ namespace ui
         double tempoAtDragStart = 0.0;
         juce::String shownPosition;
         int shownCpu = 0;
-        bool showCpu = true;
+        bool showCpu = true, isUnbounded = false;
     };
 
     /** Bar, beat and sixteenth, counted from 1. */

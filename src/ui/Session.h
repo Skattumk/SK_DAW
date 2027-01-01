@@ -39,7 +39,11 @@ namespace ui
 
         /** Everything between these two becomes one step in the undo history. */
         void beginGesture();
-        void endGesture();
+        /** With a key, several that come right after each other are one step to undo: each click of a mouse wheel on a knob. */
+        void endGesture (const void* key = nullptr);
+
+        /** Moves the playhead and the meters. The window calls it every time the screen is about to be drawn. */
+        void tickWithScreen()       { lastScreen = juce::Time::getMillisecondCounter(); tick(); }
         bool isInGesture() const                            { return inGesture; }
 
         bool canUndo() const                                { return ! undoSteps.empty(); }
@@ -211,7 +215,10 @@ namespace ui
         void removeListener (Listener* l)                   { listeners.remove (l); }
 
     private:
-        void timerCallback() override;
+        void tick();
+
+        /** Only when no screen does it, for example when the window is minimised. */
+        void timerCallback() override       { if (juce::Time::getMillisecondCounter() - lastScreen > 50) tick(); }
         void step (std::vector<song::Song>& from, std::vector<song::Song>& to);
         void addUndoStep (song::Song);
         song::Song replaceSong (song::Song);
@@ -226,6 +233,8 @@ namespace ui
         PluginLibrary& library;
         song::Song song, beforeGesture;
         int lastPluginId = 0;
+        const void* lastGestureKey = nullptr;
+        juce::uint32 lastGestureEnd = 0, lastTick = 0, lastScreen = 0;
         bool inGesture = false;
         std::vector<song::Song> undoSteps, redoSteps;
         int pattern = 0, channel = 0, insert = 0, curveClip = 0;

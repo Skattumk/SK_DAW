@@ -9,10 +9,13 @@ namespace ui
 namespace
 {
     const std::pair<const char*, const char*> presets[] {
-        { "Default", "(row 0.145 (tabs 0 browser) 0.855 (column 0.55 (tabs 0 playlist) 0.45 (row 0.54 (tabs 0 channels notes) 0.46 (tabs 0 mixer))))" },
+        { "Default", "(row 0.145 (tabs 0 browser) 0.855 (column 0.58 (tabs 0 playlist notes) 0.42 (row 0.54 (tabs 0 channels) 0.46 (tabs 0 mixer))))" },
         { "Compose", "(row 0.145 (tabs 0 browser) 0.855 (column 0.36 (tabs 0 playlist) 0.64 (row 0.46 (tabs 0 channels) 0.54 (tabs 0 notes))))" },
         { "Mix", "(column 0.38 (tabs 0 playlist notes) 0.62 (row 0.46 (tabs 0 channels) 0.54 (tabs 0 mixer)))" },
         { "Playlist only", "(tabs 0 playlist channels notes mixer)" } };
+
+    /** The default until 2027, with the piano roll in a corner. Those who never changed it get the new one. */
+    const char* const oldDefault = "(row 0.145 (tabs 0 browser) 0.855 (column 0.55 (tabs 0 playlist) 0.45 (row 0.54 (tabs 0 channels notes) 0.46 (tabs 0 mixer))))";
 
     const std::pair<const char*, juce::uint32> accents[] { { "Orange", 0xffff8a3c }, { "Blue", 0xff4f8dff }, { "Green", 0xff2fc6a0 }, { "White", 0xffefece4 } };
 
@@ -32,6 +35,7 @@ MainComponent::MainComponent (te::Engine& e, juce::PropertiesFile& f)
     setWantsKeyboardFocus (true);
     addAndMakeVisible (transport);
     addAndMakeVisible (dock.getMainArea());
+    addAndMakeVisible (hints);
 
     transport.addMenu ("File", [this] { return makeFileMenu(); });
     transport.addMenu ("Edit", [this] { return makeEditMenu(); });
@@ -78,6 +82,8 @@ void MainComponent::resized()
     auto r = getLocalBounds();
     transport.setBounds (r.removeFromTop (60));
     r.removeFromTop (1);
+    hints.setBounds (r.removeFromBottom (24));
+    r.removeFromBottom (1);
     dock.getMainArea().setBounds (r);
 }
 
@@ -89,7 +95,7 @@ std::vector<PanelType> MainComponent::makePanels()
         { "playlist", "Playlist", "F5", { {}, Zone::top, 0.55 }, { 1000, 520 }, [this] { return createPlaylistPanel (session, [this] { openPattern(); }); } },
         { "channels", "Channels", "F6", { "playlist", Zone::bottom, 0.45 }, { 720, 540 },
           [this, search] { return createChannelPanel (session, windows, [this] { dock.show ("notes"); }, search); } },
-        { "notes", "Piano roll", "F7", { "channels", Zone::centre, 0.5 }, { 900, 560 }, [this] { return createNotesPanel (session); } },
+        { "notes", "Piano roll", "F7", { "playlist", Zone::centre, 0.5 }, { 900, 560 }, [this] { return createNotesPanel (session); } },
         { "curve", "Automation", "", { "notes", Zone::centre, 0.5 }, { 900, 420 }, [this] { return createCurvePanel (session); } },
         { "mixer", "Mixer", "F9", { "channels", Zone::right, 0.46 }, { 640, 560 }, [this, search] { return createMixerPanel (session, windows, search); } },
         { "browser", "Browser", "Alt+F8", { {}, Zone::left, 0.15 }, { 300, 620 }, [this, search] { return createBrowserPanel (session, windows, settings, search); } } };
@@ -310,8 +316,11 @@ bool MainComponent::applyLayoutText (const std::string& text)
 
 void MainComponent::applyStoredLayout()
 {
+    const auto text = settings.getValue ("layout").toStdString();
+    const auto old = dock::Layout::fromText (std::string ("skdaw-layout 1\nmain ") + oldDefault, dock.getPanelIds());
+
     // A damaged settings file must never stop the app from starting.
-    if (! applyLayoutText (settings.getValue ("layout").toStdString()))
+    if ((old && old->toText() == text) || ! applyLayoutText (text))
         applyPreset ("Default");
 }
 

@@ -2,6 +2,7 @@
 #include "ui/Panels.h"
 #include "ui/Actions.h"
 #include "ui/EditTools.h"
+#include "ui/HintBar.h"
 #include "ui/PatternChooser.h"
 
 namespace ui
@@ -194,6 +195,7 @@ namespace
             zoomIn.onClick = [this] { zoom (1.25, (double) (getWidth() - headerWidth) / 2.0); };
             zoomOut.onClick = [this] { zoom (0.8, (double) (getWidth() - headerWidth) / 2.0); };
 
+            setHint (*this, theme::utf8 ("Click to place the pattern  ·  Right-click to delete  ·  Drag an edge to resize  ·  Shift+drag to copy  ·  Ctrl+drag to select  ·  Double-click a clip to edit it"));
             session.addListener (this);
             songChanged();
         }
@@ -1075,6 +1077,13 @@ namespace
 
             if (session.liveClip)
                 drawLiveClip (g, *session.liveClip);
+            else if (song.playlist.empty())
+            {
+                g.setColour (theme::textDim);
+                g.setFont (theme::font (14.0f));
+                g.drawText ("Click to place " + juce::String::fromUTF8 (song.patterns[(size_t) session.getPattern()].name.c_str()) + ", or drag in sounds from the browser",
+                            area.withTrimmedTop (rulerHeight), juce::Justification::centred, true);
+            }
 
             if (const auto lane = getLaneAt (dropAt.y); lane >= 0 && dropAt.x >= headerWidth)
             {

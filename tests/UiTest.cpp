@@ -593,6 +593,73 @@ namespace
         check ("... and one undo removes it", ! session.isNotePlaying() && (session.undo(), session.getSong() == notes));
     }
 
+    /** Names and values are written where they are, and a turn of the wheel is one step to undo. */
+    void testNamesAndKnobs (te::Engine& engine)
+    {
+        std::cout << "\nNames and knobs" << std::endl;
+        SessionRig sessionRig (engine);
+        auto& session = sessionRig.session;
+        session.openSong (song::createEmptySong());
+        const auto pump = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (50); };
+        auto window = std::make_unique<juce::Component>();
+        window->setSize (400, 300);
+        window->addToDesktop (0);
+        window->setVisible (true);
+        const auto getBox = [&] { return window->getNumChildComponents() > 0 ? dynamic_cast<juce::TextEditor*> (window->getChildComponent (window->getNumChildComponents() - 1)->getChildComponent (0)) : nullptr; };
+
+        ui::actions::renameInsert (session, 2, window.get());
+        check ("A name is written in a small field inside the window", getBox() != nullptr && window->getLocalBounds().contains (getBox()->getParentComponent()->getBounds()));
+        getBox()->setText ("Drums", false);
+        getBox()->onReturnKey();
+        pump();
+        check ("Enter takes it", song::getInsertName (session.getSong(), 2) == "Drums" && getBox() == nullptr);
+
+        ui::actions::renameInsert (session, 2, window.get());
+        getBox()->setText ("Nothing", false);
+        getBox()->onEscapeKey();
+        pump();
+        check ("Esc leaves it as it was", song::getInsertName (session.getSong(), 2) == "Drums" && getBox() == nullptr);
+
+        ui::actions::renameInsert (session, 2, window.get());
+        getBox()->setText ("Bus", false);
+        getBox()->onFocusLost();
+        pump();
+        check ("A click somewhere else takes it too", song::getInsertName (session.getSong(), 2) == "Bus" && getBox() == nullptr);
+        ui::actions::renameInsert (session, 2, window.get());       // is still open when the window goes
+
+        {
+            ui::Knob knob (session, "Volume", -60.0, 6.0, 0.0, false);
+            knob.setSize (30, 30);
+            knob.onValueChange = [&] { session.change ([&] (song::Song& s) { s.masterDb = knob.getValue(); }); };
+            auto source = juce::Desktop::getInstance().getMainMouseSource();
+            auto now = juce::Time::getCurrentTime();        // JUCE takes two at the same time for one
+            const auto event = [&] (float y) { now += juce::RelativeTime::milliseconds (5); return juce::MouseEvent (source, { 10.0f, y }, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &knob, &knob, now, { 10.0f, y }, now, 0, false); };
+            const juce::MouseWheelDetails up { 0.0f, 0.2f, false, false, false };
+            knob.setValue (-40.0, juce::sendNotificationSync);
+            knob.mouseEnter (event (5.0f));
+            knob.mouseWheelMove (event (5.0f), up);
+            const auto before = session.getSong();
+            check ("A knob that was scrolled under the mouse leaves the wheel alone", knob.getValue() == -40.0);
+
+            for (int i = 0; i < 5; ++i)
+                knob.mouseWheelMove (event (8.0f), up);
+
+            const auto turned = session.getSong();
+            check ("One that the mouse was moved to follows it", turned.masterDb > before.masterDb);
+            session.undo();
+            check ("... and all of it is one step to undo", session.getSong() == before);
+            session.redo();
+            knob.setValue (session.getSong().masterDb, juce::dontSendNotification);
+            knob.mouseWheelMove (event (8.0f), up);
+            session.undo();
+            check ("After an undo, a new turn is a step of its own", session.getSong() == turned);
+        }
+
+        window.reset();
+        pump();
+        check ("A field goes with its window", true);
+    }
+
     /** The lane under the notes, with the wheels of a keyboard */
     void testWheelLane (te::Engine& engine)
     {
@@ -659,7 +726,7 @@ namespace
 
             return n;
         };
-        check ("Both can be removed", choose ("Fjern pitch bend") && choose ("Fjern mod-hjul") && session.getSong() == before);
+        check ("Both can be removed", choose ("Clear pitch bend") && choose ("Clear mod wheel") && session.getSong() == before);
         check ("... and it is drawn", countBright (3.5, 0.2) > 5 && countBright (3.5, 0.8) == 0 && countBright (0.6, 0.5) > 5 && countBright (0.6, 0.2) == 0,
                juce::String (countBright (3.5, 0.2)) + ", " + juce::String (countBright (3.5, 0.8)) + ", " + juce::String (countBright (0.6, 0.5)) + ", " + juce::String (countBright (0.6, 0.2)));
         check ("The velocities are still there", choose ("Velocity"));
@@ -718,7 +785,7 @@ namespace
         check ("Only what can be opened again tomorrow", ! drop.isInterestedInFileDrag ({ "/x/song.wma" }));
         check ("A dropped file becomes an audio clip on the grid", song.playlist.size() == 1 && song.playlist[0].kind == song::Placement::Kind::audio && song.playlist[0].startBeat == 4.0
                                                                     && song.playlist[0].track == 1 && song::getLength (song, song.playlist[0]) == 24.0 && song.audio[0].name == "vokal");
-        check ("... on a mixer track of its own", song.inserts[(size_t) song.audio[0].insert].name == "Audio" && song.inserts.size() == empty.inserts.size() + 1);
+        check ("... on a mixer track of its own", song.inserts[(size_t) song.audio[0].insert].name == "Audio" && std::none_of (song.channels.begin(), song.channels.end(), [&] (auto& c) { return c.insert == song.audio[0].insert; }));
 
         // The shape is read in the background. There is a click every half beat, and nothing in between.
         std::set<juce::uint32> colours;
@@ -794,7 +861,7 @@ namespace
         check ("It can follow the tempo from now on", choose (theme::utf8 ("Follow song tempo")) && song.audio[0].bpm == 120.0 && std::abs (song::getLength (song) - natural) < 1.0e-9);
         session.change ([] (song::Song& s) { s.bpm = 60.0; });
         check ("... and then it lasts as many beats", std::abs (song::getLength (song) - natural) < 1.0e-9);
-        check ("It can be stretched to a number of bars", choose ("8 takter") && std::abs (song::getLength (song) - 32.0) < 1.0e-9 && choose (theme::utf8 ("Half length")) && std::abs (song::getLength (song) - 16.0) < 1.0e-9);
+        check ("It can be stretched to a number of bars", choose ("8 bars") && std::abs (song::getLength (song) - 32.0) < 1.0e-9 && choose (theme::utf8 ("Half length")) && std::abs (song::getLength (song) - 16.0) < 1.0e-9);
         check ("... and go along like a record", choose (theme::utf8 ("Preserve pitch")) && ! song.audio[0].keepsPitch);
         const auto parse = [] (const char* text) { return ui::actions::parseTempo (theme::utf8 (text)); };
         check ("A tempo can be written in many ways", parse ("128") == 128.0 && parse ("ca 128") == 128.0 && parse ("92,5 bpm") == 92.5 && parse (" 174.25") == 174.25
@@ -1112,6 +1179,7 @@ int main (int argc, char* argv[])
         te::Engine engine ("SkDawUiTest", nullptr, std::make_unique<ScanningBehaviour>());
         testTransport (engine);
         testPiano (engine);
+        testNamesAndKnobs (engine);
         testWheelLane (engine);
         testPlaylist (engine);
         testCopiedSteps (engine);
