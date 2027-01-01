@@ -186,6 +186,8 @@ void MainComponent::handleAsyncUpdate()
 /** Goes on when there is nothing to lose, or when the user has decided. */
 void MainComponent::saveChangesThen (std::function<void()> next)
 {
+    actions::finishNaming();
+
     // What is being recorded is not in the song yet.
     if (recorder.isBusy())
         recorder.stop();
@@ -253,6 +255,8 @@ void MainComponent::chooseAndOpen()
 
 void MainComponent::save (std::function<void()> next)
 {
+    actions::finishNaming();
+
     if (project.getFile() == juce::File())
         return saveAs (std::move (next));
 
@@ -320,7 +324,10 @@ void MainComponent::applyStoredLayout()
     const auto old = dock::Layout::fromText (std::string ("skdaw-layout 1\nmain ") + oldDefault, dock.getPanelIds());
 
     // A damaged settings file must never stop the app from starting.
-    if ((old && old->toText() == text) || ! applyLayoutText (text))
+    // Which tab was in front does not count as a change.
+    const auto asDefault = juce::String (text).replace ("(tabs 1 channels notes)", "(tabs 0 channels notes)").toStdString();
+
+    if ((old && old->toText() == asDefault) || ! applyLayoutText (text))
         applyPreset ("Default");
 }
 

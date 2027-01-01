@@ -226,8 +226,8 @@ void TransportBar::showRecordMenu()
         const auto addInsert = [&] (const juce::String& name) { inserts.addItem (name, true, name == insert, [this, name] { recorder.setInsertName (name); }); };
         addInsert ("Recordings");
 
-        for (auto& i : session.getSong().inserts)
-            if (const auto name = juce::String::fromUTF8 (i.name.c_str()); name.isNotEmpty() && name != "Recordings")
+        for (int i = 0; i < (int) session.getSong().inserts.size(); ++i)
+            if (const auto name = juce::String::fromUTF8 (song::getInsertName (session.getSong(), i).c_str()); name != "Recordings")
                 addInsert (name);
 
         menu.addSubMenu ("Mixer track", inserts);

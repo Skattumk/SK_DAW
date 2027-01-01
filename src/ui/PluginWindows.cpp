@@ -33,6 +33,7 @@ namespace
                     knob->target = song::Target { song::Target::Kind::plugin, id, control.id };
 
                 knob->onShownValueChange = [this] { repaint(); };
+                knob->textFromValueFunction = [&control] (double v) { return effects::describe (control, v); };
                 knob->toTyped = [&control] (double v) { return effects::toTyped (control, v); };
                 knob->fromTyped = [&control] (double v) { return effects::fromTyped (control, v); };
 

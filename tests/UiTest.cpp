@@ -3,6 +3,7 @@
 #include "SessionRig.h"
 #include "song/SongEdits.h"
 #include "song/SongFile.h"
+#include "ui/HintBar.h"
 #include "ui/Actions.h"
 #include "ui/MainComponent.h"
 
@@ -299,6 +300,24 @@ namespace
     }
 
     /** The whole window, with the panels, the menus and all shortcuts that open no file dialog. */
+    /** Those who had the old default get the new one, and nobody loses a layout of their own. */
+    void testOldLayout (te::Engine& engine)
+    {
+        std::cout << "\nOld layouts" << std::endl;
+        const auto open = [&] (const juce::String& main)
+        {
+            TemporaryFolder data;
+            juce::PropertiesFile settings (data.getChildFile ("test.settings"), SessionRig::getOptions());
+            const auto stored = dock::Layout::fromText (("skdaw-layout 1\nmain " + main).toStdString(), { "playlist", "channels", "notes", "curve", "mixer", "browser" });
+            settings.setValue ("layout", juce::String (stored->toText()));
+            ui::MainComponent window (engine, settings);
+            return juce::String (window.getDock().getLayout().toText()).contains ("playlist notes");
+        };
+        const juce::String old = "(row 0.145 (tabs 0 browser) 0.855 (column 0.55 (tabs 0 playlist) 0.45 (row 0.54 (tabs 0 channels notes) 0.46 (tabs 0 mixer))))";
+        check ("The old default becomes the new one", open (old) && open (old.replace ("tabs 0 channels", "tabs 1 channels")));
+        check ("A layout of their own stays", ! open (old.replace ("0.55", "0.6").replace ("0.45", "0.4")));
+    }
+
     void testMainWindow (te::Engine& engine)
     {
         std::cout << "\nMain window" << std::endl;
@@ -625,6 +644,11 @@ namespace
         getBox()->onFocusLost();
         pump();
         check ("A click somewhere else takes it too", song::getInsertName (session.getSong(), 2) == "Bus" && getBox() == nullptr);
+        ui::actions::renameInsert (session, 2, window.get());
+        getBox()->setText ("", false);
+        ui::actions::finishNaming();        // as when the song is saved
+        pump();
+        check ("A mixer track can lose its name again", song::getInsertName (session.getSong(), 2) == "Insert 3" && getBox() == nullptr);
         ui::actions::renameInsert (session, 2, window.get());       // is still open when the window goes
 
         {
@@ -653,6 +677,10 @@ namespace
             knob.mouseWheelMove (event (8.0f), up);
             session.undo();
             check ("After an undo, a new turn is a step of its own", session.getSong() == turned);
+
+            knob.textFromValueFunction = [] (double v) { return theme::describeDb (v) + " dB"; };
+            knob.setValue (-3.0, juce::dontSendNotification);
+            check ("The line at the bottom shows what it is, and its value", ui::HintBar::find (&knob) == "Volume: " + theme::describeDb (-3.0) + " dB", ui::HintBar::find (&knob));
         }
 
         window.reset();
@@ -1185,6 +1213,7 @@ int main (int argc, char* argv[])
         testCopiedSteps (engine);
         testCurve (engine);
         testPreviewWithoutDevice (engine);
+        testOldLayout (engine);
         testMainWindow (engine);
         testRecoveryQuestion (engine);
     }

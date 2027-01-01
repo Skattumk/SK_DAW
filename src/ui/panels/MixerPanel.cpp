@@ -31,6 +31,7 @@ namespace
             fader.setNormalisableRange ({ -90.0, 6.0,
                                           [] (double, double, double p) { return theme::positionToDb (p); },
                                           [] (double, double, double v) { return theme::dbToPosition (v); } });
+            fader.textFromValueFunction = [] (double v) { return theme::describeDb (v) + " dB"; };
             fader.setDoubleClickReturnValue (true, 0.0);
             fader.setSliderSnapsToMousePosition (false);
             fader.setPopupDisplayEnabled (false, false, nullptr);
@@ -418,7 +419,7 @@ namespace
 
             if (isKey (k, juce::KeyPress::leftKey))     return session.selectInsert (insert - 1), true;
             if (isKey (k, juce::KeyPress::rightKey))    return session.selectInsert (insert + 1), true;
-            if (isKey (k, juce::KeyPress::F2Key))       return actions::renameInsert (session, insert, this), true;
+            if (isKey (k, juce::KeyPress::F2Key))       return actions::renameInsert (session, insert, strips[(size_t) insert].get()), true;
 
             if (insert < session.getMasterIndex() && (isKey (k, 's') || isKey (k, 'm')))
                 return session.change ([&] (song::Song& s)

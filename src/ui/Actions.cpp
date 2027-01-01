@@ -291,8 +291,8 @@ namespace
                     private juce::ComponentListener
     {
     public:
-        NameBox (juce::Component& parentToUse, const juce::String& name, const juce::String& old, std::function<void (juce::String)> f)
-            : parent (parentToUse), title (name), before (old), use (std::move (f)), focused (getCurrentlyFocusedComponent())
+        NameBox (juce::Component& parentToUse, juce::Component& owner, const juce::String& name, const juce::String& old, std::function<void (juce::String)> f, bool empty)
+            : parent (parentToUse), title (name), before (old), use (std::move (f)), focused (getCurrentlyFocusedComponent()), canBeEmpty (empty)
         {
             setName ("NameBox");
             editor.setName ("name");
@@ -305,7 +305,8 @@ namespace
             addAndMakeVisible (editor);
 
             const auto width = juce::jmin (parent.getWidth(), juce::jlimit (170, 360, theme::textWidth (theme::font (14.0f), old) + 60));
-            const auto at = parent.getMouseXYRelative();
+            // At what gets the name, if the mouse is somewhere else
+            const auto at = owner.isMouseOver (true) ? parent.getMouseXYRelative() : parent.getLocalPoint (&owner, juce::Point<int> (juce::jmin (30, owner.getWidth() / 2), 44));
             setBounds (juce::Rectangle<int> (at.x - 24, at.y - 40, width, 62).constrainedWithin (parent.getLocalBounds()));
             parent.addAndMakeVisible (this);
             parent.addComponentListener (this);
@@ -333,7 +334,17 @@ namespace
         }
 
         /** What the field does not use must not reach the song behind it. */
-        bool keyPressed (const juce::KeyPress&) override        { return true; }
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            const auto isSave = k.getModifiers().isCommandDown() && (k.getKeyCode() == 's' || k.getKeyCode() == 'S');
+
+            if (isSave)
+                finish();
+
+            return ! isSave;
+        }
+
+        void finish()       { finish (editor.getText() != before, true); }
 
     private:
         void finish (bool isWanted, bool giveFocusBack)
@@ -352,7 +363,7 @@ namespace
             // Not now, because the field is in the middle of telling us.
             juce::MessageManager::callAsync ([safe] { delete safe.getComponent(); });
 
-            if (isWanted && text.isNotEmpty())
+            if (isWanted && (text.isNotEmpty() || canBeEmpty))
                 f (text);
         }
 
@@ -363,14 +374,25 @@ namespace
         std::function<void (juce::String)> use;
         juce::Component::SafePointer<juce::Component> focused;
         juce::TextEditor editor;
+        const bool canBeEmpty;
         bool isDone = false;
     };
+
+    juce::Component::SafePointer<NameBox> openBox;
 }
 
-void askForName (juce::Component* owner, const juce::String& title, const juce::String& old, std::function<void (juce::String)> use)
+void askForName (juce::Component* owner, const juce::String& title, const juce::String& old, std::function<void (juce::String)> use, bool canBeEmpty)
 {
+    finishNaming();
+
     if (auto* window = owner != nullptr ? owner->getTopLevelComponent() : nullptr)
-        new NameBox (*window, title, old, std::move (use));         // deletes itself
+        openBox = new NameBox (*window, *owner, title, old, std::move (use), canBeEmpty);       // deletes itself
+}
+
+void finishNaming()
+{
+    if (openBox != nullptr)
+        openBox->finish();
 }
 
 void renamePattern (Session& session, juce::Component* owner)
@@ -391,22 +413,28 @@ void renameInsert (Session& session, int insert, juce::Component* owner)
     if (insert >= (int) session.getSong().inserts.size())
         return;
 
-    askForName (owner, theme::utf8 ("Mixer track name"), juce::String::fromUTF8 (session.getSong().inserts[(size_t) insert].name.c_str()), [&session, insert] (juce::String name)
+    askForName (owner, "Name of insert " + juce::String (insert + 1), juce::String::fromUTF8 (session.getSong().inserts[(size_t) insert].name.c_str()), [&session, insert] (juce::String name)
     {
         session.change ([&] (song::Song& s)
         {
             if (insert < (int) s.inserts.size())
                 s.inserts[(size_t) insert].name = toName (name);
         });
-    });
+    }, true);
 }
 
 int addAudio (song::Song& s, const std::string& sound, const juce::String& name, double seconds, const juce::String& insertName, double bpm)
 {
     // All sounds that are dropped share one mixer track, and all recordings another.
     const auto insert = toName (insertName);
-    const auto found = std::find_if (s.inserts.begin(), s.inserts.end(), [&] (auto& in) { return in.name == insert; });
-    const auto i = found != s.inserts.end() ? (int) (found - s.inserts.begin()) : song::takeInsert (s, insert);
+    int i = 0;
+
+    while (i < (int) s.inserts.size() && song::getInsertName (s, i) != insert)
+        ++i;
+
+    if (i == (int) s.inserts.size())
+        i = song::takeInsert (s, insert);
+
     s.audio.push_back ({ toName (name), sound, seconds, i, 0.0, 0.0, (int) s.audio.size() + 2, bpm });
     return (int) s.audio.size() - 1;
 }
@@ -677,14 +705,14 @@ void renameAutomation (Session& session, int automation, juce::Component* owner)
 
 void renameTrack (Session& session, int track, juce::Component* owner)
 {
-    askForName (owner, theme::utf8 ("Track name"), juce::String::fromUTF8 (session.getSong().tracks[(size_t) track].name.c_str()), [&session, track] (juce::String name)
+    askForName (owner, "Name of track " + juce::String (track + 1), juce::String::fromUTF8 (session.getSong().tracks[(size_t) track].name.c_str()), [&session, track] (juce::String name)
     {
         session.change ([&] (song::Song& s)
         {
             if (track < (int) s.tracks.size())
                 s.tracks[(size_t) track].name = toName (name);
         });
-    });
+    }, true);
 }
 
 void renameChannel (Session& session, int channel, juce::Component* owner)

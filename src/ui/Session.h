@@ -78,8 +78,6 @@ namespace ui
         SongCompiler::PluginFactory::Knob getKnob (const song::Target&) const;
 
         //==============================================================================
-        /** New channels go to the insert that is selected in the mixer, or to the first if that is the master. */
-
         /** For a new plugin. A number is never used twice, so that undo cannot mix two of them up. */
         int makePluginId()                                  { return ++lastPluginId; }
 

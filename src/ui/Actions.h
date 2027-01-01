@@ -86,7 +86,10 @@ namespace ui::actions
     juce::PopupMenu createSoundMenu (Session&, ChooseSound, ChoosePlugin, std::function<void()> search);
 
     /** A small window that asks for a name. */
-    void askForName (juce::Component* owner, const juce::String& title, const juce::String& old, std::function<void (juce::String)>);
+    void askForName (juce::Component* owner, const juce::String& title, const juce::String& old, std::function<void (juce::String)>, bool canBeEmpty = false);
+
+    /** Takes what is written in a field that is still open, for example before the song is saved. */
+    void finishNaming();
 
     void renamePattern (Session&, juce::Component* owner);
     void renameInsert (Session&, int insert, juce::Component* owner);
