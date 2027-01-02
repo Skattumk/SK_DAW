@@ -6,12 +6,29 @@
 #include "ui/HintBar.h"
 #include "ui/Actions.h"
 #include "ui/MainComponent.h"
+#include "ui/StartupLogo.h"
 
 using namespace test;
 using juce::Point;
 
 namespace
 {
+    void testStartupLogo()
+    {
+        ui::StartupLogo logo;
+        logo.show();
+        check ("The startup logo has its own temporary window", logo.isShowing() && logo.getPeer() != nullptr
+               && (logo.getPeer()->getStyleFlags() & juce::ComponentPeer::windowIsTemporary) != 0);
+
+        const auto picture = logo.createComponentSnapshot (logo.getLocalBounds());
+        const auto pixel = [&] (int x, int y) { return picture.getPixelAt (picture.getWidth() * x / 16, picture.getHeight() * y / 16); };
+        check ("The cat and the gap above its tail are visible", pixel (0, 0).isTransparent()
+               && pixel (5, 6).getBrightness() > 0.8f && pixel (6, 11).getBrightness() < 0.3f && pixel (6, 13).getBrightness() > 0.8f);
+
+        logo.hide();
+        check ("The startup window is gone", ! logo.isShowing() && ! logo.isOnDesktop());
+    }
+
     struct DummyPanel : ui::Panel
     {
         juce::Component* getToolbar() override      { return nullptr; }
@@ -1197,6 +1214,7 @@ int main (int argc, char* argv[])
     juce::LookAndFeel::setDefaultLookAndFeel (&look);
 
     {
+        testStartupLogo();
         Rig rig;
         testDragging (rig);
         testWindows (rig);

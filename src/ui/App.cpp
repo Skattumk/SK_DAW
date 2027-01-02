@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "MainComponent.h"
+#include "StartupLogo.h"
 
 namespace ui
 {
@@ -99,6 +100,11 @@ namespace
             juce::LookAndFeel::setDefaultLookAndFeel (look.get());
             juce::Desktop::getInstance().setGlobalScaleFactor ((float) juce::jlimit (50, 200, settings->getIntValue ("uiSize", 100)) / 100.0f);
 
+            const juce::ArgumentList args ("", commandLine);
+            StartupLogo logo;
+            if (! args.containsOption ("--snapshot"))
+                logo.show();
+
             engine = std::make_unique<te::Engine> (getApplicationName(), std::make_unique<te::UIBehaviour>(), std::make_unique<EngineBehaviour>());
             engine->getDeviceManager().initialise (0, 2);
 
@@ -108,9 +114,10 @@ namespace
             engine->getDeviceManager().rescanMidiDeviceList();
 
             window = std::make_unique<MainWindow> (*engine, *settings);
+            logo.hide();
 
             // For development: draws the main window to a file and quits.
-            if (const auto args = juce::ArgumentList ("", commandLine); args.containsOption ("--snapshot"))
+            if (args.containsOption ("--snapshot"))
             {
                 const juce::File file (juce::File::getCurrentWorkingDirectory().getChildFile (args.getValueForOption ("--snapshot")));
 

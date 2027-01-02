@@ -149,9 +149,11 @@ add_library(daw_ui STATIC
 target_link_libraries(daw_ui PUBLIC daw_engine daw_dock PRIVATE daw_fonts surr_synth)
 target_compile_definitions(daw_ui PUBLIC SKDAW_VERSION="0.1.0")
 
-juce_add_gui_app(SkDaw PRODUCT_NAME "SK_DAW" COMPANY_NAME "SK_DAW" VERSION 0.1.0)
+juce_add_binary_data(sk_logo HEADER_NAME LogoData.h NAMESPACE LogoData SOURCES assets/logo.svg)
+juce_add_gui_app(SkDaw PRODUCT_NAME "SK_DAW" COMPANY_NAME "SK_DAW" VERSION 0.1.0
+    ICON_BIG assets/logo.svg)
 target_sources(SkDaw PRIVATE src/ui/App.cpp)
-target_link_libraries(SkDaw PRIVATE daw_ui)
+target_link_libraries(SkDaw PRIVATE daw_ui sk_logo)
 
 juce_add_console_app(SessionTest PRODUCT_NAME "SessionTest")
 target_sources(SessionTest PRIVATE tests/SessionTest.cpp)
@@ -159,7 +161,7 @@ target_link_libraries(SessionTest PRIVATE daw_ui)
 
 juce_add_console_app(UiTest PRODUCT_NAME "UiTest")
 target_sources(UiTest PRIVATE tests/UiTest.cpp)
-target_link_libraries(UiTest PRIVATE daw_ui)
+target_link_libraries(UiTest PRIVATE daw_ui sk_logo)
 
 juce_add_console_app(ProjectTest PRODUCT_NAME "ProjectTest")
 target_sources(ProjectTest PRIVATE tests/ProjectTest.cpp)
