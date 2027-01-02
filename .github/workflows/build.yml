@@ -31,7 +31,13 @@ jobs:
           key: ${{ steps.deps.outputs.cache-primary-key }}
       - run: cmake --build --preset windows-release --parallel
       - run: ctest --test-dir build -C Release --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SK_DAW-windows
+          path: build/SkDaw_artefacts/Release/SK_DAW.exe
+          if-no-files-found: error
       - name: Check the Windows icon and capture the Mix layout
+        timeout-minutes: 5
         run: |
           $app = (Resolve-Path build/SkDaw_artefacts/Release/SK_DAW.exe).Path
           Add-Type -AssemblyName System.Drawing
@@ -48,11 +54,6 @@ jobs:
           path: |
             Icon.png
             Mix.png
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SK_DAW-windows
-          path: build/SkDaw_artefacts/Release/SK_DAW.exe
           if-no-files-found: error
 
   # SURR as a plugin of its own, for other programs too

@@ -70,6 +70,7 @@ bool Project::isModified() const
 
 void Project::setClean (const juce::File& f)
 {
+    numFailures = 0;
     file = f;
     savedSong = session.getSong();
     savedTouches = recoveredTouches = session.numPluginTouches;
@@ -255,6 +256,12 @@ void Project::backUp (const juce::File& f) const
     // getBackups() does not count, so that it never pushes out a good one.
     song::Song checked;
     const bool isReadable = read (f, checked).wasOk();
+
+    if (! isReadable)
+        for (auto& copy : getBackupFolder().findChildFiles (juce::File::findFiles, false, "*unreadable*" + juce::String (extension)))
+            if (copy.hasIdenticalContentTo (f))
+                return;
+
     juce::TemporaryFile backup (getBackupFolder().getNonexistentChildFile (name + juce::Time::getCurrentTime().formatted (" %Y-%m-%d %H.%M.%S") + (isReadable ? "" : " unreadable"), extension));
 
     if (! f.copyFileTo (backup.getFile()) || ! f.hasIdenticalContentTo (backup.getFile()) || ! replaceFile (backup) || ! isReadable)

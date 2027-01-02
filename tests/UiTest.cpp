@@ -25,6 +25,9 @@ namespace
         check ("The cat and the gap above its tail are visible", pixel (0, 0).isTransparent()
                && pixel (5, 6).getBrightness() > 0.8f && pixel (6, 11).getBrightness() < 0.3f && pixel (6, 13).getBrightness() > 0.8f);
 
+        // On Linux, JUCE shares the picture with the X server, and must not free it before the server has it. This asks for an
+        // answer, so that the server has caught up.
+        juce::Desktop::getMousePosition();
         logo.hide();
         check ("The startup window is gone", ! logo.isShowing() && ! logo.isOnDesktop());
     }
