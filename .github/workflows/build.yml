@@ -31,6 +31,24 @@ jobs:
           key: ${{ steps.deps.outputs.cache-primary-key }}
       - run: cmake --build --preset windows-release --parallel
       - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Check the Windows icon and capture the Mix layout
+        run: |
+          $app = (Resolve-Path build/SkDaw_artefacts/Release/SK_DAW.exe).Path
+          Add-Type -AssemblyName System.Drawing
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($app).ToBitmap()
+          $icon.Save("$PWD/Icon.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $unit = $icon.Width / 16
+          if ($icon.GetPixel(5 * $unit, 6 * $unit).GetBrightness() -lt 0.8 -or
+              $icon.GetPixel(6 * $unit, 10 * $unit).GetBrightness() -gt 0.3) { throw "Unexpected SK_DAW icon" }
+          $process = Start-Process $app -ArgumentList '--snapshot=Mix.png','--layout=Mix' -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or !(Test-Path Mix.png)) { throw "Mix snapshot failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SK_DAW-preview
+          path: |
+            Icon.png
+            Mix.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: SK_DAW-windows
