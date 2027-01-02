@@ -602,6 +602,84 @@ namespace
         juce::Desktop::getInstance().getAnimator().cancelAllAnimations (false);
     }
 
+    void testRecoveryOnProjectChange (te::Engine& engine)
+    {
+        std::cout << "\nRecovery during project changes" << std::endl;
+        TemporaryFolder data;
+        juce::PropertiesFile settings (data.getChildFile ("test.settings"), SessionRig::getOptions());
+        ui::MainComponent main (engine, settings);
+        main.setSize (900, 640);
+        main.start ({});
+        pump (50);
+        auto& project = main.getProject();
+        auto& session = main.getSession();
+        const auto file = data.getChildFile ("song.skdaw");
+        const auto copy = data.getChildFile ("Recovery.skdaw");
+        check ("The project is saved", project.save (file).wasOk());
+        session.change ([] (song::Song& s) { s.bpm = 97.0; });
+        project.writeRecovery();
+        const auto savedCopy = copy.loadFileAsString();
+        check ("There is a recovery copy", savedCopy.isNotEmpty());
+        const auto answer = [] (int number)
+        {
+            auto& modal = *juce::ModalComponentManager::getInstance();
+            const bool appeared = waitFor ([&] { return modal.getNumModalComponents() > 0; }, 5000);
+            check ("The expected question or message appears", appeared);
+            if (appeared)
+                modal.getModalComponent (0)->exitModalState (number);
+            pump (100);
+        };
+
+        main.openWhenReady (data.getChildFile ("missing.skdaw"));
+        answer (2);
+        check ("Discard followed by a failed open keeps the old recovery", project.isModified()
+               && project.getFile() == file && copy.loadFileAsString() == savedCopy);
+        answer (0); // the error message
+
+        main.openWhenReady (file);
+        answer (0);
+        check ("Cancel keeps the recovery copy", copy.loadFileAsString() == savedCopy && project.isModified());
+
+        main.openWhenReady (file);
+        answer (2);
+        check ("A successful open clears the old recovery copy", ! copy.exists() && ! project.isModified());
+
+        // A copy failure belongs in the hint line, without stopping a successful save.
+        const auto backup = project.getBackupFolder();
+        check ("The backup folder is blocked", backup.replaceWithText ("occupied"));
+        session.change ([] (song::Song& s) { s.bpm = 98.0; });
+        check ("The project can still be saved", project.save (file).wasOk());
+        pump (100);
+
+        const auto warning = [&] () -> juce::String
+        {
+            for (auto* child : main.getChildren())
+                if (auto* label = dynamic_cast<juce::Label*> (child->findChildWithID ("projectCopyWarning")); label != nullptr && label->isVisible())
+                    return label->getText();
+            return {};
+        };
+        check ("A backup failure is shown without a dialog", warning().containsIgnoreCase ("backup")
+               && juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0);
+
+        check ("The backup folder is unblocked", backup.deleteFile());
+        session.change ([] (song::Song& s) { s.bpm = 99.0; });
+        check ("A later save succeeds", project.save (file).wasOk());
+        pump (100);
+        check ("A successful backup clears the warning", warning().isEmpty());
+
+        const auto obstacle = copy.getChildFile ("obstacle");
+        check ("The recovery path is blocked", copy.createDirectory().wasOk() && obstacle.replaceWithText ("occupied"));
+        session.change ([] (song::Song& s) { s.bpm = 100.0; });
+        project.writeRecovery();
+        pump (100);
+        check ("A recovery failure is shown without a dialog", warning().containsIgnoreCase ("recovery")
+               && juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0);
+        check ("The recovery path is unblocked", obstacle.deleteFile() && copy.deleteFile());
+        project.writeRecovery();
+        pump (100);
+        check ("A successful recovery clears the warning", warning().isEmpty() && copy.existsAsFile());
+    }
+
     void testPiano (te::Engine& engine)
     {
         std::cout << "\nPiano" << std::endl;
@@ -1237,6 +1315,7 @@ int main (int argc, char* argv[])
         testOldLayout (engine);
         testMainWindow (engine);
         testRecoveryQuestion (engine);
+        testRecoveryOnProjectChange (engine);
     }
 
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);

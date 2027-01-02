@@ -161,6 +161,32 @@ namespace
                && project.recover().wasOk() && session.getSong().bpm == 78.0);
     }
 
+    void testUnclaimedRecovery (te::Engine& engine)
+    {
+        SessionRig rig (engine);
+        const auto copy = rig.data.getChildFile ("Recovery.skdaw");
+        const auto lost = song::toText (rig.session.getSong());
+        check ("A recovery copy from an earlier run is present", copy.replaceWithData (lost.data(), lost.size()));
+        ui::Project project (rig.session, rig.settings, rig.data.folder);
+        project.startNew();
+        const auto backup = project.getBackupFolder();
+        check ("The backup folder cannot be created", backup.replaceWithText ("occupied"));
+        project.setRecoveryAside();
+        check ("A failed move leaves the earlier recovery in place", copy.loadFileAsString().toStdString() == lost);
+        rig.session.change ([] (song::Song& s) { s.bpm = 91.0; });
+        project.writeRecovery();
+        check ("Writing a different song does not replace an unclaimed recovery", copy.loadFileAsString().toStdString() == lost);
+        check ("Saving a different song does not delete an unclaimed recovery", project.save (rig.data.getChildFile ("new.skdaw")).wasOk()
+               && copy.loadFileAsString().toStdString() == lost);
+        check ("The backup folder is unblocked", backup.deleteFile());
+        rig.session.change ([] (song::Song& s) { s.bpm = 92.0; });
+        project.writeRecovery();
+        const auto copies = backup.findChildFiles (juce::File::findFiles, false, "*.skdaw");
+        check ("The earlier recovery is archived before writing another one", copies.size() == 1
+               && copies[0].loadFileAsString().toStdString() == lost && copy.loadFileAsString().toStdString() != lost
+               && copy.existsAsFile());
+    }
+
     void testSounds (te::Engine& engine)
     {
         std::cout << "\nSounds in projects" << std::endl;
@@ -1172,7 +1198,7 @@ int main (int argc, char* argv[])
         te::Engine engine ("SkDawProjectTest", nullptr, std::make_unique<ScanningBehaviour>());
         const auto wants = [&] (const char* name) { return arguments.isEmpty() || arguments.contains (name); };
 
-        if (wants ("project"))      testProject (engine);
+        if (wants ("project"))      { testProject (engine); testUnclaimedRecovery (engine); }
         if (wants ("sounds"))       testSounds (engine);
         if (wants ("export"))       testExport (engine);
         if (wants ("effects"))      { testEffects (engine); testManyEffects (engine); testEffectAutomation (engine); }
