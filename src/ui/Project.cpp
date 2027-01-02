@@ -2,6 +2,8 @@
 #include "Project.h"
 #include "song/SongFile.h"
 
+#include <cstdio>
+
 namespace ui
 {
 namespace
@@ -15,15 +17,18 @@ namespace
         return Session::isSynth (sound) || std::any_of (all.begin(), all.end(), [&] (auto& s) { return s.first == sound; });
     }
 
-    juce::Result writeSafely (const juce::File& target, const std::string& text)
+    juce::Result writeCopy (const juce::TemporaryFile& temporary, const std::string& text)
     {
-        juce::TemporaryFile temporary (target);
+        // A file that cannot be opened again is worse than no file.
+        if (const auto readBack = song::fromText (text); std::holds_alternative<song::FileError> (readBack))
+            return juce::Result::fail (theme::utf8 ("The song was not saved, because it could not be opened again. A plugin may be storing too much data.\n\nDetails: ")
+                                        + juce::String (std::get<song::FileError> (readBack).detail));
 
         {
             juce::FileOutputStream out (temporary.getFile());
 
             if (! out.openedOk() || ! out.write (text.data(), text.size()))
-                return juce::Result::fail (theme::utf8 ("Cannot write to ") + target.getParentDirectory().getFullPathName());
+                return juce::Result::fail (theme::utf8 ("Cannot write to ") + temporary.getFile().getParentDirectory().getFullPathName());
 
             out.flush();
 
@@ -31,9 +36,21 @@ namespace
                 return juce::Result::fail (theme::utf8 ("Could not write the whole file. Is the disk full?"));
         }
 
-        return temporary.overwriteTargetFileWithTemporary() ? juce::Result::ok()
-                                                            : juce::Result::fail (theme::utf8 ("Cannot replace ") + target.getFullPathName()
-                                                                                   + theme::utf8 (". Is it open in another program?"));
+        juce::MemoryBlock data;
+        if (! temporary.getFile().loadFileAsData (data) || ! data.matches (text.data(), text.size()))
+            return juce::Result::fail (theme::utf8 ("Could not verify the saved file."));
+
+        return juce::Result::ok();
+    }
+
+    bool replaceFile (const juce::TemporaryFile& temporary)
+    {
+       #if JUCE_WINDOWS
+        return temporary.overwriteTargetFileWithTemporary();
+       #else
+        // JUCE can fall back to deleting the destination and copying if rename fails.
+        return std::rename (temporary.getFile().getFullPathName().toRawUTF8(), temporary.getTargetFile().getFullPathName().toRawUTF8()) == 0;
+       #endif
     }
 }
 
@@ -191,21 +208,15 @@ juce::Result Project::save (const juce::File& f)
     auto song = session.getSongForFile();
     makeSoundsRelative (song, f.getParentDirectory());
 
-    const auto text = song::toText (song);
-
-    // A file that cannot be opened again is worse than no file.
-    if (const auto readBack = song::fromText (text); text.size() > song::largestFile || std::holds_alternative<song::FileError> (readBack))
-    {
-        const auto* error = std::get_if<song::FileError> (&readBack);
-        return juce::Result::fail (theme::utf8 ("The song was not saved, because it could not be opened again. A plugin may be storing too much data.\n\nDetails: ")
-                                    + juce::String (error != nullptr ? error->detail : "the size of the file"));
-    }
+    juce::TemporaryFile temporary (f);
+    if (const auto result = writeCopy (temporary, song::toText (song)); result.failed())
+        return result;
 
     if (f.existsAsFile())
         backUp (f);
 
-    if (const auto result = writeSafely (f, text); result.failed())
-        return result;
+    if (! replaceFile (temporary))
+        return juce::Result::fail (theme::utf8 ("Cannot replace ") + f.getFullPathName() + theme::utf8 (". Is it open in another program?"));
 
     // Not before it is saved: a plugin that remembers too much would make the open song break the rules, and stop every edit.
     session.updatePluginStates();
@@ -240,7 +251,11 @@ void Project::backUp (const juce::File& f) const
     if (getBackupFolder().createDirectory().failed() || (! old.isEmpty() && old[0].hasIdenticalContentTo (f)))
         return;
 
-    f.copyFileTo (getBackupFolder().getNonexistentChildFile (name + juce::Time::getCurrentTime().formatted (" %Y-%m-%d %H.%M.%S"), extension));
+    juce::TemporaryFile backup (getBackupFolder().getNonexistentChildFile (name + juce::Time::getCurrentTime().formatted (" %Y-%m-%d %H.%M.%S"), extension));
+    song::Song checked;
+    if (f.getSize() > (juce::int64) song::largestFile || ! f.copyFileTo (backup.getFile()) || ! f.hasIdenticalContentTo (backup.getFile())
+        || read (backup.getFile(), checked).failed() || ! replaceFile (backup))
+        return;
 
     for (int i = maxBackups - 1; i < old.size(); ++i)
         old[i].deleteFile();
@@ -325,18 +340,25 @@ void Project::timerCallback()
 
 void Project::writeRecovery()
 {
-    changedSinceRecovery = false;
-    recoveredTouches = session.numPluginTouches;
-    lastRecovery = juce::Time::getMillisecondCounter();
-
-    if (! isModified())
-        return;
-
-    if (folder.createDirectory().wasOk() && writeSafely (getRecoveryFile(), song::toText (session.getSongForFile())).wasOk())
+    const int touches = session.numPluginTouches;
+    if (isModified())
     {
+        juce::TemporaryFile temporary (getRecoveryFile());
+        if (folder.createDirectory().failed() || writeCopy (temporary, song::toText (session.getSongForFile())).failed() || ! replaceFile (temporary))
+        {
+            // Retry after a pause, even if there is no further edit.
+            changedSinceRecovery = true;
+            firstChange = lastChange = juce::Time::getMillisecondCounter();
+            return;
+        }
+
         settings.setValue (recoveryKey, file.getFullPathName());
         settings.saveIfNeeded();
     }
+
+    changedSinceRecovery = false;
+    recoveredTouches = touches;
+    lastRecovery = juce::Time::getMillisecondCounter();
 }
 
 std::optional<Project::Recovery> Project::findRecovery() const
