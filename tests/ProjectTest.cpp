@@ -88,6 +88,11 @@ namespace
                juce::String (count (theme::utf8 ("Blåbær 2 *.skdaw"))));
         check ("... and those of another project are left alone", backups[0].existsAsFile() && backups[0].loadFileAsString() == before);
         check ("Nothing else is left in the folder", folder.folder.getNumberOfChildFiles (juce::File::findFiles) == 3);
+
+        const auto history = project.getBackupFolder().findChildFiles (juce::File::findFiles, false, "*.skdaw");
+        check ("A damaged file can be saved over", other.replaceWithText ("damaged") && project.save (other).wasOk());
+        check ("A damaged file takes no place in the backup history", count ("*.skdaw") == history.size()
+               && std::all_of (history.begin(), history.end(), [] (const auto& f) { return f.existsAsFile(); }));
         project.open (file);
 
         const auto blocked = folder.getChildFile ("file").getChildFile ("song.skdaw");
@@ -101,6 +106,22 @@ namespace
         session.change ([] (song::Song& s) { s.bpm = 150.0; });
         const auto unsaved = session.getSong();
         project.writeRecovery();
+
+        // The session trusts plugin states. The file reader checks them.
+        const auto recoveryFile = rig.data.getChildFile ("Recovery.skdaw");
+        const auto goodCopy = recoveryFile.loadFileAsString();
+        session.change ([&] (song::Song& s)
+        {
+            auto& plugin = s.masterEffects.emplace_back();
+            plugin.id = session.makePluginId();
+            plugin.type = "vst3";
+            plugin.name = "Missing";
+            plugin.state = std::make_shared<const std::string> ("invalid!");
+        });
+        check ("The plugin state cannot be read back", std::holds_alternative<song::FileError> (song::fromText (song::toText (session.getSongForFile()))));
+        project.writeRecovery();
+        check ("An unreadable song leaves the recovery copy intact", goodCopy.isNotEmpty() && recoveryFile.loadFileAsString() == goodCopy);
+        session.undo();
 
         {
             ui::Project next (session, rig.settings, rig.data.folder);
@@ -128,6 +149,14 @@ namespace
         check ("A change in a plugin gives a copy", project.findRecovery().has_value() && project.isModified());
         rig.data.getChildFile ("Recovery.skdaw").deleteFile();
         check ("... but only one", ! waitFor ([&] { return project.findRecovery().has_value(); }, 9000));
+
+        session.change ([] (song::Song& s) { s.bpm = 78.0; });
+        const auto obstacle = recoveryFile.getChildFile ("obstacle");
+        check ("A directory blocks the recovery file", recoveryFile.createDirectory().wasOk() && obstacle.replaceWithText ("occupied"));
+        project.writeRecovery();
+        check ("The obstruction can be removed", obstacle.existsAsFile() && obstacle.deleteFile() && recoveryFile.deleteFile());
+        check ("A failed recovery write is retried without another edit", waitFor ([&] { return project.findRecovery().has_value(); }, 9000)
+               && project.recover().wasOk() && session.getSong().bpm == 78.0);
     }
 
     void testSounds (te::Engine& engine)
