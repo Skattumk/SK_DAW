@@ -251,10 +251,13 @@ void Project::backUp (const juce::File& f) const
     if (getBackupFolder().createDirectory().failed() || (! old.isEmpty() && old[0].hasIdenticalContentTo (f)))
         return;
 
-    juce::TemporaryFile backup (getBackupFolder().getNonexistentChildFile (name + juce::Time::getCurrentTime().formatted (" %Y-%m-%d %H.%M.%S"), extension));
+    // One that we cannot read may be from a newer version, or be all that is left of a song. It is kept too, but with a name that
+    // getBackups() does not count, so that it never pushes out a good one.
     song::Song checked;
-    if (f.getSize() > (juce::int64) song::largestFile || ! f.copyFileTo (backup.getFile()) || ! f.hasIdenticalContentTo (backup.getFile())
-        || read (backup.getFile(), checked).failed() || ! replaceFile (backup))
+    const bool isReadable = read (f, checked).wasOk();
+    juce::TemporaryFile backup (getBackupFolder().getNonexistentChildFile (name + juce::Time::getCurrentTime().formatted (" %Y-%m-%d %H.%M.%S") + (isReadable ? "" : " unreadable"), extension));
+
+    if (! f.copyFileTo (backup.getFile()) || ! f.hasIdenticalContentTo (backup.getFile()) || ! replaceFile (backup) || ! isReadable)
         return;
 
     for (int i = maxBackups - 1; i < old.size(); ++i)
@@ -334,7 +337,10 @@ void Project::timerCallback()
     if (session.numPluginTouches != recoveredTouches && ! changedSinceRecovery && now - lastRecovery > 60000)
         songChanged();
 
-    if (changedSinceRecovery && ! session.isInGesture() && (now - lastChange > 5000 || now - firstChange > 60000))
+    // After a failure it waits 5 seconds, then 10, and at most a minute. Writing a large song takes time from the window.
+    const auto wait = numFailures == 0 ? 0u : juce::jmin (60000u, 2500u << juce::jmin (5, numFailures));
+
+    if (changedSinceRecovery && ! session.isInGesture() && now - lastFailure >= wait && (now - lastChange > 5000 || now - firstChange > 60000))
         writeRecovery();
 }
 
@@ -346,9 +352,10 @@ void Project::writeRecovery()
         juce::TemporaryFile temporary (getRecoveryFile());
         if (folder.createDirectory().failed() || writeCopy (temporary, song::toText (session.getSongForFile())).failed() || ! replaceFile (temporary))
         {
-            // Retry after a pause, even if there is no further edit.
+            // Again after a pause, even if there is no further edit.
             changedSinceRecovery = true;
-            firstChange = lastChange = juce::Time::getMillisecondCounter();
+            firstChange = lastChange = lastFailure = juce::Time::getMillisecondCounter();
+            ++numFailures;
             return;
         }
 
@@ -357,6 +364,7 @@ void Project::writeRecovery()
     }
 
     changedSinceRecovery = false;
+    numFailures = 0;
     recoveredTouches = touches;
     lastRecovery = juce::Time::getMillisecondCounter();
 }

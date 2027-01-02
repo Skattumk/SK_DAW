@@ -91,7 +91,9 @@ namespace
 
         const auto history = project.getBackupFolder().findChildFiles (juce::File::findFiles, false, "*.skdaw");
         check ("A damaged file can be saved over", other.replaceWithText ("damaged") && project.save (other).wasOk());
-        check ("A damaged file takes no place in the backup history", count ("*.skdaw") == history.size()
+        check ("... and there is a copy of it", count ("*unreadable.skdaw") == 1
+               && project.getBackupFolder().findChildFiles (juce::File::findFiles, false, "*unreadable.skdaw")[0].loadFileAsString() == "damaged");
+        check ("... that takes no place in the history", count ("*.skdaw") == history.size() + 1
                && std::all_of (history.begin(), history.end(), [] (const auto& f) { return f.existsAsFile(); }));
         project.open (file);
 

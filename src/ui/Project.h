@@ -85,6 +85,8 @@ namespace ui
         song::Song savedSong;
         bool changedSinceRecovery = false;
         juce::uint32 firstChange = 0, lastChange = 0, lastRecovery = 0;
+        juce::uint32 lastFailure = 0;
+        int numFailures = 0;
         int savedTouches = 0, recoveredTouches = 0;        ///< see Session::numPluginTouches
     };
 }
