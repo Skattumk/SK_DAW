@@ -56,6 +56,17 @@ jobs:
             Mix.png
           if-no-files-found: error
 
+      - name: Build and verify the unsigned Store package
+        run: |
+          $app = 'build/SkDaw_artefacts/Release/SK_DAW.exe'
+          ./packaging/BuildMsix.ps1 -Executable $app
+          python tests/MsixTest.py build/SK_DAW.msix $app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SK_DAW-store-unsigned
+          path: build/SK_DAW.msix
+          if-no-files-found: error
+
   # SURR as a plugin of its own, for other programs too
   synth:
     runs-on: windows-latest
